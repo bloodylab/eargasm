@@ -56,14 +56,21 @@ jobs:
           gh release download v0.0.25 -R anomalyco/blood -p "$archive" -D "$RUNNER_TEMP"
           cd "$RUNNER_TEMP"
           if command -v sha256sum >/dev/null; then echo "$SHA  $archive" | sha256sum -c -; else echo "$SHA  $archive" | shasum -a 256 -c -; fi
-          mkdir compiler
-          if [[ "$ext" == zip ]]; then
-            unzip -q "$archive" -d compiler
-            cygpath -aw "$(dirname "$(find compiler -name blood.exe -print -quit)")" >> "$GITHUB_PATH"
-          else
+          if [[ "$ext" == tar.gz ]]; then
+            mkdir compiler
             tar -xzf "$archive" -C compiler
             echo "$RUNNER_TEMP/compiler" >> "$GITHUB_PATH"
           fi
+      - name: Install the verified Windows compiler
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'blood-0.0.25-windows-x86_64.zip'
+          $tools = Join-Path $env:RUNNER_TEMP 'compiler'
+          Expand-Archive -LiteralPath $archive -DestinationPath $tools
+          $blood = Get-ChildItem $tools -Recurse -File -Filter blood.exe | Select-Object -First 1
+          if (!$blood) { throw 'Blood compiler missing from archive' }
+          $blood.DirectoryName >> $env:GITHUB_PATH
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y clang libglib2.0-dev pkg-config dbus-daemon libglib2.0-bin libasound2t64 libgl-dev libx11-dev libxrandr2 libxinerama1 libxcursor1 libxi6 libgl1-mesa-dri xvfb xauth z3 ffmpeg
       - if: runner.os == 'macOS'
