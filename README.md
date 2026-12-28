@@ -1,62 +1,109 @@
 <div align="center">
-  <img src="assets/eargasm.png" width="96" height="96" alt="">
+  <img src="assets/eargasm.png" alt="" width="108" height="108">
   <h1>Eargasm</h1>
-  <p>A native music player for macOS, Windows and Linux, written in Blood.</p>
-  <p><a href="#install">Install</a> · <a href="docs/guide.md">Listening guide</a> · <a href="docs/commands.md">Commands</a> · <a href="docs/coverage.md">Feature coverage</a> · <a href="docs/verification.md">Verification</a> · <a href="perf/README.md">Measurements</a> · <a href="ARCHITECTURE.md">Architecture</a></p>
+  <p><strong>A native music player for your own collection.</strong><br>
+  Built in Blood for macOS, Windows and Linux.</p>
+  <p>
+    <a href="https://github.com/bloodylab/Eargasm/actions/workflows/check.yml"><img alt="Native build and CI status" src="https://github.com/bloodylab/Eargasm/actions/workflows/check.yml/badge.svg?branch=main"></a>
+    <a href="https://github.com/bloodylab/Eargasm/releases"><img alt="Preview 0.1.0" src="https://img.shields.io/badge/preview-0.1.0-ff305e?labelColor=251921"></a>
+    <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.25"><img alt="Blood 0.0.25" src="https://img.shields.io/badge/Blood-0.0.25-c82046?labelColor=251921"></a>
+    <a href="docs/verification.md"><img alt="156 Z3 proofs" src="https://img.shields.io/badge/Z3-156%20proofs-943453?labelColor=251921"></a>
+  </p>
+  <p>
+    <a href="#install"><strong>Get Eargasm</strong></a> &nbsp;·&nbsp;
+    <a href="docs/gallery.md">Screenshots</a> &nbsp;·&nbsp;
+    <a href="docs/guide.md">Listening guide</a> &nbsp;·&nbsp;
+    <a href="docs/commands.md">CLI</a> &nbsp;·&nbsp;
+    <a href="#build-from-source">Build</a>
+  </p>
 </div>
 
-![Eargasm Home in Blood with an audio-reactive backdrop, the local library and a three-song queue](docs/home.png)
+[![Eargasm Home with the crimson waveform, three bundled tracks, playback controls and the queue](docs/home.png)](docs/gallery.md)
 
-Drop a folder onto the window and pick a track. Eargasm keeps your library, playlists and listening history on your computer. The player runs without a browser or an account. It remembers your queue and playback position, then waits for you to press play.
+Drop a folder onto the window, pick a track and press <kbd>F11</kbd>. Eargasm turns the music into a live visual, follows timed lyrics and keeps your queue within reach. Your files, playlists and listening history stay on your computer. Local playback works offline without an account.
 
-## Install
+<a id="install"></a>
+## 📦 Install
 
-Choose the archive for your machine from a tagged release or a completed **Native checks** workflow. For a workflow build, unpack the GitHub artifact first. Each package includes the player, artwork, shaders, fonts and three short original tracks.
+Get a build from [GitHub Releases](https://github.com/bloodylab/Eargasm/releases) or open the latest successful [Native checks run](https://github.com/bloodylab/Eargasm/actions/workflows/check.yml?query=branch%3Amain+is%3Asuccess). For a preview from Actions, sign in to GitHub, download the `eargasm-*` artifact for your platform and unpack the outer ZIP first.
 
-| System | Archive | How to run |
-|---|---|---|
-| macOS 15 or later, Apple Silicon | `Eargasm-macos-arm64.zip` | Unzip, move **Eargasm.app** to Applications and open it. |
-| Windows x64 | `Eargasm-windows-x86_64.zip` | Extract the whole directory and launch **Eargasm.exe**. Keep the adjacent `assets` directory. |
-| Linux x86-64 | `Eargasm-linux-x86_64.tar.gz` | Extract the archive and run `./eargasm` inside the extracted folder. |
-| Linux ARM64 | `Eargasm-linux-arm64.tar.gz` | Use the same steps on an AArch64 system. |
+| Platform | Archive | Start listening |
+| --- | --- | --- |
+| 🍎 macOS 15+ · Apple Silicon | `Eargasm-macos-arm64.zip` | Unzip, move **Eargasm.app** to Applications and open it. |
+| 🪟 Windows · x64 | `Eargasm-windows-x86_64.zip` | Extract the whole folder and launch **Eargasm.exe**. Keep the adjacent **assets** folder. |
+| 🐧 Linux · x86-64 | `Eargasm-linux-x86_64.tar.gz` | Extract and run `./eargasm` in the folder, or run `./install` for a per-user desktop entry. |
+| 🐧 Linux · ARM64 | `Eargasm-linux-arm64.tar.gz` | Use the same steps on an AArch64 system. |
 
-These are preview builds. The Mac app is ad hoc signed and unnotarized. Windows builds are unsigned. If your system blocks a downloaded build, you can [build from source](#build-from-source). Compare the archive’s SHA-256 digest with the entry in the release’s `SHA256SUMS` before installing.
+**Preview signing.** macOS builds are ad hoc signed and unnotarized. Windows builds are unsigned. If your system blocks a download, you can [build locally](#build-from-source).
 
-- **macOS** — Run `shasum -a 256 Eargasm-macos-arm64.zip`.
-- **Windows** — Run `Get-FileHash .\Eargasm-windows-x86_64.zip -Algorithm SHA256` in PowerShell.
-- **Linux** — Run `sha256sum Eargasm-linux-*.tar.gz`. Use a recent glibc distribution with X11 or XWayland. For a desktop entry and a command in `~/.local/bin`, run `./install` from the extracted folder. This installs for your user only.
+<details>
+<summary>Verify a download and check system requirements</summary>
 
-The renderer needs OpenGL 3.3. On Linux, install Zenity for the folder chooser. Dragging files works without it. FFmpeg and ffprobe add metadata, embedded covers, extra audio codecs and audio analysis. Optional local video uses libmpv 2. Connected services use curl 8.3 or later.
+Compare the archive digest with `SHA256SUMS` from the same release or the **checksums** artifact from the same workflow run.
 
-## Inside the player
+| System | Command |
+| --- | --- |
+| macOS | `shasum -a 256 Eargasm-macos-arm64.zip` |
+| Windows PowerShell | `Get-FileHash .\Eargasm-windows-x86_64.zip -Algorithm SHA256` |
+| Linux | `sha256sum Eargasm-linux-*.tar.gz` |
 
-| Discover music | Shape a playlist |
-|---|---|
-| ![Discover showing local listening shortcuts and mood filters](docs/discover.png) | ![Smart playlist editor matching liked tracks with four stars or more](docs/smart.png) |
-| Browse charts for 68 countries, new releases, moods, podcasts and artists you follow. | Combine ratings, genres, years, play counts and time since last listen. Choose a sort order and a limit. |
-| **Tune your headphones** | **Open the stage** |
-| ![Headphone calibration with a balance control and A/B listening](docs/calibration.png) | ![Now Playing with a vinyl sleeve, the queue and ECG progress](docs/record-queue.png) |
-| Calibrate headphones, drag a ten-band EQ curve and save named presets. Hold to compare the sound on each output. | Press **F11** for Now Playing and **S** to change layouts. Switch between visuals, synchronized lyrics and the queue without leaving the stage. |
+The renderer requires OpenGL 3.3. On Linux, use a recent glibc distribution with X11 or XWayland. Zenity enables the folder chooser. Dragging files works without it.
 
-![Crimson Tide with a cover above sound-driven hills and a reflective valley](docs/tide.png)
+Install FFmpeg and ffprobe for metadata, embedded covers, additional codecs and audio analysis. Local video needs libmpv 2. Connected services use curl 8.3 or later.
 
-- **Now Playing** has ten scenes. Open the sliders to try Crimson Tide’s 3D terrain, turn the cover into a vinyl sleeve or follow lyrics in Typography. Adjust motion, intensity and background independently. Choose a Pulse, Line or Spectrum timeline. Hover for a time preview or drag to seek.
-- **Playback** supports MP3, FLAC, WAV and Ogg Vorbis directly. Choose gapless transitions, a fixed crossfade or a mix guided by energy and beat analysis. Adjust pitch and speed independently.
-- **Library** includes an optional offline demo collection and supports watched folders, draggable queue entries, album and artist views, configurable song columns, M3U import and export, grouped playlists and seven rotating library snapshots.
-- **Lyrics** follow line and word timestamps in LRC files. Click to seek, Shift-click to copy a range, or add a translation sidecar. Online lyric lookup is opt-in.
-- **Appearance** includes dark and light palettes, a custom RGB picker, album accents, animated covers, refractive glass, a synchronized Like pulse and subtle hover and press feedback, four mini-player shapes, seasonal particles and reduced motion.
-- **Desktop controls** include native menus, editable shortcuts, media controls, a sleep timer, optional background playback and [62 terminal commands](docs/commands.md) with JSON queries and shell completions. Linux adds MPRIS.
-- **Listening history** includes a daily calendar, recent plays, favorites and optional ListenBrainz reporting.
+</details>
 
-## Connect a library
+## 🎧 Make it yours
 
-Open **Settings → Desktop → Accounts** to connect Jellyfin or an OpenSubsonic server with an API key. Play or queue a track after saving a local copy. Browse server playlists, preview which tracks match and confirm creates or appends. Cider is optional for controlling a separate local Apple Music session.
+The three included tracks let you try the player immediately. Manage them under **Settings → General → Music sources**.
 
-Catalog search retrieves metadata. **Play local** plays a unique library match. **Open** hands external playback to the provider. Eligible podcast episodes download before playback and remember their own positions. See [connections and privacy](docs/guide.md#optional-connections) for credential storage, reporting, proxy settings and service limits.
+| 🎚️ Tune each output | 🪄 Build a smart playlist |
+| --- | --- |
+| [![Ten-band equalizer with a custom curve and a selected frequency](docs/eq.png)](docs/eq.png) | [![Smart playlist matching liked tracks with at least four stars](docs/smart.png)](docs/smart.png) |
+| Drag the EQ curve, calibrate each ear and hold to compare. Save a separate preset for your headphones and speakers. | Bring back favorites you haven’t heard in a month. Combine ratings, genres, play counts and time since last listen. |
+| **💿 Spin a record** | **🌊 Follow the sound** |
+| [![Vinyl Studio with a record sliding out from the album sleeve](docs/record.png)](docs/record.png) | [![Crimson Tide with a cover suspended above a 3D landscape](docs/tide.png)](docs/tide.png) |
+| Click the cover or press <kbd>F11</kbd> for Now Playing. Press <kbd>S</kbd> to cycle layouts and drag the queue grips to change what plays next. | Choose from ten scenes, including Halo, Vinyl Studio and Crimson Tide. Set the intensity, switch to reduced motion or keep just the artwork. |
 
-## Build from source
+[Explore the full gallery →](docs/gallery.md)
 
-Install Blood 0.0.25, Clang 16 or later, Git, an authenticated GitHub CLI and Z3. The [build guide](docs/guide.md#build-from-source) lists platform packages and device checks. Run these commands from the repository root.
+- **Playback** · MP3, FLAC, WAV and Ogg Vorbis play directly. Choose gapless transitions, a fixed crossfade or a mix guided by beat and energy analysis. Adjust pitch and speed independently.
+- **Library** · Watch folders, sort and rearrange columns, group playlists, import or export M3U files and restore one of seven recent snapshots.
+- **Lyrics** · Follow line and word timestamps in LRC files, add a translation sidecar, click a line to seek or Shift-click to copy a range. Online lookup is opt-in.
+- **Appearance** · Pick a palette, choose a custom color or follow the album artwork. Adjust glass and blur, choose a mini-player shape and switch the timeline between Pulse, Line and Spectrum.
+- **Desktop** · Use media keys, editable shortcuts, a sleep timer and optional background playback. Linux also supports MPRIS.
+
+## 🌍 Beyond your folders
+
+Browse charts for 68 countries, new releases, podcasts and artists you follow. Catalog results can play a matching local track or open the provider. Podcast episodes download before playback and remember their own position.
+
+Connect **Jellyfin** or **OpenSubsonic** in **Settings → Desktop → Accounts**. Save music locally, browse remote playlists and preview matches before confirming changes. ListenBrainz reporting and control of a separate local Cider session are optional.
+
+[Connections and privacy](docs/guide.md#optional-connections) · [Feature coverage and limits](docs/coverage.md)
+
+## ⌨️ Control it from the terminal
+
+With the player open and `eargasm` on your PATH, try these commands with the bundled tracks.
+
+```sh
+eargasm find First Light --limit 5
+eargasm play-search --kind album First Light
+eargasm queue-next Static Bloom
+eargasm now-playing
+eargasm timer 30
+```
+
+[All 62 commands](docs/commands.md) include JSON queries, live playback updates and shell completions. The reference also covers the macOS app path and Windows PowerShell.
+
+<a id="build-from-source"></a>
+## 🛠️ Build from source
+
+Install [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25), Clang 16+, Git and an authenticated GitHub CLI. The macOS and Linux checks use Z3. See the [build guide](docs/guide.md#build-from-source) for platform packages and device tests.
+
+```sh
+gh repo clone bloodylab/Eargasm
+cd Eargasm
+```
 
 **macOS and Linux**
 
@@ -67,7 +114,9 @@ scripts/package
 target/eargasm
 ```
 
-**Windows** requires an x64 Developer PowerShell with LLVM, lld-link, the Windows SDK and MSVC build tools.
+Use `scripts/dev` for an isolated development profile and automatic rebuilds.
+
+**Windows** · Open an x64 Developer PowerShell with LLVM, lld-link, the Windows SDK and MSVC build tools.
 
 ```powershell
 ./scripts/setup.ps1
@@ -78,6 +127,10 @@ blood build -o eargasm.exe
 ./eargasm.exe
 ```
 
-For development on macOS and Linux, `scripts/dev` uses an isolated profile and restarts a successful build when playback pauses. The [GitHub-hosted workflow](.github/workflows/check.yml) builds four packages on pushes and pull requests. A matching version tag publishes the validated archives and their checksums.
+## 🧪 Builds and verification
 
-[Shortcuts and CLI](docs/guide.md#keyboard-and-terminal) · [Screenshots](docs/gallery.md) · [Verification scope](docs/coverage.md#proof-boundaries) · [Credits and asset licenses](docs/guide.md#credits)
+[GitHub Actions](.github/workflows/check.yml) builds four packages on GitHub-hosted runners. Pushing a tag that matches the package version starts a release. The workflow checks the version, archives and SHA-256 digests before publishing the downloads.
+
+The [verification suite](docs/verification.md) checks 156 properties across 28 Z3 models, including queue reordering, seek bounds and layout spacing. Device tests exercise rendering and playback separately.
+
+[Architecture](ARCHITECTURE.md) · [Measurements](perf/README.md) · [Contributor guide](AGENTS.md) · [Credits and asset licenses](docs/guide.md#credits)
