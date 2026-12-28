@@ -185,6 +185,7 @@ void eg_policy(int tray,int awake) {
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <shellapi.h>
+#include "windows/cli_install.h"
 static HWND owner;
 static int visible;
 void eg_alert(const char *s,size_t n,const char *artist,size_t len) {

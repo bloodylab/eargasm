@@ -45,7 +45,7 @@ priv fn window(args: Vec<str>, dir: str, requests: std.sync.Channel<Job>, lookup
         Desk.geometry(p.lib.left,p.lib.top,p.lib.width,p.lib.height)
     }
     let opened = std.perf.now_ns()
-    if Desk.assets() == 0 { return 1 }
+    if Desk.assets(!checking && !dev) == 0 { return 1 }
     defer Desk.close()
     if controls {
         // Warm both display buffers before reading the presented image.

@@ -23,7 +23,7 @@ pub enum Action {
     Eq(EqAction), Pitch(i64), Correction(u64,i64), Compare(bool), ResetCalibration,
     Outputs, OutputPage(u64), ChooseOutput(u64),
     Proxy(u64), Alerts, StopAt, Explore(u64),
-    Idle, DismissNotice, Watch, Bind(u64), KeysPage(u64), Defaults, Quick, Favorite, Shelf(u64), Expand(u64), Background, Awake, Native(i32), Find(Server), Cider(bool), More(bool), OpenMusic, Tab(u64), Palette, Backdrop, Strength(u64), Season, Wallpaper, Hide, Shape, Level, Room, Bass, Treble, Battery, Duration, Edit(u64), Folder(u64), Explicit(u64), Follow(u64), Source(u64), Insert(u64,u64), Column, Order(u64), Browse, Download(u64), Go(Page), Back, Search, NewList, List(u64), Import, Play(u64), Select(u64), Toggle, Next, Prev, Shuffle, Repeat,
+    Idle, DismissNotice, Watch, Bind(u64), KeysPage(u64), Defaults, Quick, Favorite, Shelf(u64), Expand(u64), Background, CliInstall(bool), Awake, Native(i32), Find(Server), Cider(bool), More(bool), OpenMusic, Tab(u64), Palette, Backdrop, Strength(u64), Season, Wallpaper, Hide, Shape, Level, Room, Bass, Treble, Battery, Duration, Edit(u64), Folder(u64), Explicit(u64), Follow(u64), Source(u64), Insert(u64,u64), Column, Order(u64), Browse, Download(u64), Go(Page), Back, Search, NewList, List(u64), Import, Play(u64), Select(u64), Toggle, Next, Prev, Shuffle, Repeat,
     Like(u64), Pin(u64), Block(u64), Rate(u64, u64), Album(u64), Artist(u64), Genre(u64), Menu(u64), Add(u64, bool),
     Include(u64, u64), Remove(u64), Drag(u64,bool), Drop(u64), Clear, Panel(u64), Sort, Volume(u64), Mute, Scrub(f32), Seek(f32),
     Glass, GlassLevels(u64,u64), Motion, Speed, Fade, Effect, Timer, Stage, Mini, Full, Copy(u64), MusicSources, ToggleDemos, Mix, Dismiss

@@ -2,7 +2,8 @@ namespace eargasm
 
 pub extern service Desk {
     fn open() -> i32 = "eg_open"
-    fn assets() -> i32 = "eg_assets"
+    fn cli_install(op: i32) -> i32 = "eg_cli_install"
+    fn assets(prefer_bundle: bool) -> i32 = "eg_assets"
     fn close() = "eg_close"
     fn probe(op: i32) -> i32 = "eg_probe"
     fn wait(ms: i32) = "eg_wait"

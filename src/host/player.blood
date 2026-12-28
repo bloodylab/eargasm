@@ -65,6 +65,7 @@ pub struct Player {
     eq_band: u64 = 4
     eq_drag: bool = false
     eq_compare: bool = false
+    cli_status: i32 = 0
     settings_tab: u64 = 0
     accent_draft: Option<AccentDraft> = .None
     accent_drag: Option<AccentDrag> = .None

@@ -122,6 +122,19 @@ priv fn dispatch(mut p: Player, a: Action) needs { Desk, std.sys.Fs } {
             }
         },
         .Favorite => if current(p.lib) is .Some(id) { toggle_like(mut p,id,Desk.now()) },
+        .CliInstall(remove) => {
+            let result = Desk.cli_install(if remove { 2 } else { 1 })
+            p.cli_status = Desk.cli_install(0)
+            let message = if result == -3 { "Move Eargasm to Applications and reopen it." }
+                else if result == -5 || result == 3 { "Another eargasm command is first on PATH." }
+                else if result == -2 { "Existing command or PATH entry left unchanged." }
+                else if result == -4 { "CLI removed. Check your shell profile for the PATH line." }
+                else if result < 0 { "Cannot update the CLI. Check folder permissions." }
+                else if result == 2 { "Add ~/.local/bin to PATH to use eargasm." }
+                else if result == 1 { "Open a new terminal and try eargasm --version." }
+                else { "Eargasm CLI removed." }
+            notify(mut p,message)
+        },
         .Background => p.lib.background = !p.lib.background,
         .Awake => p.lib.awake = !p.lib.awake,
         .Alerts => p.lib.alerts = !p.lib.alerts,
@@ -500,6 +513,7 @@ priv fn dispatch(mut p: Player, a: Action) needs { Desk, std.sys.Fs } {
             p.accent_draft = .None
             p.accent_drag = .None
             p.settings_tab = i
+            if i == 3 { p.cli_status = Desk.cli_install(0) }
         },
         .Eq(op) => eq_action(mut p,op),
         .Pitch(value) => p.lib.pitch = std.num.clamp(value,-12,12),

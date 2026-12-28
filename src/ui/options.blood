@@ -143,16 +143,15 @@ priv fn settings_rows(p: Player, mut a: Action, x: i32, y: i32, w: i32) needs { 
         return
     }
     if p.settings_tab == 3 {
-        let service_y = y + (if std.os.target() == .Windows { 162 } else { 142 })
+        let service_y = y + 180
         if tab("Accounts",x + 12,service_y,128,34,14,false) { a = .Account(0) }
         if tab("Server playlists",x + 148,service_y,168,34,14,false) { a = .ServerLists(.Open) }
-        proxy_controls(p,mut a,x,y + 218,w)
+        proxy_controls(p,mut a,x,y + 231,w)
         option(mut a,x,y,w,IC_MINI,"Keep playing after close",enabled(p.lib.background),.Background)
         option(mut a,x,y + 42,w,IC_TIMER,"Keep awake while playing",enabled(p.lib.awake),.Awake)
-        option(mut a,x,y + 84,w,IC_INFO,"Track notifications",enabled(p.lib.alerts),.Alerts)
-        if std.os.target() == .Windows {
-            text("Notifications require the tray icon. Enable playback after close.",x + 47,y + 133,14,DIM,w - 60)
-        }
+        option(mut a,x,y + 84,w,IC_INFO,if std.os.target() == .Windows { "Track notifications (tray required)" } else { "Track notifications" },enabled(p.lib.alerts),.Alerts)
+        let label = if p.cli_status == 2 { "CLI · Add ~/.local/bin to PATH" } else { "Command line (eargasm)" }
+        option(mut a,x,y + 126,w,IC_SETTINGS,label,if p.cli_status > 0 { "Remove CLI" } else { "Install in PATH" },.CliInstall(p.cli_status > 0))
         return
     }
     option(mut a,x,y,w,IC_TIMER,"Sleep timer",if p.sleep_end > 0.0 { "Cancel timer" } else { "Start timer" },.Timer)

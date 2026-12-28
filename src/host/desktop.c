@@ -31,6 +31,9 @@ double eg_until(int minute) {
 #include <string.h>
 #include <math.h>
 #include <stdatomic.h>
+#ifndef _WIN32
+#include "cli_install.h"
+#endif
 #ifdef _WIN32
 __declspec(dllimport) void __stdcall Sleep(unsigned long ms);
 void eg_wait(int ms) { Sleep(ms); }
@@ -267,7 +270,18 @@ static void release_shader(Shader *program) {
 #include "calibration.h"
 #include "audio/equalizer.h"
 #include "eq_plot.h"
-int eg_assets(void) {
+int eg_assets(bool prefer_bundle) {
+#ifdef __APPLE__
+    // CLI arguments have already been resolved against the caller's directory.
+    // A folder named assets there must not shadow the installed app's shaders.
+    if (prefer_bundle) {
+        const char *dir=GetApplicationDirectory();
+        if (strstr(dir,".app/Contents/MacOS") &&
+            (chdir(dir) || chdir("../Resources"))) return 0;
+    }
+#else
+    (void)prefer_bundle;
+#endif
     if (!FileExists("assets/body.ttf")) {
         ChangeDirectory(GetApplicationDirectory());
         if (!FileExists("assets/body.ttf")) ChangeDirectory("../Resources");
