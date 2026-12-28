@@ -20,7 +20,9 @@ try {
     git -C $sourceDir sparse-checkout set src
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
     if ((git -C $sourceDir rev-parse HEAD) -ne '02566453880e06bec97f5b8160fa6fe1e98397ca') { throw 'Unexpected revision' }
-    clang -O2 -DSUPPORT_FILEFORMAT_FLAC=1 -I "$sourceDir/src" -c src/host/audio/device.c -o target/raudio.obj
+    git -C $sourceDir apply (Resolve-Path 'packaging/vorbis-offset.patch').Path
+    if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    clang -O2 -Wall -Wextra -Werror -DSUPPORT_FILEFORMAT_FLAC=1 -isystem "$sourceDir/src" -c src/host/audio/device.c -o target/raudio.obj
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
     llvm-ar rcs vendor/lib/earaudio.lib target/raudio.obj
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
