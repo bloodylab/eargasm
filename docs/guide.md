@@ -182,7 +182,7 @@ Set `EARGASM_SERVER_SCROBBLE=1` to report qualifying plays to the original Jelly
 
 Use Blood 0.0.25, Clang 16 or newer, Git, an authenticated GitHub CLI and Z3. The setup scripts verify raylib 6.2 release checksums and compile its audio module from the pinned source revision with FLAC enabled. The native window requires OpenGL 3.3. Install FFmpeg for tags via ffprobe, embedded artwork, extra codecs and device tests. The macOS app checks standard Homebrew paths as well as PATH.
 
-On Linux, use a glibc system with X11 or XWayland. Install the GL and X11 development packages and Zenity for folder selection. On Debian 13 these include `libgl-dev libx11-dev libxrandr2 libxinerama1 libxcursor1 libxi6 libglib2.0-dev pkg-config libasound2t64 zenity libgtk-3-0t64 libpangocairo-1.0-0`. On macOS use Xcode's command line tools.
+On Linux, use a glibc system with X11 or XWayland. Install the GL and X11 development packages and Zenity for folder selection. On Debian 13 these include `libgl-dev libx11-dev libxrandr2 libxinerama1 libxcursor1 libxi6 libglib2.0-dev pkg-config libasound2t64 zenity libgtk-3-0t64 libpangocairo-1.0-0`. On macOS use Xcode's command line tools. To package the DMG, install Python 3.11+ with venv. Set `PYTHON` to its executable if needed. Packaging installs hash-pinned tools into a temporary environment and checks the signed app on a read-only mount. Both the DMG and ZIP land in `dist/`.
 
 ```sh
 scripts/setup

@@ -1,6 +1,6 @@
 # Eargasm from the terminal
 
-Use the same executable for the window and the terminal. The examples below use `eargasm` on your PATH. On macOS, the installed executable is `/Applications/Eargasm.app/Contents/MacOS/Eargasm`.
+Open **Settings → Desktop → Command line (eargasm) → Install in PATH**, restart your terminal and run `eargasm --version`. [Setup and removal](guide.md#keyboard-and-terminal) The examples below use `eargasm` on your PATH. On macOS, the installed executable is `/Applications/Eargasm.app/Contents/MacOS/Eargasm`.
 
 On Windows, run `.\Eargasm.exe` from the extracted directory. Windows treats it as a GUI application, so use an explicit pipe or redirect output for console commands in both cmd and PowerShell. In cmd, run `.\Eargasm.exe status | more`. In PowerShell, run `.\Eargasm.exe status | ConvertFrom-Json` to inspect the status fields.
 

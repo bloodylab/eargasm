@@ -41,3 +41,5 @@ for (const [field, label] of [['version', 'release'], ['toolchain', 'Blood']]) {
 assert.ok(overview.includes('/badge/Z3-' + proofs + '%20proofs-'), 'Stale proof badge')
 assert.ok(overview.includes(proofs + ' properties across ' + models.length + ' Z3 models'), 'Stale verification summary')
 console.log('Checked', files.length, 'documents and', images.size, 'linked PNGs')
+assert.ok(overview.includes('gh repo clone bloodylab/eargasm\ncd eargasm\n'), 'Check repository casing')
+assert.ok(overview.includes('Eargasm-macos-arm64.dmg') && overview.includes('Install in PATH'), 'Missing installation instructions')

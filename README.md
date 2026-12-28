@@ -13,7 +13,7 @@
     <a href="#install"><strong>Get Eargasm</strong></a> &nbsp;·&nbsp;
     <a href="docs/gallery.md">Screenshots</a> &nbsp;·&nbsp;
     <a href="docs/guide.md">Listening guide</a> &nbsp;·&nbsp;
-    <a href="docs/commands.md">CLI</a> &nbsp;·&nbsp;
+    <a href="#cli">Install the CLI</a> &nbsp;·&nbsp;
     <a href="#build-from-source">Build</a>
   </p>
 </div>
@@ -29,10 +29,19 @@ Drop a folder onto the window, pick a track and press <kbd>F11</kbd>. Eargasm tu
 
 | Platform | Archive | Start listening |
 | --- | --- | --- |
-| 🍎 macOS 15+ · Apple Silicon | [`Eargasm-macos-arm64.zip`](https://github.com/bloodylab/eargasm/releases/latest/download/Eargasm-macos-arm64.zip) | Unzip, move **Eargasm.app** to Applications and open it. |
+| 🍎 macOS 15+ · Apple Silicon | [**Mac DMG**](https://github.com/bloodylab/eargasm/releases/latest/download/Eargasm-macos-arm64.dmg) · [ZIP](https://github.com/bloodylab/eargasm/releases/latest/download/Eargasm-macos-arm64.zip) | Open the DMG, drag **Eargasm** to **Applications**, eject the disk and launch the installed copy. |
 | 🪟 Windows · x64 | [`Eargasm-windows-x86_64.zip`](https://github.com/bloodylab/eargasm/releases/latest/download/Eargasm-windows-x86_64.zip) | Extract the whole folder and launch **Eargasm.exe**. Keep the adjacent **assets** folder. |
 | 🐧 Linux · x86-64 | [`Eargasm-linux-x86_64.tar.gz`](https://github.com/bloodylab/eargasm/releases/latest/download/Eargasm-linux-x86_64.tar.gz) | Extract and run `./eargasm` in the folder, or run `./install` for a per-user desktop entry. |
 | 🐧 Linux · ARM64 | [`Eargasm-linux-arm64.tar.gz`](https://github.com/bloodylab/eargasm/releases/latest/download/Eargasm-linux-arm64.tar.gz) | Use the same steps on an AArch64 system. |
+
+<details>
+<summary>Preview the Mac installer</summary>
+
+![The Eargasm disk image in Finder with a glowing pulse arrow from the app to the Applications folder](docs/install-macos.png)
+
+The ZIP contains the same app. Extract it and move **Eargasm.app** to **Applications** before setting up the [optional CLI](#cli).
+
+</details>
 
 **Code signing.** macOS builds are ad hoc signed and unnotarized. Windows builds are unsigned. If your system blocks a download, you can [build locally](#build-from-source).
 
@@ -43,7 +52,7 @@ Compare the archive digest with `SHA256SUMS` from the same release or the **chec
 
 | System | Command |
 | --- | --- |
-| macOS | `shasum -a 256 Eargasm-macos-arm64.zip` |
+| macOS | `shasum -a 256 Eargasm-macos-arm64.dmg` |
 | Windows PowerShell | `Get-FileHash .\Eargasm-windows-x86_64.zip -Algorithm SHA256` |
 | Linux | `sha256sum Eargasm-linux-*.tar.gz` |
 
@@ -81,9 +90,16 @@ Connect **Jellyfin** or **OpenSubsonic** in **Settings → Desktop → Accounts*
 
 [Connections and privacy](docs/guide.md#optional-connections) · [Feature coverage and limits](docs/coverage.md)
 
-## ⌨️ Control it from the terminal
+<a id="cli"></a>
+## ⌨️ Install the CLI
 
-With the player open and `eargasm` on your PATH, try these commands with the bundled tracks.
+1. Open Eargasm from its permanent location. On Mac, use the copy in **Applications**.
+2. Go to **Settings → Desktop → Command line (eargasm)** and select **Install in PATH**.
+3. Restart your terminal and run `eargasm --version`. In Windows PowerShell, use `eargasm --version | Out-String`.
+
+This installs the command for your account. On macOS and Linux, Eargasm creates `~/.local/bin/eargasm` and can add that directory to your zsh or Bash startup file. On Windows, it adds the app folder to your user PATH. Choose **Remove CLI** in the same row before moving the app. [Shell setup and troubleshooting](docs/guide.md#keyboard-and-terminal)
+
+With the player open, try these commands with the bundled tracks.
 
 ```sh
 eargasm find First Light --limit 5
@@ -98,7 +114,7 @@ eargasm timer 30
 <a id="build-from-source"></a>
 ## 🛠️ Build from source
 
-Install [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25), Clang 16+, Git and an authenticated GitHub CLI. The macOS and Linux checks use Z3. See the [build guide](docs/guide.md#build-from-source) for platform packages and device tests.
+Install [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25), Clang 16+, Git and an authenticated GitHub CLI. The macOS and Linux checks use Z3. Building the Mac installer also requires Python 3.11+ with venv and the Xcode command line tools. See the [build guide](docs/guide.md#build-from-source) for platform packages and device tests.
 
 ```sh
 gh repo clone bloodylab/eargasm
