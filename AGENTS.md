@@ -36,4 +36,4 @@ Refresh gallery images from `target/eargasm --capture --controls` using the fixt
 
 ## Distribution
 
-Use GitHub-hosted runners exclusively. Keep workflow permissions read-only except for the tag publication job. Pin action revisions and verify dependency digests. A push of a matching `vMAJOR.MINOR.PATCH` tag publishes a release. Update the package version and macOS bundle metadata together. Only tag or publish when explicitly requested.
+Use GitHub-hosted runners exclusively. Keep workflow permissions read-only except for the tag publication job. Pin action revisions and verify dependency digests. A push of a matching `vMAJOR.MINOR.PATCH` tag publishes a release. Update the package version, macOS bundle metadata, service user agents and README badges together. Run `node scripts/check-docs.cjs` to check local links, screenshots and badge values. Only tag or publish when explicitly requested.

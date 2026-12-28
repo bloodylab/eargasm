@@ -32,7 +32,7 @@ for archive in "${archives[@]}"; do
         echo "Unexpected archive member in $archive" >&2
         exit 1
     fi
-    for asset in eargasm.png liquid.fs tide.vs tide.fs record.fs progress.fs glass.fs heart.fs shimmer.fs picker.fs icons.png flags.png Twemoji-LICENSE.txt body.ttf bold.ttf rtl.ttf {0,1,2}.mp3 Artwork-LICENSE.txt; do
+    for asset in eargasm.png liquid.fs tide.vs tide.fs record.fs progress.fs glass.fs heart.fs shimmer.fs picker.fs icons.png flags.png body.ttf bold.ttf rtl.ttf {0,1,2}.mp3 {Artwork,DejaVu,Lucide,Twemoji,raylib}-LICENSE.txt GoogleSansFlex-{AUTHORS,OFL,TRADEMARKS}.txt; do
         grep -Fxq "$root/assets/$asset" "$work/list" || { echo "Missing $asset in $archive" >&2; exit 1; }
     done
 done

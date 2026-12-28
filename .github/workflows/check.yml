@@ -8,6 +8,16 @@ on:
 permissions:
   contents: read
 jobs:
+  docs:
+    name: Check documentation and screenshots
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: node scripts/check-docs.cjs
+
   desktop:
     name: Build and test ${{ matrix.platform }}
     timeout-minutes: 40
@@ -58,14 +68,16 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y clang libglib2.0-dev pkg-config dbus-daemon libglib2.0-bin libasound2t64 libgl-dev libx11-dev libxrandr2 libxinerama1 libxcursor1 libxi6 libgl1-mesa-dri xvfb xauth z3 ffmpeg
       - if: runner.os == 'macOS'
         run: brew install z3
-      - if: runner.os != 'Windows'
+      - name: Check, prove, build and run audio sanitizers
+        if: runner.os != 'Windows'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           scripts/setup
           scripts/check
           scripts/check-pcm-sanitizers
-      - if: runner.os == 'Linux'
+      - name: Exercise the CLI, services, renderer and Linux desktop
+        if: runner.os == 'Linux'
         run: |
           xvfb-run -a node scripts/check-cli.cjs --live
           scripts/loopback
@@ -97,7 +109,8 @@ jobs:
           test -s "$XDG_DATA_HOME/eargasm/assets/liquid.fs"
       - if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
-      - if: runner.os == 'Windows'
+      - name: Test, build and inspect the Windows package
+        if: runner.os == 'Windows'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -155,7 +168,7 @@ jobs:
 
   archives:
     name: Validate packages
-    needs: desktop
+    needs: [desktop, docs]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
