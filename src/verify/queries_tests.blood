@@ -1,0 +1,78 @@
+namespace eargasm
+
+test "CLI queries preserve queue occurrences and library IDs across pages" {
+    provide { Desk } {
+        let p = Player { lib: initial() }
+        p.lib.queue = [2,0,2]
+        p.lib.cursor = 2
+        let queue = std.json.decode<QueryTracks>(cli_read(p,["--queue-list"]) ?? "")?
+        assert queue.total == 3 && queue.items[0].id == 3 && !queue.items[0].current
+        assert queue.items[2].id == 3 && queue.items[2].current && queue.items[2].position == 3
+        let page = std.json.decode<QueryTracks>(cli_read(p,["--library","--offset","1","--limit","1"]) ?? "")?
+        assert page.total == 3 && page.items.len() == 1 && page.items[0].id == 2
+        let found = std.json.decode<QueryTracks>(cli_read(p,["--find","FIRST","Light","--limit","1","--offset","2"]) ?? "")?
+        assert found.items.len() == 1 && found.items[0].id == 3 && found.total == 3
+        let empty = std.json.decode<QueryTracks>(cli_read(p,["--find","Nothing here"]) ?? "")?
+        assert empty.total == 0 && empty.items.is_empty()
+        let end = std.json.decode<QueryTracks>(cli_read(p,["--library","--offset","18446744073709551615"]) ?? "")?
+        assert end.total == 3 && end.items.is_empty()
+    }
+}
+
+test "CLI queries use the saved filters history and smart playlists" {
+    provide { Desk } {
+        let p = Player { lib: initial() }
+        p.lib.songs[1].liked = true
+        p.lib.songs[2].pinned = true
+        p.lib.history = [0,2]
+        p.lib.lists = [Playlist { name: "Mix", songs: [1,0] },Playlist { name: "Smart", rule: "genre:ambient" }]
+        let liked = std.json.decode<QueryTracks>(cli_read(p,["--liked"]) ?? "")?
+        let pinned = std.json.decode<QueryTracks>(cli_read(p,["--pinned"]) ?? "")?
+        let history = std.json.decode<QueryTracks>(cli_read(p,["--history"]) ?? "")?
+        assert liked.total == 1 && liked.items[0].id == 2
+        assert pinned.total == 1 && pinned.items[0].id == 3
+        assert history.items[0].id == 3 && history.items[1].id == 1
+        let lists = std.json.decode<QueryLists>(cli_read(p,["--playlists","--offset","1"]) ?? "")?
+        assert lists.total == 2 && lists.items[0].id == 2 && lists.items[0].smart
+        let mix = std.json.decode<QueryTracks>(cli_read(p,["--playlist","1","--limit","1"]) ?? "")?
+        let smart = std.json.decode<QueryTracks>(cli_read(p,["--playlist","2"]) ?? "")?
+        assert mix.total == 2 && mix.items[0].id == 2
+        assert smart.total == 1 && smart.items[0].id == 3
+    }
+}
+
+test "CLI queries expose metadata without local paths or server identities" {
+    provide { Desk } {
+        let p = Player { lib: initial() }
+        p.lib.songs[0].path = "/private/music"
+        p.lib.songs[0].art = "/private/art"
+        p.lib.songs[0].decoded = "/private/cache"
+        p.lib.songs[0].server_origin = "private-server"
+        p.lib.days = [Daily { day: 1, ms: 123 }]
+        let item = cli_read(p,["--track","1"]) ?? ""
+        let song = std.json.decode<QueryTrack>(item)?
+        assert song.id == 1 && song.title == "Vermilion" && !item.contains("private")
+        let now = cli_read(p,["--now-playing","--raw"]) ?? ""
+        assert !now.contains("private") && now == (cli_read(p,["--now-playing"]) ?? "")
+        let s = std.json.decode<Status>(now)?
+        assert s.title == song.title && s.status == "stopped"
+        let stats = std.json.decode<QueryStats>(cli_read(p,["--stats"]) ?? "")?
+        assert stats.tracks == 3 && stats.duration == 69 && stats.listening_ms == 123
+        let devices = query_devices([Sink { key: "private", name: "USB", index: 0 }],"private")
+        let outputs = std.json.decode<QueryDevices>(devices)?
+        assert outputs.devices[0].selected && !devices.contains("private")
+    }
+}
+
+test "CLI queries reject unknown flags bad indices and malformed pages" {
+    provide { Desk } {
+        let p = Player { lib: initial() }
+        assert !cli_query([]) && !cli_query(["--play","--library"]) && cli_query(["--track"])
+        let bad: Vec<Vec<str>> = [[],["--play"],["--track"],["--track","0"],["--track","4"],
+            ["--playlist","1"],["--find"," "],["--find","--limit","1"],["--find","a","--typo"],
+            ["--library","--limit","0"],["--library","--limit","101"],["--liked","--offset","-1"],
+            ["--pinned","--limit"],["--history","--offset","0","--offset","0"],
+            ["--library","--limit","1","--limit","2"],["--stats","x"],["--devices","x"],["--now-playing","x"]]
+        for args in bad { assert cli_read(p,args) is .None }
+    }
+}

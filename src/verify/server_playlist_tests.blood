@@ -1,0 +1,146 @@
+namespace eargasm
+
+test "server playlists reject stale destinations and isolate opaque ids" {
+    let base = "https://music.test/account"
+    let prefix = server_origin(.Subsonic,base,"")
+    let req = ServerListRequest { server:.Subsonic,op:.Append,prefix:prefix.clone(),id:"a&b",ids:["x&y","2","2"] }
+    assert (try playlist_command(req,"https://music.test/other","")).is_err()
+    let cmd = playlist_command(req,base,"") ?? { assert false; return }
+    assert cmd.args.contains("POST") && !cmd.args.contains("--location")
+    assert cmd.args.contains("$base/rest/updatePlaylist.view?f=json&playlistId=a%26b&songIdToAdd=x%26y&songIdToAdd=2&songIdToAdd=2&v=1.16.1&c=eargasm&apiKey={{EARGASM_SUBSONIC_KEY:url}}")
+    assert !playlist_written(req,"{\"subsonic-response\":{\"status\":\"failed\"}}")
+    assert !playlist_written(req,"")
+    req.id = ".."
+    assert (try playlist_command(req,base,"")).is_err()
+    req.id = "mix"
+    req.ids.clear()
+    assert (try playlist_command(req,base,"")).is_err()
+    req.ids = Vec.filled(501,"song")
+    assert (try playlist_command(req,base,"")).is_err()
+}
+
+test "server playlists preserve order and reject incomplete and refused reads" {
+    let body = "{\"Items\":[{\"Id\":\"a\",\"Name\":\"First\"},{\"Id\":\"a\",\"Name\":\"Again\"}]}"
+    let rows = playlist_rows(.Jellyfin,"j:base:","mix",body)?
+    assert rows.len() == 2 && rows[0].origin == "j:base:a" && rows[1].title == "Again"
+    assert (try playlist_rows(.Jellyfin,"j:base:","","{\"Items\":[],\"TotalRecordCount\":1}")).is_err()
+    assert (try playlist_rows(.Subsonic,"s:base:","","{\"subsonic-response\":{\"status\":\"failed\"}}")).is_err()
+}
+
+@tag("loopback")
+test "server playlists list read create append and handle refused writes on loopback" {
+    provide { std.sys.Host } {
+        if std.sys.Env.var("EARGASM_FIXTURE") != .Some("1") { return }
+        for server in [Server.Jellyfin,Server.Subsonic] {
+            let base = if server == .Jellyfin { "http://127.0.0.1:19882" } else { "http://127.0.0.1:19883" }
+            let actual = server_base(server) ?? ""
+            if actual != base { assert false; return }
+            let lists = server_list_run(ServerListRequest { server,op:.Browse })
+            assert lists.ok && lists.rows.len() == 1 && lists.rows[0].id == "mix"
+            let req = ServerListRequest { server,op:.Read,prefix:lists.prefix.clone(),id:"mix" }
+            let songs = server_list_run(req)
+            assert songs.ok && songs.rows.len() == 1 && songs.rows[0].origin == server_origin(server,base,"id")
+            req.ids = ["id","id"]
+            req.op = .Append
+            assert server_list_run(req).ok
+            req.op = .Create
+            req.id = ""
+            req.name = "List & Co"
+            assert server_list_run(req).ok
+            req.name = "Denied"
+            assert !server_list_run(req).ok
+        }
+    }
+}
+
+test "server playlists require explicit confirmation and never replay uncertain writes" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { lib: Library { demos:false,songs:[local_track("/one"),local_track("/two"),local_track("/three")],
+            lists:[Playlist { name:"Mix",songs:[0,1,2,0] }] } }
+        let base = "https://music.test/account"
+        p.lib.songs[0].server_origin = server_origin(.Jellyfin,base,"a")
+        p.lib.songs[1].server_origin = server_origin(.Jellyfin,"https://music.test/other","b")
+        p.lib.songs[2].server_origin = server_origin(.Subsonic,base,"c")
+        p.server_lists = ServerLists { open:true,user:"me",prefix:server_origin(.Jellyfin,base,"") }
+        server_list_action(mut p,.Source)
+        server_list_action(mut p,.Preview(0))
+        assert p.pending.is_empty() && p.server_lists.skipped == 2
+        server_list_action(mut p,.Cancel)
+        server_list_action(mut p,.Confirm)
+        assert p.pending.is_empty()
+        server_list_action(mut p,.Source)
+        server_list_action(mut p,.Preview(0))
+        server_list_action(mut p,.Confirm)
+        server_list_action(mut p,.Confirm)
+        assert p.pending.len() == 1 && p.server_lists.busy
+        let .ServerLists(req) = p.pending[0] else { assert false; return }
+        assert req.op == .Create && req.ids == ["a","a"] && req.name == "Mix"
+        server_list_finish(mut p,ServerListReply {})
+        server_list_action(mut p,.Confirm)
+        assert p.pending.len() == 1 && !p.server_lists.busy && p.server_lists.prefix.is_empty()
+        assert p.lib.lists[0].songs == [0,1,2,0]
+    }
+}
+
+test "server playlist previews reject invalid names and counts before queueing" {
+    provide { Desk, std.sys.MemFs } {
+        let base = "https://music.test"
+        let p = Player { lib:Library { demos:false,songs:[local_track("/one")],
+            lists:[Playlist { name:" ",songs:[0] }] } }
+        p.lib.songs[0].server_origin = server_origin(.Subsonic,base,"a")
+        p.server_lists = ServerLists { open:true,server:.Subsonic,prefix:server_origin(.Subsonic,base,"") }
+        server_list_action(mut p,.Source)
+        let limit = std.text.join(Vec.filled(128,"é"),"")
+        for name in [""," \t","a\0b","${limit}a"] {
+            p.lib.lists[0].name = name.clone()
+            server_list_action(mut p,.Preview(0))
+            assert p.server_lists.problem.contains("name")
+            server_list_action(mut p,.Confirm)
+            assert p.pending.is_empty() && !p.server_lists.busy && p.server_lists.draft.is_some()
+        }
+        p.lib.lists[0].name = limit.clone()
+        p.lib.lists[0].songs = Vec.filled(501,0)
+        server_list_action(mut p,.Preview(0))
+        assert p.server_lists.problem.contains("500")
+        server_list_action(mut p,.Confirm)
+        assert p.pending.is_empty()
+        p.lib.lists[0].songs = Vec.filled(500,0)
+        server_list_action(mut p,.Preview(0))
+        assert p.server_lists.problem.is_empty()
+        p.server_lists.draft = .Some(ServerListRequest { server:.Subsonic,op:.Create,
+            prefix:server_origin(.Subsonic,base,""),name:"Mix" })
+        server_list_action(mut p,.Confirm)
+        assert p.pending.is_empty() && p.server_lists.problem.contains("No saved tracks")
+    }
+}
+
+test "server playlist limits count encoded IDs and the current Jellyfin user" {
+    let base = "https://music.test"
+    let req = ServerListRequest { server:.Subsonic,op:.Append,prefix:server_origin(.Subsonic,base,""),
+        id:"m",name:"",ids:Vec.filled(200,"&&&&&&&&&&") }
+    assert playlist_problem(req,"").contains("7000")
+    assert (try playlist_command(req,base,"")).is_err()
+    req.ids = ["a"]
+    assert playlist_problem(req,"").is_empty()
+    req.server = .Jellyfin
+    req.prefix = server_origin(.Jellyfin,base,"")
+    req.ids = Vec.filled(42,std.text.join(Vec.filled(160,"a"),""))
+    req.ids.push(std.text.join(Vec.filled(41,"&"),""))
+    assert playlist_write(req,"u")?.suffix.len() == 7000
+    assert playlist_problem(req,"&").contains("7000")
+    assert (try playlist_command(req,base,"&")).is_err()
+    req.op = .Create
+    req.id = ""
+    req.name = "N"
+    req.ids = Vec.filled(146,std.text.join(Vec.filled(80,"\""),""))
+    req.ids.push(std.text.join(Vec.filled(129,"a"),""))
+    assert playlist_write(req,"u")?.body.len() == 24000
+    assert playlist_problem(req,"uu").contains("24000")
+    assert (try playlist_command(req,base,"uu")).is_err()
+    assert playlist_problem(req,"").contains("user ID")
+    provide { Desk } {
+        let p = Player { lib:Library {},server_lists:ServerLists { busy:true,op:.Create } }
+        server_list_finish(mut p,ServerListReply { problem:playlist_problem(req,"uu") })
+        assert p.server_lists.status.starts_with("Not sent.") && p.server_lists.status.contains("24000")
+    }
+}

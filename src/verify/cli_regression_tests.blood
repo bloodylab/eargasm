@@ -1,0 +1,56 @@
+namespace eargasm
+
+test "CLI open help takes precedence over a literal file unless escaped" {
+    provide { std.sys.MemFs } {
+        let path = std.sys.Fs.resolve("--help")?
+        std.sys.write_text(path,"fixture")?
+        assert cli_args(["open","--help"]) == .Some(["--help","open"])
+        assert cli_args(["--open","--help"]) == .Some(["--help","open"])
+        assert cli_args(["--","--help"]) == .Some([path.clone()])
+    }
+}
+
+test "CLI legacy seek replaces a scrub and reports unavailable playback" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { lib: initial(), loaded: true, length: 120.0, elapsed: 40.0, scrub: .Some(70.0) }
+        assert control(mut p,["--seek","15"]) && p.elapsed == 15.0 && p.scrub.is_none()
+        assert control(mut p,["--seek","+5"]) && p.elapsed == 20.0
+        assert control(mut p,["--seek","-8"]) && p.elapsed == 12.0
+        p.loaded = false
+        p.lib.songs[0].missing = true
+        assert !control(mut p,["--seek","5"])
+        p.lib.queue.clear()
+        assert !control(mut p,["--seek","5"])
+    }
+}
+
+test "CLI mailbox cleanup requires an expired canonical job artifact" {
+    for suffix in [".reply",".tmp",".reply.tmp"] {
+        let name = "42-1.job$suffix"
+        assert stale_message(name,0)
+        assert !stale_message(name,REQUEST_NS)
+        assert !stale_message(name,ORPHAN_NS)
+        assert stale_message(name,ORPHAN_NS + 1)
+    }
+    for name in ["notes.tmp","42-1.job","42-1.reply","42-1.job.tmp.tmp","42-1.job.reply.bak",
+        "0-1.job.tmp","042-1.job.reply","42-01.job.reply","x-1.job.tmp","4294967296-1.job.tmp",
+        "42-18446744073709551616.job.reply","42-18446744073709551615.job.reply"] {
+        assert !stale_message(name,std.u64.MAX)
+    }
+}
+
+test "CLI mailbox cleanup bounds removals and preserves active or unrelated entries" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { lib: initial() }
+        std.sys.Fs.make_dir_all("/control/42-0.job.tmp")?
+        let keep = ["notes.job","notes.tmp","42-$ORPHAN_NS.job.reply","42-$ORPHAN_NS.job.tmp"]
+        for name in keep { std.sys.write_text("/control/$name","keep")? }
+        for pid in 1..=17 { std.sys.write_text("/control/$pid-0.job.reply","old")? }
+        assert !accept_messages(mut p,"/control",.Some(ORPHAN_NS))
+        assert std.sys.Fs.list("/control")?.len() == keep.len() + 2
+        assert !accept_messages(mut p,"/control",.Some(ORPHAN_NS))
+        assert std.sys.Fs.list("/control")?.len() == keep.len() + 1
+        for name in keep { assert std.sys.Fs.read_text("/control/$name")? == "keep" }
+        assert std.sys.Fs.exists("/control/42-0.job.tmp")?
+    }
+}

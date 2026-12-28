@@ -1,0 +1,151 @@
+namespace eargasm
+
+priv fn browsing_episodes(p: Player) -> bool {
+    p.page == .Search && p.provider == .Episode && !p.server_query.is_empty() && p.show_index < p.shows.len()
+}
+
+priv fn subscribed(l: Library, key: str) -> bool {
+    let id = std.num.parse_u64(key) ?? return false
+    for show in l.subscriptions { if show.id == id { return true } }
+    false
+}
+
+priv fn saved_shows(mut p: Player) needs { Desk } {
+    if p.lib.subscriptions.is_empty() {
+        notify(mut p,"Search for a podcast, then choose Subscribe.")
+        return
+    }
+    reset_lookup(mut p)
+    p.lookup.state = .Ready
+    p.scroll = 0
+    p.provider = .Podcast
+    p.server_query = ""
+    p.remote.clear()
+    for show in p.lib.subscriptions {
+        p.remote.push(Remote { server: .Podcast, id: "${show.id}", title: show.title.clone(), artist: show.artist.clone(), album: "" })
+    }
+}
+
+priv fn subscribe(mut p: Player, i: u64) needs { Desk } {
+    if i >= p.remote.len() || p.remote[i].server != .Podcast { return }
+    let show = p.remote[i]
+    let id = std.num.parse_u64(show.id) ?? return
+    if subscribed(p.lib,show.id) {
+        p.lib.subscriptions.retain { sub => sub.id != id }
+        if p.server_query.is_empty() {
+            let _ = p.remote.remove(i) ?? return
+            p.scroll = std.num.min(p.scroll,std.num.max(0,p.remote.len().to_i32() - 1) * 62)
+        }
+        announce(mut p,IC_CHECK,"Unsubscribed")
+    } else {
+        if p.lib.subscriptions.len() >= 1000 {
+            notify(mut p,"Subscription limit reached")
+            return
+        }
+        if id == 0 || show.title.is_empty() || show.title.len() > 1024 || show.artist.len() > 1024 {
+            notify(mut p,"Invalid podcast details")
+            return
+        }
+        p.lib.subscriptions.push(Podcast { id, title: show.title.clone(), artist: show.artist.clone() })
+        announce(mut p,IC_CHECK,"Subscribed")
+    }
+    p.dirty = true
+}
+
+priv fn open_episodes(mut p: Player, i: u64) {
+    if i >= p.remote.len() || p.remote[i].server != .Podcast { return }
+    p.show_query = p.server_query.clone()
+    p.show_scroll = p.scroll
+    p.show_index = i
+    p.server_query = p.remote[i].id.clone()
+    p.shows.clear()
+    std.mem.swap(mut p.shows,mut p.remote)
+    p.scroll = 0
+    p.offset = 0
+    p.provider = .Episode
+    let term = p.server_query.clone()
+    lookup(mut p,.Episode,term,0)
+}
+
+priv fn back_to_shows(mut p: Player) {
+    if !browsing_episodes(p) { return }
+    reset_lookup(mut p)
+    p.lookup.state = .Ready
+    p.remote.clear()
+    std.mem.swap(mut p.shows,mut p.remote)
+    p.provider = .Podcast
+    p.server_query = p.show_query.clone()
+    p.scroll = p.show_scroll
+}
+
+priv fn show_releases(mut p: Player, index: u64) {
+    if index >= p.lib.followed.len() { return }
+    p.query = p.lib.followed[index].clone()
+    go(mut p,.Search)
+    p.editing = false
+    p.artist_index = index
+    let term = p.query.clone()
+    lookup(mut p,.Releases,term,0)
+}
+
+priv fn browsing_releases(p: Player) -> bool {
+    p.page == .Search && p.provider == .Releases && !p.server_query.is_empty()
+}
+
+/// Only ask for release metadata on an explicit request. Start one lookup
+/// at a time, so leaving the page stops the batch after the in-flight call.
+@derive(Copy)
+priv struct News {
+    ticket: u64 = 0
+    open: bool = false
+    next: u64 = 0
+    stop: u64 = 0
+    failures: u64 = 0
+}
+
+priv fn news_page(p: Player) -> bool {
+    p.news.open && browsing_releases(p)
+}
+
+priv fn request_news(mut p: Player) {
+    if !news_page(p) || p.news.next >= p.news.stop { return }
+    let i = p.news.next
+    let .Some(artist) = p.lib.followed.get_cloned(i) else {
+        p.news.stop = i
+        return
+    }
+    p.pending.push(.News(p.news.ticket,i,move artist,p.market.clone()))
+}
+
+priv fn more_news(mut p: Player) {
+    if p.lib.followed.is_empty() { return }
+    if !news_page(p) {
+        go(mut p,.Search)
+        p.editing = false
+        p.query = ""
+        p.provider = .Releases
+        p.server_query = "Following"
+        p.news = News { ticket: p.news.ticket, open: true }
+    }
+    if p.news.next < p.news.stop { return }
+    p.lookup.state = .Idle
+    p.news.stop = std.num.min(p.lib.followed.len(),p.news.next + 5)
+    request_news(mut p)
+}
+
+priv fn receive_news(mut p: Player, ticket: u64, index: u64, batch: Option<Vec<Remote>>) {
+    if !news_page(p) || ticket != p.news.ticket || index != p.news.next || index >= p.news.stop { return }
+    if batch is .Some(rows) {
+        let seen: Set<str> = Set.new()
+        for row in p.remote { let _ = seen.insert(row.id.clone()) }
+        for row in rows {
+            if seen.insert(row.id.clone()) {
+                p.remote.push(Remote { server: .Releases,id: row.id.clone(),title: row.title.clone(),artist: row.artist.clone(),album: row.album.clone() })
+            }
+        }
+        p.remote.sort_by { a,b => std.text.cmp(b.album,a.album) }
+        p.remote.truncate(std.num.min(p.remote.len(),250))
+    } else { p.news.failures += 1 }
+    p.news.next += 1
+    request_news(mut p)
+}

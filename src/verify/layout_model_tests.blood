@@ -1,0 +1,89 @@
+namespace eargasm
+
+test "close targets stay inside headers with equal margins and clear the next action" {
+    let tops: Vec<i32> = [8,18,-20]
+    let insets: Vec<i32> = [20,23,28,30,32,34,37]
+    for top in tops {
+        for inset in insets {
+            let (x,y) = close_target(840,top,inset)
+            assert y - top == 840 - (x + 32)
+            assert y >= top + 4 && y + 32 <= top + 2 * inset - 4
+            if inset == 20 { assert y + 32 < top + 52 - 15 }
+        }
+    }
+}
+
+test "layout model partitions the calibration strip at every desktop width" {
+    for width in 840..16385 {
+        let rail = rail_size(width.to_i32())
+        let area = width.to_i32() - rail - 52
+        assert area - 555 >= 155
+        let x = rail + 24 + 7 + 9
+        let inner = area - 32
+        let edge = x - 1
+        let smallest = inner
+        let largest: i32 = 0
+        for band in 0..6 {
+            let (left,cell) = segment_bounds(x,inner,band.to_i32(),6)
+            assert left == edge + 4 && cell >= 108
+            edge = left + cell
+            smallest = std.num.min(smallest,cell)
+            largest = std.num.max(largest,cell)
+        }
+        assert largest - smallest <= 1 && edge == width.to_i32() - 28 - 7 - 9 - 3
+    }
+}
+
+test "layout model reaches the last playlist exactly at each rail capacity transition" {
+    let fits: u64 = 0
+    for height in 590..16385 {
+        let bottom = height.to_i32()
+        // Count complete painted rows without duplicating rail_limit's division.
+        while RAIL_LIST_TOP + fits.to_i32() * 36 + 34 <= bottom - 65 { fits += 1 }
+        assert fits > 0
+        assert rail_limit(0,bottom) == 0
+        assert rail_limit(fits - 1,bottom) == 0
+        assert rail_limit(fits,bottom) == 0
+        assert rail_limit(fits + 1,bottom) == 1
+        assert rail_limit(50000,bottom) == 50000 - fits.to_i32()
+    }
+}
+
+test "layout model keeps filtered market navigation continuous across both ends" {
+    for height in 590..16385 {
+        let size = market_visible(height.to_i32())
+        assert size >= 10 && size <= 13 && 194 + size * 38 <= height.to_i32()
+        assert size == 13 || 194 + (size + 1) * 38 > height.to_i32()
+    }
+    for size in 10..14 {
+        for count in 0..(market_results("").len() + 1) {
+            let previous: i32 = 0
+            for step in 0..(count + 2) {
+                let focus = market_focus(step.to_i32() - 1,count)
+                let first = market_first(focus,count.to_i32(),size.to_i32())
+                assert first >= previous && first <= previous + 1
+                let end = std.num.min(first + size.to_i32(),count.to_i32())
+                assert end - first == std.num.min(count,size).to_i32()
+                assert count == 0 || (first <= focus && focus < end)
+                previous = first
+            }
+            assert previous == std.num.max(0,count.to_i32() - size.to_i32())
+        }
+    }
+}
+
+test "calibration readouts have equal margins and toolbar never crowds search" {
+    let (bands,values,card,compare) = calibration_rows(139)
+    assert values - (bands + 42) == 8 && card - (values + 20) == 8
+    assert compare - (card + 140) == 8 && compare + 46 + 12 <= 480
+    for width in 840..16385 {
+        let w = width.to_i32()
+        let x = rail_size(w) + 24
+        let right = w - (if w < 1140 { 236 } else { 280 }) - 28
+        let tabs = stage_tabs_left(w)
+        assert tabs - BACK_SLOT >= 83 + CHROME_GAP
+        assert tabs + 300 + CHROME_GAP <= w - 160
+        assert tabs - BACK_SLOT + 40 == tabs - CHROME_GAP
+        assert right - x - BACK_SLOT - 148 >= 260
+    }
+}

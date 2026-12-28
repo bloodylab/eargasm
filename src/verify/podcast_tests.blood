@@ -1,0 +1,71 @@
+namespace eargasm
+
+test "podcast lookup only accepts episodes of the requested show and builds canonical links" {
+    let payload = r#"{"results":[{"kind":"podcast","collectionId":9},{"kind":"podcast-episode","trackId":123,"collectionId":9,"trackName":"Pilot","trackTimeMillis":65000,"releaseDate":"2024-06-11T00:00:00Z","episodeUrl":"https://untrusted.invalid/media","trackViewUrl":"file:///bad"},{"kind":"podcast-episode","trackId":123,"collectionId":9,"trackName":"Duplicate"},{"kind":"podcast-episode","trackId":44,"collectionId":3,"trackName":"Other show"},{"kind":"podcast-episode","trackId":321,"collectionId":9,"trackName":"Next"}]}"#
+    let rows = episode_rows(9,payload)?
+    assert rows.len() == 2 && rows[0].title == "Pilot" && rows[1].title == "Next"
+    assert rows[0].artist.contains("2024-06-11") && rows[0].artist.contains("1:05")
+    assert destination_url(rows[0]) == "https://podcasts.apple.com/podcast/id9?i=123"
+    assert destination_url(Remote { server: .Episode, show_id: 9, id: "1&bad", title: "", artist: "", album: "" }).is_empty()
+}
+
+test "podcast subscriptions persist and episode navigation returns to the same show list" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { lib: initial(), page: .Search, provider: .Podcast, server_query: "Test", scroll: 24 }
+        p.remote = catalog_rows(.Podcast,r#"{"results":[{"collectionId":7,"trackName":"Test","artistName":"Host"}]}"#)?
+        dispatch(mut p,.Subscribe(0))
+        assert valid(p.lib) && p.dirty
+        p.lib = std.json.decode<Library>(std.json.encode(p.lib))?
+        assert subscribed(p.lib,"7") && p.lib.subscriptions[0].artist == "Host"
+        dispatch(mut p,.Episodes(0))
+        assert browsing_episodes(p) && p.pending.len() == 1 && p.server_query == "7"
+        dispatch(mut p,.Shows)
+        assert !browsing_episodes(p) && p.remote.len() == 1 && p.scroll == 24 && p.server_query == "Test"
+        dispatch(mut p,.Subscriptions)
+        assert p.remote.len() == 1 && p.server_query.is_empty() && p.remote[0].title == "Test"
+        dispatch(mut p,.Subscribe(0))
+        assert p.lib.subscriptions.is_empty() && p.remote.is_empty()
+    }
+}
+
+test "podcast matches require the selected show and exact normalized episode titles" {
+    let p = Player { page: .Search, provider: .Episode, server_query: "7", show_index: 1,
+        lib: Library { songs: [local_track("Other/Pilot.wav"),local_track("The Show/Pilot.wav"),local_track("THE SHOW - Part Two.wav"),local_track("The Show - Finale (Live).wav")] } }
+    p.shows = catalog_rows(.Podcast,r#"{"results":[{"collectionId":8,"trackName":"Other"},{"collectionId":7,"trackName":" The  Show ","artistName":"Host"}]}"#)?
+    p.remote = episode_rows(7,r#"{"results":[{"kind":"podcast-episode","trackId":1,"collectionId":7,"trackName":" PILOT "},{"kind":"podcast-episode","trackId":2,"collectionId":7,"trackName":"part   two"},{"kind":"podcast-episode","trackId":3,"collectionId":7,"trackName":"Finale"}]}"#)?
+    let hits = episode_matches(p)
+    assert hits.len() == 2 && hits.get(0)? == 1 && hits.get(1)? == 2
+    p.show_index = 0
+    assert episode_matches(p).is_empty()
+    p.show_index = 1
+    p.remote[0].show_id = 8
+    p.remote[1].server = .Podcast
+    assert episode_matches(p).is_empty()
+}
+
+test "podcast matches exclude unavailable tracks and ambiguous titles on either side" {
+    let p = Player { page: .Search, provider: .Episode, server_query: "7",
+        lib: Library { songs: [local_track("Show/Pilot.wav"),local_track("Show - Pilot.mp3"),local_track("Show/Show - Pilot.flac")] } }
+    p.shows = catalog_rows(.Podcast,r#"{"results":[{"collectionId":7,"trackName":"Show"}]}"#)?
+    p.remote = episode_rows(7,r#"{"results":[{"kind":"podcast-episode","trackId":1,"collectionId":7,"trackName":"Pilot"}]}"#)?
+    assert episode_matches(p).is_empty()
+    p.lib.songs[0].missing = true
+    p.lib.songs[1].path = ""
+    assert episode_matches(p).get(0)? == 2
+    p.remote.push(Remote { server: .Episode, show_id: 7, id: "2", title: "pilot", artist: "", album: "" })
+    assert episode_matches(p).is_empty()
+}
+
+test "saved episodes keep their identity after a title change and never match another show by name" {
+    let p = Player { page: .Search, provider: .Episode, server_query: "7", lib: initial() }
+    p.shows = catalog_rows(.Podcast,r#"{"results":[{"collectionId":7,"trackName":"Show"}]}"#)?
+    p.remote = episode_rows(7,r#"{"results":[{"kind":"podcast-episode","trackId":1,"collectionId":7,"trackName":"Pilot"}]}"#)?
+    p.lib.songs[0].server_origin = "episode:7:1"
+    p.lib.songs[1] = local_track("Show/Pilot.wav")
+    p.lib.songs[1].server_origin = "episode:8:1"
+    assert episode_matches(p).get(0)? == 0
+    p.lib.lists.push(Playlist { name: "Podcasts" })
+    assert smart_ids(mut p.lib,"source:podcast") == [0,1]
+    p.lib.songs[0].missing = true
+    assert episode_matches(p).is_empty()
+}

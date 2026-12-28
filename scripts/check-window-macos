@@ -1,0 +1,90 @@
+#!/bin/bash
+# Optional real-window gate. Requires Screen Recording and Accessibility.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+test "$(uname -s)" = Darwin
+mkdir -p target
+export EARGASM_HOME=$(mktemp -d "$PWD/target/chrome.XXXXXX")
+cleanup() {
+    if [ -n "${pid:-}" ]; then
+        kill "$pid" 2>/dev/null || true
+        wait "$pid" 2>/dev/null || true
+    fi
+    rm -rf "$EARGASM_HOME"
+}
+trap cleanup EXIT
+cat >"$EARGASM_HOME/window.swift" <<'SWIFT'
+import CoreGraphics
+import Foundation
+let pid = Int(CommandLine.arguments[1])!
+guard let windows = CGWindowListCopyWindowInfo([.optionAll],kCGNullWindowID) as? [[String:Any]] else { exit(1) }
+for window in windows {
+    guard (window["kCGWindowOwnerPID"] as? Int) == pid,
+          (window["kCGWindowLayer"] as? Int) == 0,
+          let info = window["kCGWindowBounds"] as? [String:Any],
+          let width = info["Width"] as? Int, width >= 840,
+          let height = info["Height"] as? Int, height >= 590,
+          let id = window["kCGWindowNumber"] as? Int else { continue }
+    print(id)
+    exit(0)
+}
+exit(1)
+SWIFT
+swiftc "$EARGASM_HOME/window.swift" -o "$EARGASM_HOME/window"
+swiftc scripts/check-controls.swift -o "$EARGASM_HOME/check"
+dist/Eargasm.app/Contents/MacOS/Eargasm --volume 0 >target/window-log 2>&1 &
+pid=$!
+for _ in {1..50}; do
+    if "$EARGASM_HOME/window" "$pid" >/dev/null; then break; fi
+    sleep .1
+done
+resize_window() {
+    # Accessibility can lose the window briefly during a native resize.
+    osascript -e "tell application \"System Events\" to tell (first process whose unix id is $pid)
+        set frontmost to true
+        repeat 50 times
+            if exists window 1 then
+                set size of window 1 to {$1,$2}
+                if \"${3:-}\" is \"place\" then set position of window 1 to {72,85}
+                return
+            end if
+            delay 0.1
+        end repeat
+        error \"Window did not become accessible\"
+    end tell"
+}
+capture_size() {
+    resize_window "$2" "$3"
+    # WindowServer can replace the initial surface during toolbar setup.
+    # Retry only unavailable captures, never a failed alignment check.
+    local taken=0
+    sleep 1
+    for _ in {1..5}; do
+        if id=$("$EARGASM_HOME/window" "$pid") && screencapture -xo -l "$id" "target/native-$1.png"; then
+            taken=1
+            break
+        fi
+        sleep .2
+    done
+    test "$taken" = 1
+    local pixels
+    pixels=$(sips -g pixelWidth "target/native-$1.png" | awk '/pixelWidth/ {print $2}')
+    test "$((pixels % $2))" -eq 0
+    "$EARGASM_HOME/check" --scale "$((pixels / $2))" "target/native-$1.png"
+}
+capture_size full 1240 792
+pixels_full=$(sips -g pixelWidth target/native-full.png | awk '/pixelWidth/ {print $2}')
+capture_size small 920 640
+capture_size back 1140 700
+
+# Opt in only at a physical desktop. This test moves the pointer while
+# the disposable app is frontmost and restores it when the drag ends.
+if [ "${1:-}" = --live-resize ]; then
+    swiftc src/verify/live_resize.swift -o "$EARGASM_HOME/resize"
+    resize_window 900 650 place
+    sleep .5
+    "$EARGASM_HOME/resize" "$pid"
+    for shot in right corner left top; do
+        "$EARGASM_HOME/check" --scale "$((pixels_full/1240))" "target/native-drag-$shot.png"
+    done
+fi

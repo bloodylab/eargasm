@@ -1,0 +1,85 @@
+namespace eargasm
+
+@derive(Copy)
+pub enum EqAction {
+    Adjust(u64,i64,bool), Select(u64), Toggle, Hold, Flat, Save, Load(u64), Delete(u64)
+}
+
+priv fn eq_label(step: i64) -> str {
+    let sign = if step > 0 { "+" } else if step < 0 { "-" } else { "" }
+    let magnitude = if step < 0 { -step } else { step }
+    let half = if magnitude % 2 == 0 { "" } else { ".5" }
+    "$sign${magnitude / 2}$half"
+}
+
+priv fn eq_pointer(delta: i32) -> i64 {
+    let pixels = std.num.clamp(delta,-72,72)
+    ((pixels + (if pixels >= 0 { 1 } else { -1 })) / 3).to_i64()
+}
+
+priv fn eq_presets(p: Player, mut a: Action, x: i32, y: i32, w: i32) needs { Desk } {
+    let count = p.lib.eq_presets.len()
+    let current_preset = eq_selection(p.lib)
+    let name = if current_preset is .Some(i) { p.lib.eq_presets[i].name.clone() }
+        else if count == 0 { "No saved presets" } else { "Custom" }
+    let right = x + w
+    Desk.material(x,y,w - 138,36,18,PANEL,PANE)
+    Desk.caption(name,-1,x + 44,y,w - 226,36,14,1,1,WHITE)
+    if count > 0 {
+        if icon_btn(IC_PREVIOUS,x + 12,y + 9,18,DIM) {
+            a = .Eq(.Load(((current_preset ?? 0) + count - 1) % count))
+        }
+        if icon_btn(IC_NEXT,right - 168,y + 9,18,DIM) {
+            a = .Eq(.Load(((current_preset ?? (count - 1)) + 1) % count))
+        }
+    }
+    if current_preset is .Some(i) {
+        if tab("Delete preset",right - 128,y,128,36,14,false) { a = .Eq(.Delete(i)) }
+    } else if p.naming && p.edit_mode == 6 {
+        Desk.caption("Enter to save",-1,right - 128,y,128,36,14,1,1,PINK)
+    } else if tab("Save preset",right - 128,y,128,36,14,false) { a = .Eq(.Save) }
+}
+
+priv fn equalizer_panel(p: Player, mut a: Action, x: i32, y: i32, w: i32) needs { Desk } {
+    let eq = p.lib.eq
+    let route = if p.lib.output.is_empty() { "System default" } else { p.lib.output_name.clone() }
+    let right = x + w - 9
+    Desk.system_text("Equalizer · $route",x + 12,y + 21,17,1,WHITE,w - 204)
+    if tab("Flat",right - 166,y + 5,76,32,14,false) { a = .Eq(.Flat) }
+    if tab(enabled(eq.active),right - 82,y + 5,82,32,14,eq.active) { a = .Eq(.Toggle) }
+    let names = ["31","63","125","250","500","1k","2k","4k","8k","16k"]
+    let left = x + 37
+    let width = w - 46
+    let center = y + 142
+    let band = p.eq_band
+    let active = eq.active != p.eq_compare
+    Desk.material(x + 9,y + 43,w - 18,199,15,PANEL,PANE)
+    Desk.eq_plot(left,center,width,eq_word(eq.gains),band.to_i32(),active,p.playing,p.eq_drag,if active { PINK } else { DIM },DIM)
+    for i in 0..3 {
+        Desk.caption(["+12","0","-12"][i],-1,x + 10,center - 80 + i.to_i32()*72,27,16,11,0,1,DIM)
+    }
+    for i in 0..10 {
+        let (start,cell) = segment_bounds(left,width,i.to_i32(),10)
+        let ink = if i == band { PINK } else { DIM }
+        Desk.caption(eq_label(eq.gains[i]),-1,start,y + 44,cell,18,12,1,1,ink)
+        Desk.caption(names[i],-1,start,y + 222,cell,18,12,1,1,ink)
+        if hit(start,y + 222,cell,20) || hit(start,y + 43,cell,20) { a = .Eq(.Select(i)) }
+    }
+    if p.eq_drag || hit(left,center - 79,width,159) {
+        let i = if p.eq_drag { band } else { ((Desk.x() - left)*10 / width).to_u64() }
+        let step = eq_pointer(center - Desk.y())
+        if !p.eq_drag || step != eq.gains[i] { a = .Eq(.Adjust(i,step,true)) }
+    }
+    let row = y + 249
+    let value = eq.gains[band]
+    let hz = if band < 5 { "${names[band]} Hz" } else { "${names[band]}Hz" }
+    Desk.caption("$hz  ·  ${eq_label(value)} dB",-1,x + 15,row,146,36,14,1,0,WHITE)
+    if tab("−",x + 164,row,40,36,18,false) { a = .Eq(.Adjust(band,value - 1,false)) }
+    if tab("0 dB",x + 210,row,62,36,14,false) { a = .Eq(.Adjust(band,0,false)) }
+    if tab("+",x + 278,row,40,36,18,false) { a = .Eq(.Adjust(band,value + 1,false)) }
+    let compare = if !p.eq_compare { "Hold to compare" } else if active { "Previewing EQ" } else { "Bypassed" }
+    if tab(compare,right - 158,row,158,36,14,p.eq_compare) {
+        a = .Eq(.Hold)
+    }
+    eq_presets(p,mut a,x + 9,y + 293,w - 18)
+}

@@ -1,0 +1,107 @@
+namespace eargasm
+
+/// Track indices only. Keep the queue and visible row ordering independent.
+priv struct Showcase {
+    albums: Vec<u64> = []
+    artists: Vec<u64> = []
+    genres: Vec<u64> = []
+    recent: Vec<u64> = []
+    favorites: Vec<u64> = []
+    picks: Vec<u64> = []
+}
+
+priv fn release_key(t: Track) -> str { "${t.artist.len()}:${t.artist}${t.album}" }
+
+priv fn newer_release(a: Track, b: Track) -> Ordering {
+    if a.year != b.year { return std.text.cmp(b.year,a.year) }
+    if a.added > b.added { .Less } else if a.added < b.added { .Greater } else { .Equal }
+}
+
+/// Keep a representative with art when another track on the album has it.
+priv fn collect_release(l: Library, id: u64, mut albums: Vec<u64>, mut positions: Map<str,u64>) {
+    let t = l.songs[id]
+    if t.album.is_empty() { return }
+    let key = release_key(t)
+    if positions.lookup(key) is .Some(i) {
+        if l.songs[albums[i]].art.is_empty() && !t.art.is_empty() { albums[i] = id }
+    } else {
+        positions.insert(move key,albums.len())
+        albums.push(id)
+    }
+}
+
+priv fn artist_showcase(l: Library, visible: Vec<u64>) -> Showcase {
+    let result = Showcase {}
+    let positions: Map<str,u64> = Map.new()
+    let genres: Set<str> = Set.new()
+    for id in visible {
+        collect_release(l,id,mut result.albums,mut positions)
+        let genre = l.songs[id].genre
+        if !genre.is_empty() && genres.insert(genre.clone()) { result.genres.push(id) }
+    }
+    result.albums.sort_by { a,b => newer_release(l.songs[a],l.songs[b]) }
+    if visible.is_empty() || genres.len() == 0 { return move result }
+    let seen: Set<str> = Set.new()
+    let _ = seen.insert(l.songs[visible[0]].artist.clone())
+    for id in 0..l.songs.len() {
+        let t = l.songs[id]
+        if !t.blocked && !t.artist.is_empty() && genres.contains(t.genre) && seen.insert(t.artist.clone()) {
+            result.artists.push(id)
+            if result.artists.len() == 8 { break }
+        }
+    }
+    move result
+}
+
+/// At most one row is rendered, even with tens of thousands of plays.
+priv fn rank_revisit(l: Library, mut ids: Vec<u64>, id: u64) {
+    let count = l.songs[id].plays
+    if count == 0 || (ids.len() == 8 && l.songs[ids[7]].plays >= count) { return }
+    if ids.len() == 8 { let _ = ids.pop() ?? return }
+    ids.push(id)
+    let i = ids.len() - 1
+    while i > 0 && l.songs[ids[i - 1]].plays < count {
+        let prev = ids[i - 1]
+        ids[i] = prev
+        i -= 1
+    }
+    ids[i] = id
+}
+
+priv fn discover_showcase(l: Library) -> Showcase {
+    let result = Showcase {}
+    let positions: Map<str,u64> = Map.new()
+    let artists: Set<str> = Set.new()
+    let genres: Set<str> = Set.new()
+    let taste: Set<str> = Set.new()
+    let followed: Set<str> = Set.new()
+    for artist in l.followed { let _ = followed.insert(artist.clone()) }
+    for id in 0..l.songs.len() {
+        let t = l.songs[id]
+        if t.blocked { continue }
+        collect_release(l,id,mut result.albums,mut positions)
+        if result.artists.len() < 8 && !t.artist.is_empty() && artists.insert(t.artist.clone()) { result.artists.push(id) }
+        if result.genres.len() < 8 && !t.genre.is_empty() && genres.insert(t.genre.clone()) { result.genres.push(id) }
+        if t.liked || t.stars >= 4 || t.plays > 1 || t.pinned {
+            let _ = followed.insert(t.artist.clone())
+            if !t.genre.is_empty() { let _ = taste.insert(t.genre.clone()) }
+        }
+        rank_revisit(l,mut result.favorites,id)
+    }
+    let recent: Set<str> = Set.new()
+    for i in 0..l.history.len() {
+        let id = l.history[l.history.len() - 1 - i]
+        if id < l.songs.len() && !l.songs[id].blocked && recent.insert(release_key(l.songs[id])) { result.recent.push(id) }
+        if result.recent.len() == 8 { break }
+    }
+    result.albums.sort_by { a,b => newer_release(l.songs[a],l.songs[b]) }
+    for id in result.albums {
+        let t = l.songs[id]
+        if t.plays == 0 && (followed.contains(t.artist) || taste.contains(t.genre)) && !recent.contains(release_key(t)) {
+            result.picks.push(id)
+            if result.picks.len() == 8 { break }
+        }
+    }
+    if result.albums.len() > 5 { result.albums = result.albums.slice(0,5) }
+    move result
+}

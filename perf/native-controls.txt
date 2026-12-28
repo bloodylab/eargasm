@@ -1,0 +1,15 @@
+target/native-full.png offsets in logical pixels
+PASS native button 0 offset 0.0 0.0
+PASS native button 1 offset 0.0 0.0
+PASS native button 2 offset 0.0 0.0
+Top edges in display pixels [16, 16, 16, 16]
+target/native-small.png offsets in logical pixels
+PASS native button 0 offset 0.0 0.0
+PASS native button 1 offset 0.0 0.0
+PASS native button 2 offset 0.0 0.0
+Top edges in display pixels [16, 16, 16, 16]
+target/native-back.png offsets in logical pixels
+PASS native button 0 offset 0.0 0.0
+PASS native button 1 offset 0.0 0.0
+PASS native button 2 offset 0.0 0.0
+Top edges in display pixels [16, 16, 16, 16]

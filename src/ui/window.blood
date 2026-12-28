@@ -1,0 +1,136 @@
+namespace eargasm
+
+priv fn draw(p: Player, key: Action) -> Action needs { Desk } {
+    let hide = controls_hidden(p)
+    let bottom = if hide { Desk.height() } else { transport_top(p) }
+    if p.lib.custom_accent { Desk.accent((p.lib.accent_rgb * 256 + 255).to_u32()) }
+    Desk.theme(if p.lib.custom_accent { 6 } else if p.page == .Playing && p.lib.palette == 1 { 0 } else { p.lib.palette.to_i32() },if p.lib.battery { 1 } else { 0 })
+    // Solo artwork is opaque. Glass can sample the finished stage directly.
+    let covered = !p.mini && p.page == .Playing && p.lib.stage == 1 && current(p.lib).is_some()
+    Desk.glass(if !p.lib.glass { 0 } else if !p.lib.motion { 1 } else { 2 },time_phase(p),p.peak,if covered { 1 } else { 0 },p.lib.transparency.to_i32(),p.lib.blur.to_i32())
+    Desk.begin(if p.mini { 25 } else { header_center() })
+    defer Desk.end()
+    motion_frame(p)
+    let a = draw_content(p,hide,bottom)
+    if key is .Idle { motion_finish(p,a) } else { motion_finish(p,key) }
+    a
+}
+
+priv fn draw_content(p: Player, hide: bool, bottom: i32) -> Action needs { Desk } {
+    let a: Action = .Idle
+    if !p.mini {
+        if p.page == .Playing { stage(p,mut a,bottom) }
+        else {
+            if p.lib.wallpaper {
+                Desk.art(0,0,Desk.width(),Desk.height(),background(p),time_phase(p),p.peak,0.0)
+                Desk.box(0,0,Desk.width(),Desk.height(),0,backdrop_wash(p.lib.strength,p.lib.palette == 1,true,false))
+                particles(p,0,0,Desk.width(),Desk.height())
+                Desk.snapshot()
+            }
+            rail(p,mut a,Desk.height())
+            let x = rail_width() + 24
+            let w = Desk.width() - side_width(p) - x - 28
+            let search = x + BACK_SLOT
+            back_control(p,mut a,search)
+            toolbar(p,mut a,search,w - BACK_SLOT)
+            if p.page == .Search { sources(p,mut a,x,w) }
+            if p.page == .Settings || p.page == .Keys { settings(p,mut a,x,w) }
+            else if remote_view(p) { server_table(p,mut a,x,w,bottom) }
+            else { library_table(p,mut a,x,w,bottom) }
+            sidebar(p,mut a,Desk.height())
+        }
+    }
+    if p.mini && p.lib.shape != 0 { compact_art(p,Desk.width(),bottom) }
+    if !hide || p.notice.until > Desk.now() { Desk.snapshot() }
+    if !hide && !p.mini && p.page == .Playing { stage_controls(p,mut a) }
+    if !hide { transport(p,mut a,bottom) }
+    if !hide && std.os.target() != .MacOs { frame_controls(mut a) }
+    if p.stage_picker && p.page == .Playing && !p.mini {
+        Desk.snapshot()
+        return scene_sheet(p)
+    }
+    if p.drag.is_some() {
+        if !Desk.up(0) { return .Idle }
+        let w = side_width(p)
+        let local = Desk.y() - queue_origin(p)
+        let inside = queue_visible(p) && w > 0 && hover(side_left(p),queue_origin(p),w,side_bottom(p) - 20 - queue_origin(p))
+        return queue_release(p,local,inside)
+    }
+    if (p.quick || p.menu.is_some()) && !p.mini { Desk.snapshot() }
+    if p.quick && !p.mini { commands(p,mut a) }
+    if !p.mini && p.menu is .Some(id) { menu(p,mut a,id) }
+    if !p.mini && p.accounts.open {
+        Desk.snapshot()
+        account_dialog(p,mut a)
+        return a
+    }
+    if !p.mini && p.server_lists.open {
+        a = .Idle
+        Desk.snapshot()
+        let w = std.num.min(680,Desk.width() - 72)
+        let h = std.num.min(520,Desk.height() - 80)
+        let x = (Desk.width() - w) / 2
+        let y = (Desk.height() - h) / 2
+        Desk.box(0,0,Desk.width(),Desk.height(),0,0x000000aa)
+        Desk.material(x,y,w,h,20,PANEL,SHEET)
+        server_list_panel(p,mut a,x + 22,y + 20,w - 44,h - 40)
+        if close_button(x + w,y,37) || (Desk.click(0) && !hover(x,y,w,h)) { return .ServerLists(.Close) }
+        return a
+    }
+    if editing_rule(p) && !p.mini {
+        Desk.snapshot()
+        rule_editor(p,mut a)
+        return a
+    }
+    if p.market_picker && !p.mini {
+        Desk.snapshot()
+        market_picker(p,mut a)
+        return a
+    }
+    if !p.mini && !p.quick && p.menu.is_none() && show_notice(p,bottom) {
+        // The notice owns pointer events over the rows it covers.
+        if Desk.click(0) || Desk.click(1) { return .DismissNotice }
+        return .Idle
+    }
+    let free = (a is .Idle) && !p.quick && p.menu.is_none() && p.source.is_none() && p.column_drag.is_none() && p.drag.is_none() && p.scrub.is_none()
+    let chrome = Desk.y() < 76 || p.mini || p.page == .Playing || Desk.x() < rail_width() ||
+        (p.page == .Home && Desk.y() < table_top(p) - 30)
+    if Desk.drag_frame(if free && chrome { 1 } else { 0 }) != 0 { return .Idle }
+    a
+}
+
+priv fn frame_controls(mut a: Action) needs { Desk } {
+    let labels = ["≡","–","+","×"]
+    let cmds: Vec<i32> = [28,25,26,35]
+    for i in 0..4 {
+        let x = Desk.width() - 132 + 32 * i.to_i32()
+        let hot = hover(x,0,32,18)
+        surface(x,0,32,18,4,0,if i == 3 { RED } else { HOVER },BUTTON,hot)
+        if hot && Desk.click(0) { a = .Native(cmds[i]) }
+        if i == 0 { Desk.icon(IC_MORE,x + 8,1,16,DIM) }
+        else { Desk.caption(labels[i],-1,x,0,32,18,14,1,1,DIM) }
+    }
+}
+
+/// Only request extra frames during the short entrance, even when paused.
+priv fn notice_lift(n: Notice, now: f64) -> i32 {
+    if now >= n.until { return 0 }
+    let left = std.num.clamp(1.0 - (now - n.began) / 0.16,0.0,1.0)
+    (8.0 * left * left + 0.5).to_i32()
+}
+
+priv fn show_notice(p: Player, bottom: i32) -> bool needs { Desk } {
+    let now = Desk.now()
+    let n = p.notice
+    if n.until <= now { return false }
+    let left = if p.page == .Playing { 24 } else { rail_width() + 24 }
+    let right = if p.page == .Playing { Desk.width() - 24 } else { Desk.width() - side_width(p) - 28 }
+    let w = std.num.min(n.width + 54,right - left)
+    let x = left + (right - left - w) / 2
+    let y = bottom - 52 + if p.lib.motion { notice_lift(n,now) } else { 0 }
+    let hot = hover(x,y,w,36)
+    Desk.material(x,y,w,36,CHROME_RADIUS,PANEL,SHEET)
+    Desk.icon(if hot { IC_CLOSE } else { n.icon },x + 14,y + 9,18,if hot { WHITE } else { PINK })
+    Desk.system_text(n.message,x + 39,y + 18,13,1,WHITE,w - 50)
+    hot
+}

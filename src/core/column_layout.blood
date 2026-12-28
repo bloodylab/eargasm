@@ -1,0 +1,36 @@
+namespace eargasm
+
+// The low bits follow column_text, with last played at bit 6.
+// Bit 7 distinguishes a deliberately empty selection from automatic layout.
+priv fn column_bit(field: u64) -> u64 {
+    match field { 0 => 1, 1 => 2, 2 => 4, 3 => 8, 4 => 16, 5 => 32, _ => 64 }
+}
+
+priv fn default_song_fields() -> Vec<u64> { [5,0,1,2,3,4,6] }
+
+// An absent or damaged layout should never cost the user their library.
+priv fn song_fields(saved: Vec<u64>) -> Vec<u64> {
+    if saved.len() != 7 { return default_song_fields() }
+    let seen: u64 = 0
+    for field in saved {
+        if field >= 7 { return default_song_fields() }
+        let bit = column_bit(field)
+        if seen / bit % 2 == 1 { return default_song_fields() }
+        seen += bit
+    }
+    saved.clone()
+}
+
+priv fn move_song_column(mut l: Library, from: u64, to: u64) {
+    if from >= 7 || to >= 7 || from == to { return }
+    let fields = song_fields(l.column_layout)
+    let src: u64 = 0
+    let dst: u64 = 0
+    for i in 0..fields.len() {
+        if fields[i] == from { src = i }
+        if fields[i] == to { dst = i }
+    }
+    let _ = fields.remove(src) ?? return
+    fields.insert(dst,from) ?? return
+    l.column_layout = fields
+}

@@ -1,0 +1,252 @@
+namespace eargasm
+
+/// A process lock elects the window. Each caller writes one uniquely named
+/// request into its private state directory and waits for its own reply.
+@derive(std.Json)
+priv struct Status {
+    status: str
+    title: str
+    artist: str
+    album: str
+    position: u64
+    length: u64
+    volume: u64
+    muted: bool
+    shuffle: bool
+    repeat: str
+    liked: bool
+    queue: u64
+    cover: str = ""
+    text: str = ""
+    tooltip: str = ""
+    class: str = ""
+}
+
+priv fn status(p: Player) -> str {
+    let modes = ["off","all","one"]
+    let s = Status {
+        status: if p.playing { "playing" } else if p.loaded { "paused" } else { "stopped" },
+        title: "", artist: "", album: "", liked: false, position: p.elapsed.to_u64(), length: 0,
+        volume: p.lib.volume, muted: p.lib.muted, shuffle: p.lib.shuffle, repeat: modes[p.lib.mode].clone(),
+        queue: p.lib.queue.len(),
+    }
+    if current(p.lib) is .Some(id) {
+        let t = p.lib.songs[id]
+        s.title = t.title.clone()
+        s.cover = t.art.clone()
+        s.text = "${t.artist} • ${t.title}"
+        s.tooltip = "${t.title}\n${t.artist}\n${t.album}"
+        s.artist = t.artist.clone()
+        s.album = t.album.clone()
+        s.length = t.duration
+        s.liked = t.liked
+    }
+    s.class = s.status.clone()
+    std.json.encode(s)
+}
+
+priv fn number(value: str, previous: u64) -> Option<u64> {
+    if value.contains(":") {
+        let .Some(ms) = stamp(value) else { return .None }
+        return .Some(ms / 1000)
+    }
+    let relative = value.starts_with("-") || value.starts_with("+")
+    let at: u64 = if relative { 1 } else { 0 }
+    let n = std.num.parse_u64(value[at..value.len()]) ?? return .None
+    if n > 864000 { return .None }
+    if !relative { return .Some(n) }
+    if value.starts_with("-") { .Some(std.num.max(previous,n) - n) } else { .Some(previous + n) }
+}
+
+priv fn control(mut p: Player, args: Vec<str>) -> bool needs { Desk, std.sys.Fs } {
+    if args.is_empty() { Desk.show()
+        return true }
+    let op = args[0]
+    let value = args.get_cloned(1) ?? ""
+    let action: Action = .Idle
+    if op == "--play-pause" { action = .Toggle }
+    else if op == "--next" { action = .Next }
+    else if op == "--previous" { action = .Prev }
+    else if op == "--pause" { action = .Native(31) }
+    else if op == "--stop-at" { return schedule_stop(mut p,value) }
+    else if op == "--timer" {
+        let mins = std.num.parse_u64(value) ?? return false
+        if mins > 1440 { return false }
+        p.sleep_end = if mins == 0 { 0.0 } else { Desk.now() + mins.to_f64() * 60.0 }
+    }
+    else if op == "--show" { Desk.show() }
+    else if op == "--status" { return true }
+    else if op == "--volume" {
+        let .Some(v) = number(value,p.lib.volume) else { return false }
+        action = .Volume(v)
+    } else if op == "--seek" {
+        if current(p.lib).is_none() { return false }
+        cancel_handoff(mut p)
+        let .Some(v) = number(value,p.elapsed.to_u64()) else { return false }
+        p.scrub = .None
+        dispatch(mut p,.Seek(v.to_f32()))
+        return p.loaded
+    } else if op == "--repeat" {
+        if value.is_empty() { action = .Repeat }
+        else {
+            let mode: u64 = match value {
+                "off" => 0,
+                "all" | "context" => 1,
+                "one" | "track" => 2,
+                _ => return false,
+            }
+            cancel_handoff(mut p)
+            p.lib.mode = mode
+            p.dirty = true
+        }
+    } else if op == "--play" && value.is_empty() {
+        action = .Native(30)
+    } else if !op.starts_with("--") {
+        for arg in args { p.pending.push(.Path(arg.clone())) }
+        Desk.show()
+    } else { return player_command(mut p,args) }
+    dispatch(mut p,action)
+    true
+}
+
+// Only final names are visible to readers. A caller that times out can
+// withdraw the job until the window claims it by removing the same file.
+priv fn publish_message(path: str, message: str) -> bool needs { std.sys.Fs } {
+    let temp = "$path.tmp"
+    defer { let _ = try std.sys.Fs.remove(temp) }
+    std.sys.write_text(temp,message) ?? return false
+    (try std.sys.Fs.rename(temp,path)).is_ok()
+}
+
+priv const REQUEST_NS: u64 = 3000000000
+
+priv fn job_time(name: str) -> Option<u64> {
+    if !name.ends_with(".job") || name.len() > 35 { return .None }
+    let parts = name[0..name.len() - 4].clone().split("-")
+    if parts.len() != 2 { return .None }
+    let pid = std.num.parse_u64(parts[0]) ?? return .None
+    let sent = std.num.parse_u64(parts[1]) ?? return .None
+    if pid == 0 || pid > std.u32.MAX.to_u64() || name != "$pid-$sent.job" { return .None }
+    .Some(sent)
+}
+
+priv fn pending_message(name: str, now: u64) -> bool {
+    let .Some(sent) = job_time(name) else { return false }
+    now >= sent && now - sent < REQUEST_NS
+}
+
+// Allow a full minute beyond the deadline for a delayed caller to read its reply.
+priv const ORPHAN_NS: u64 = REQUEST_NS + 60000000000
+
+priv fn stale_message(name: str, now: u64) -> bool {
+    for suffix in [".reply",".tmp",".reply.tmp"] {
+        if !name.ends_with(suffix) { continue }
+        if job_time(name[0..name.len() - suffix.len()]) is .Some(sent) {
+            return sent > now || now - sent >= ORPHAN_NS
+        }
+    }
+    false
+}
+
+priv fn command_error(args: Vec<str>) -> str {
+    let op = args.get_cloned(0) ?? ""
+    match op {
+        "--queue-remove" => "Choose a non-current queue position. Use --queue-list to list positions.",
+        "--queue-move" | "--queue-jump" => "Check the one-based positions and file availability with --queue-list.",
+        "--play" | "--play-search" | "--queue" | "--queue-next" | "--play-id" | "--queue-id" =>
+            "Cannot play or queue this selection. Check library matches, file availability, queue capacity and audio output.",
+        "--output" => "Cannot switch audio output. Use --devices to list available devices.",
+        "--like" | "--pin" | "--rate" | "--seek" | "--seek-to" | "--seek-by" => "Check the current track with status and the argument with --help.",
+        _ => "Command unavailable or invalid. See --help for supported commands.",
+    }
+}
+
+priv fn accept(mut p: Player, dir: str) -> bool needs { Desk, std.sys.Fs } {
+    accept_messages(mut p,dir,.None)
+}
+
+priv fn accept_messages(mut p: Player, dir: str, timestamp: Option<u64>) -> bool needs { Desk, std.sys.Fs } {
+    let entries = std.sys.Fs.list(dir) ?? return false
+    // Sample after enumeration so new entries cannot appear to come from
+    // a previous boot with a larger monotonic timestamp.
+    let now = timestamp ?? std.perf.now_ns()
+    let changed = false
+    let cleanup: u64 = 16
+    for entry in entries {
+        if entry.kind != .File { continue }
+        if job_time(entry.name).is_none() {
+            if cleanup > 0 && stale_message(entry.name,now) {
+                cleanup -= 1
+                std.sys.Fs.remove(std.path.join(dir,entry.name)) ?? continue
+            }
+            continue
+        }
+        let path = std.path.join(dir,entry.name)
+        let bytes = std.sys.Fs.read_regular_bounded(path,65536) ?? {
+            std.sys.Fs.remove(path) ?? continue
+            continue
+        }
+        std.sys.Fs.remove(path) ?? continue
+        let args = std.json.decode<Vec<str>>(bytes.to_str() ?? continue) ?? continue
+        if !pending_message(entry.name,std.perf.now_ns()) { continue }
+        let response = if cli_query(args) {
+            cli_read(p,args) ?? "Invalid query or index. See --help for available queries and use one-based IDs."
+        } else if control(mut p,args) {
+            if args.is_empty() || args[0] != "--status" { changed = true }
+            status(p)
+        } else { command_error(args) }
+        // A slow device switch may finish after its caller has left.
+        if pending_message(entry.name,std.perf.now_ns()) { let _ = publish_message("$path.reply",response) }
+    }
+    changed
+}
+
+priv fn send(dir: str, args: Vec<str>) -> u8 needs { Desk, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let .Some(response) = exchange(dir,args) else {
+        std.sys.Stdio.eprintln("No reply from Eargasm. Check the running window and status before retrying.")
+        return 3
+    }
+    if !response.starts_with("{") && !response.starts_with("[") {
+        std.sys.Stdio.eprintln(response)
+        return 2
+    }
+    std.sys.Stdio.write_out("$response\n") ?? return 3
+    0
+}
+
+priv fn follow(home: str, dir: str) -> u8 needs { Desk, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let last = ""
+    loop {
+        let lock = try std.sys.Fs.with_lock(std.path.join(home,"window.lock"),.SharedNonBlocking) { true }
+        let closed = "{\"status\":\"closed\",\"class\":\"closed\",\"text\":\"\"}"
+        let state = match move lock {
+            .Ok(_) => closed.clone(),
+            .Err(e) => if e.kind is .WouldBlock { exchange(dir,["--status"]) ?? closed.clone() } else { return 3 },
+        }
+        if state != last {
+            std.sys.Stdio.write_out("$state\n") ?? return 0
+            last = move state
+        }
+        Desk.wait(500)
+    }
+}
+
+priv fn exchange(dir: str, args: Vec<str>) -> Option<str> needs { Desk, std.sys.Fs, std.sys.Process } {
+    let message = std.json.encode(args)
+    if message.len() > 65536 { return .Some("Request exceeds 64 KiB. Send fewer arguments.") }
+    let sent = std.perf.now_ns()
+    let path = std.path.join(dir,"${std.sys.Process.pid()}-$sent.job")
+    if !publish_message(path,message) { return .None }
+    let reply = "$path.reply"
+    loop {
+        if std.sys.Fs.exists(reply) ?? false {
+            defer { let _ = try std.sys.Fs.remove(reply) }
+            return .Some(std.sys.Fs.read_text(reply) ?? return .None)
+        }
+        if std.perf.now_ns() - sent >= REQUEST_NS {
+            std.sys.Fs.remove(path) ?? return .None
+            return .None
+        }
+        Desk.wait(15)
+    }
+}

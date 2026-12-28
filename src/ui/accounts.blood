@@ -1,0 +1,74 @@
+namespace eargasm
+
+priv fn account_field(label: str, hint: str, value: str, focused: bool, x: i32, y: i32) -> bool needs { Desk } {
+    text(label,x,y,14,if focused { PINK } else { DIM },480)
+    surface(x,y + 23,512,42,12,if focused { 0x37151eff } else { HOVER },if focused { 0x37151eff } else { 0x41343aff },if focused { SELECTED } else { BUTTON },hover(x,y + 23,512,42))
+    let shown = if value.is_empty() { hint.clone() } else if focused { "$value|" } else { value.clone() }
+    Desk.caption(shown,-1,x + 14,y + 23,484,42,16,0,0,if value.is_empty() { DIM } else { WHITE })
+    hit(x,y + 23,512,42)
+}
+
+priv fn account_mask(secret: str) -> str {
+    if secret.is_empty() { "" } else { "••••••••" }
+}
+
+priv fn account_storage() -> str {
+    if std.os.target() == .MacOs { "Save in Keychain" }
+    else if std.os.target() == .Windows { "Save in Credential Manager" }
+    else { "Save in private profile file" }
+}
+
+priv fn account_dialog(p: Player, mut a: Action) needs { Desk } {
+    let x = (Desk.width() - 560) / 2
+    let y = (Desk.height() - 440) / 2
+    Desk.box(0,0,Desk.width(),Desk.height(),0,0x000000aa)
+    Desk.material(x,y,560,440,20,PANEL,SHEET)
+    a = .Idle
+    if close_button(x + 560,y,30) || (Desk.click(0) && !hover(x,y,560,440)) { a = .Account(5) }
+    title("Accounts",x + 24,y + 18,21,WHITE,400)
+    let form = p.accounts
+    let kind = form.kind
+    let status = form.status[kind]
+    let names = ["Jellyfin","OpenSubsonic","ListenBrainz","Cider"]
+    let left = x + 24
+    Desk.material(left,y + 56,512,42,21,HOVER,PANE)
+    for i in 0..4 {
+        let (start,width) = segment_bounds(left,512,i.to_i32(),4)
+        if segment(names[i],-1,start,y + 59,width,36,14,i == kind) { a = .Account(i + 1) }
+    }
+    if status.environment {
+        title(if status.enabled { "Configured at launch" } else { "Check your launch settings" },left,y + 138,18,WHITE,512)
+        text("Environment variables override saved credentials for this service.",left,y + 177,15,DIM,512)
+        text("Unset them and restart to manage this account here.",left,y + 205,15,DIM,512)
+        if button("Done",-1,x + 414,y + 378,122,true) { a = .Account(5) }
+        return
+    }
+    if kind == 2 {
+        title("Share listening history",left,y + 126,17,WHITE,510)
+        text("Send track, artist and album details to ListenBrainz.",left,y + 155,15,DIM,512)
+    } else {
+        let label = if kind == 3 { "Cider port on this computer" } else { "Server address" }
+        let hint = if kind == 3 { "19884" } else { "https://music.example.com" }
+        if account_field(label,hint,form.address,!form.focus_key,left,y + 117) { a = .Account(6) }
+    }
+    let label = ["Access token","API key","User token","App token (optional)"][kind]
+    let hint = if status.enabled { "Enter a new token to replace this account" } else { "Type or paste here" }
+    if account_field(label,hint,account_mask(form.secret),form.focus_key,left,y + 199) { a = .Account(7) }
+    if status.saved {
+        text(if status.enabled { account_storage() } else { "Saved credentials unavailable. Replace or remove them." },left,y + 293,15,DIM,510)
+    } else {
+        if segment("This session",-1,left,y + 282,167,38,15,!form.remember) && form.remember { a = .Account(8) }
+        if segment(account_storage(),-1,left + 177,y + 282,335,38,15,form.remember) && !form.remember { a = .Account(8) }
+    }
+    let note = if form.confirm { "Remove this account from Eargasm?" }
+        else if !form.message.is_empty() { form.message.clone() }
+        else if status.enabled { "Configured · Delete clears the focused field." }
+        else { "Tab switches fields. Delete clears the focused field." }
+    text(note,left,y + 338,14,if form.message.is_empty() && !form.confirm { DIM } else { PINK },512)
+    if status.enabled || status.saved {
+        if button(if form.confirm { "Confirm removal" } else { "Remove" },-1,left,y + 378,162,false) { a = .Account(10) }
+    }
+    if button("Done",-1,x + 294,y + 378,100,false) { a = .Account(5) }
+    let action = if status.enabled || status.saved { "Replace" } else if form.remember { "Save" } else { "Use" }
+    if button(action,-1,x + 404,y + 378,132,true) { a = .Account(9) }
+}

@@ -1,0 +1,110 @@
+namespace eargasm
+
+/// An empty vector alone cannot tell an unfinished request from a real empty result.
+@derive(Copy, Eq)
+priv enum LoadState { Idle, Pending, Ready, Empty, Unavailable, Busy, End }
+
+@derive(Copy)
+priv struct Lookup {
+    ticket: u64 = 0
+    state: LoadState = .Idle
+    offset: u64 = 0
+}
+
+priv fn reset_lookup(mut p: Player) {
+    p.parent = CatalogParent {}
+    p.local_hits = Map.new()
+    p.lookup = Lookup { ticket: p.lookup.ticket + 1 }
+    p.news = News { ticket: p.news.ticket + 1 }
+    p.offset = 0
+}
+
+priv fn remote_view(p: Player) -> bool {
+    p.page == .Search && (p.lookup.state != .Idle || !p.remote.is_empty() || browsing_episodes(p) || browsing_releases(p))
+}
+
+priv fn fetching(p: Player) -> bool {
+    p.page == .Search && (p.lookup.state == .Pending || (news_page(p) && p.news.next < p.news.stop))
+}
+
+priv fn lookup(mut p: Player, provider: Server, term: str, offset: u64) {
+    if p.page != .Search || term.is_empty() { return }
+    if provider != .TrackList { p.parent = CatalogParent {} }
+    // Same view refreshes and page changes keep the last good rows until commit.
+    if provider != p.provider || term != p.server_query || news_page(p) {
+        p.remote.clear()
+        p.local_hits = Map.new()
+        p.scroll = 0
+        p.offset = 0
+    }
+    p.news = News { ticket: p.news.ticket + 1 }
+    p.server_query = term.clone()
+    p.provider = provider
+    p.lookup = Lookup { ticket: p.lookup.ticket + 1, state: .Pending, offset }
+    if provider == .TrackList {
+        p.pending.push(.Tracks(p.lookup.ticket,term.clone(),p.parent.next.clone(),p.parent.credit.clone()))
+        return
+    }
+    p.pending.push(.Lookup(p.lookup.ticket,provider,term.clone(),p.market.clone(),offset))
+}
+
+priv fn receive_lookup(mut p: Player, ticket: u64, move batch: Option<Vec<Remote>>) {
+    if p.page != .Search || ticket != p.lookup.ticket || p.lookup.state != .Pending { return }
+    let .Some(rows) = move batch else {
+        p.lookup.state = .Unavailable
+        return
+    }
+    if rows.is_empty() && p.lookup.offset > 0 && !p.remote.is_empty() {
+        p.lookup.state = .End
+        return
+    }
+    p.offset = p.lookup.offset
+    p.scroll = 0
+    p.remote = move rows
+    p.local_hits = if browsing_episodes(p) { episode_matches(p) } else { local_matches(p.lib,p.remote) }
+    p.lookup.state = if p.remote.is_empty() { .Empty } else { .Ready }
+}
+
+priv fn retry_lookup(mut p: Player) {
+    if news_page(p) {
+        if p.news.next < p.news.stop { return }
+        p.news = News { ticket: p.news.ticket + 1, open: true }
+        more_news(mut p)
+        return
+    }
+    let term = p.server_query.clone()
+    let provider = p.provider
+    let offset = p.lookup.offset
+    lookup(mut p,provider,term,offset)
+}
+
+/// Only the latest queued search and latest lyric request can still own a
+/// visible result. Keep both kinds independent, and never coalesce writes.
+priv struct Lookups {
+    catalog: Option<Job> = .None
+    lyrics: Option<Job> = .None
+}
+
+priv fn retain_lookup(mut jobs: Lookups, move request: Job) {
+    if request is .Lyrics(_) { jobs.lyrics = .Some(move request) }
+    else { jobs.catalog = .Some(move request) }
+}
+
+priv fn lookup_worker(requests: std.sync.Channel<Job>, results: std.sync.Channel<Import>) needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    while !requests.is_closed() {
+        let jobs = Lookups {}
+        let first = requests.recv() ?? break
+        retain_lookup(mut jobs,move first)
+        for _ in 0..8 {
+            let .Ok(next) = requests.try_recv() else { break }
+            retain_lookup(mut jobs,move next)
+        }
+        if requests.is_closed() { break }
+        if jobs.catalog is .Some(job) {
+            remote_job(job,results)
+        }
+        if !requests.is_closed() && jobs.lyrics is .Some(job) {
+            remote_job(job,results)
+        }
+    }
+}

@@ -1,0 +1,17 @@
+namespace eargasm
+
+// Resolve once when entering the stage or changing tracks. Use the original
+// library path, since converted audio lives outside the album directory.
+priv fn video_sidecar(path: str) -> str needs { std.sys.Fs } {
+    let clean = path.replace("\\","/")
+    if clean.starts_with("//") || clean.contains("://") || path.contains("\0") || !supported(path) { return "" }
+    if clean.contains(":") {
+        if clean.len() < 3 || clean.byte(1) != 58 || clean.byte(2) != 47 || clean[2..clean.len()].contains(":") { return "" }
+    }
+    let base = stem(path)
+    for ext in [".mp4",".webm"] {
+        let file = "$base$ext"
+        if (std.sys.Fs.stat(file) ?? continue).kind == .File { return file }
+    }
+    ""
+}

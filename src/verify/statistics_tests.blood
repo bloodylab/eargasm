@@ -1,0 +1,39 @@
+namespace eargasm
+
+test "listening ignores suspension, pause and backward clock changes" {
+    assert heard_interval(0,42000) == 0
+    assert heard_interval(42000,42005) == 5
+    assert heard_interval(42000,44000) == 2000
+    assert heard_interval(42000,44001) == 0
+    assert heard_interval(42000,1) == 0
+    let l = initial()
+    for i in 1..=370 {
+        accumulate(mut l.days,i,0,true)
+        accumulate(mut l.days,i,1000,false)
+    }
+    assert valid(l) && l.days.len() == 365 && l.days[0].day == 6
+    accumulate(mut l.days,368,1500,true)
+    for span in [7u64,30,365] {
+        let chart = timeline(l.days,370,span)
+        assert chart.starts == span && chart.ms == span * 1000
+        assert chart.bars.len() == (if span == 365 { 12 } else { span })
+        let total: u64 = 0
+        for v in chart.bars { total += v }
+        assert total == chart.ms
+    }
+    let old = timeline(l.days,7,7)
+    assert old.bars == [0,0,0,0,0,1000,1000]
+    assert valid(std.json.decode<Library>(std.json.encode(l))?)
+    l.days.push(Daily { day: 2 })
+    assert !valid(l)
+}
+
+test "daily play and time counters saturate and live in chronological order" {
+    let days: Vec<Daily> = [Daily { day: 12,ms: 86399999,starts: 1000000000 }]
+    accumulate(mut days,12,1000,true)
+    assert valid_days(days) && days[0].ms == 86400000
+    days.push(Daily { day: 12 })
+    assert !valid_days(days)
+    assert listened_text(73000) == "1m 13s"
+    assert listened_text(3900000) == "1h 5m"
+}

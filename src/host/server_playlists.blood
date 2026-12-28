@@ -1,0 +1,193 @@
+namespace eargasm
+
+@derive(Copy, Eq)
+priv enum ServerListOp { Browse, Read, Create, Append }
+
+priv struct ServerListRequest {
+    server: Server
+    op: ServerListOp
+    prefix: str = ""
+    id: str = ""
+    name: str = ""
+    ids: Vec<str> = []
+}
+
+priv struct ServerListReply {
+    problem: str = ""
+    user: str = ""
+    ok: bool = false
+    prefix: str = ""
+    rows: Vec<Remote> = []
+}
+
+priv fn playlist_id(id: str) -> bool {
+    valid_remote_id(id) && !id.contains("\0") && !id.contains("\r") && !id.contains("\n")
+}
+
+priv fn playlist_rows(server: Server, prefix: str, id: str, body: str) -> Vec<Remote> fails { std.json.Bad } {
+    let jelly = server == .Jellyfin
+    let lists = id.is_empty()
+    let root = std.json.Cursor.new(body)
+    let rows: Vec<Remote> = []
+    let items = if jelly { root.field("Items")? } else {
+        let response = root.field("subsonic-response")?
+        if response.field("status")?.as_str()? != "ok" {
+            fail std.json.Bad { at:0,expected:"ok",found:.Other }
+        }
+        let container = response.field(if lists { "playlists" } else { "playlist" })?
+        if !lists && container.field("id")?.as_str()? != id {
+            fail std.json.Bad { at:0,expected:"requested playlist",found:.Other }
+        }
+        let .Some(values) = container.get_field(if lists { "playlist" } else { "entry" })? else { return [] }
+        values
+    }
+    let count: u64 = 0
+    while true {
+        let .Some(item) = items.next_elem()? else { break }
+        count += 1
+        let key = item.field(if jelly { "Id" } else { "id" })?.as_str()?
+        if !playlist_id(key) { continue }
+        if jelly && !lists && item.str_or("MediaType","Audio")? != "Audio" { continue }
+        let title = item.field(if jelly { "Name" } else if lists { "name" } else { "title" })?.as_str()?
+        let artist = item.str_or(if jelly { "AlbumArtist" } else { "artist" },"Unknown artist")?
+        let album = item.str_or(if jelly { "Album" } else { "album" },"Singles")?
+        rows.push(Remote { server,origin:"$prefix$key",id:move key,title:move title,artist:move artist,album:move album })
+    }
+    if jelly {
+        if root.get_field("TotalRecordCount")? is .Some(total) && total.as_u64()? > count {
+            fail std.json.Bad { at:0,expected:"complete playlist",found:.Other }
+        }
+    }
+    rows
+}
+
+priv struct PlaylistError { message: str }
+priv struct PlaylistWrite { suffix: str, body: str = "" }
+
+priv fn playlist_track(server: Server, id: str) -> bool {
+    playlist_id(id) && (server != .Jellyfin || !id.contains(","))
+}
+
+/// Measure the same encoded bytes at preview, confirmation and dispatch.
+/// Never split one confirmation into partially successful writes.
+priv fn playlist_write(req: ServerListRequest, user: str) -> PlaylistWrite fails { PlaylistError } {
+    let jelly = req.server == .Jellyfin
+    let create = req.op == .Create
+    if (!jelly && req.server != .Subsonic) || req.prefix.is_empty() || (!create && req.op != .Append) {
+        fail PlaylistError { message:"Select a connected library." }
+    }
+    if !create && !playlist_id(req.id) { fail PlaylistError { message:"Invalid destination playlist ID." } }
+    if req.ids.is_empty() { fail PlaylistError { message:"No saved tracks from this library." } }
+    if req.ids.len() > 500 { fail PlaylistError { message:"Choose at most 500 matching tracks." } }
+    if create {
+        if req.name.len() > 256 { fail PlaylistError { message:"Shorten the playlist name to 256 bytes or less." } }
+        if req.name.trim().is_empty() { fail PlaylistError { message:"Enter a playlist name." } }
+        if req.name.contains("\0") { fail PlaylistError { message:"Remove the null character from the playlist name." } }
+    }
+    for id in req.ids {
+        if !playlist_track(req.server,id) { fail PlaylistError { message:"Invalid track ID in playlist." } }
+    }
+    let suffix = ""
+    let body = ""
+    if jelly {
+        if !playlist_id(user) { fail PlaylistError { message:"Invalid Jellyfin user ID. Refresh the library." } }
+        if create {
+            suffix = "Playlists"
+            body = "{\"Name\":${std.json.encode(req.name)},\"UserId\":${std.json.encode(user)},\"Ids\":${std.json.encode(req.ids)},\"MediaType\":\"Audio\",\"IsPublic\":false}"
+        } else {
+            let ids = encode_part(std.text.join(req.ids,","))
+            suffix = "Playlists/${encode_part(req.id)}/Items?UserId=${encode_part(user)}&Ids=$ids"
+        }
+    } else {
+        suffix = if create { "createPlaylist.view?f=json&name=${encode_part(req.name)}" }
+            else { "updatePlaylist.view?f=json&playlistId=${encode_part(req.id)}" }
+        let key = if create { "songId" } else { "songIdToAdd" }
+        for id in req.ids { suffix.push("&$key=${encode_part(id)}") }
+    }
+    if suffix.len() > 7000 { fail PlaylistError { message:"Playlist URL exceeds 7000 bytes. Choose fewer tracks." } }
+    if body.len() > 24000 { fail PlaylistError { message:"Playlist data exceeds 24000 bytes. Choose fewer tracks." } }
+    PlaylistWrite { suffix:move suffix,body:move body }
+}
+
+priv fn playlist_problem(req: ServerListRequest, user: str) -> str {
+    if (try playlist_write(req,user)) is .Err(err) { return err.message.clone() }
+    ""
+}
+
+priv fn playlist_command(req: ServerListRequest, base: str, user: str) -> std.sys.Command fails { PlaylistError } {
+    let jelly = req.server == .Jellyfin
+    if !valid_server(base) || (!jelly && req.server != .Subsonic) ||
+        (req.op != .Browse && req.prefix != server_origin(req.server,base,"")) {
+        fail PlaylistError { message:"Library changed. Refresh before saving." }
+    }
+    if req.op == .Create || req.op == .Append {
+        let write = playlist_write(req,user)?
+        let cmd = request(req.server,base,write.suffix,"")
+        cmd.args.push("--request")
+        cmd.args.push("POST")
+        if !write.body.is_empty() {
+            cmd.args.push("--json")
+            cmd.args.push(move write.body)
+        }
+        return move cmd
+    }
+    if jelly && !playlist_id(user) { fail PlaylistError { message:"Invalid Jellyfin user ID." } }
+    let person = encode_part(user)
+    let suffix = ""
+    if req.op == .Browse {
+        suffix = if jelly { "Items?Recursive=true&IncludeItemTypes=Playlist&UserId=$person" } else { "getPlaylists.view?f=json" }
+    } else {
+        if !playlist_id(req.id) { fail PlaylistError { message:"Invalid playlist ID." } }
+        let target = encode_part(req.id)
+        suffix = if jelly { "Playlists/$target/Items?UserId=$person" } else { "getPlaylist.view?f=json&id=$target" }
+    }
+    request(req.server,base,suffix,"")
+}
+
+/// Curl --fail alone treats redirects as successful empty responses.
+priv fn playlist_http(move cmd: std.sys.Command, server: Server, base: str) -> Option<str> needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    cmd.args.push("--write-out")
+    cmd.args.push("%{http_code}")
+    let authorized = authenticated(move cmd,server,base) ?? return .None
+    let raw = service_reply(routed(move authorized,base)) ?? return .None
+    if raw.len() < 3 { return .None }
+    let end = raw.len() - 3
+    if raw.byte(end) != 50 { return .None }
+    .Some(raw[0..end].trim())
+}
+
+priv fn playlist_written(req: ServerListRequest, body: str) -> bool {
+    let root = std.json.Cursor.new(body)
+    if req.server == .Jellyfin {
+        if req.op == .Append { return body.is_empty() }
+        let id = (root.field("Id") ?? return false).as_str() ?? return false
+        return playlist_id(id)
+    }
+    let response = root.field("subsonic-response") ?? return false
+    let status = (response.field("status") ?? return false).as_str() ?? return false
+    status == "ok"
+}
+
+priv fn server_list_run(req: ServerListRequest) -> ServerListReply needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let unavailable = ServerListReply { problem:"Library unavailable. Refresh before saving." }
+    let base = server_base(req.server) ?? return move unavailable
+    let prefix = server_origin(req.server,base,"")
+    if !valid_server(base) || (req.op != .Browse && req.prefix != prefix) { return move unavailable }
+    let user = ""
+    if req.server == .Jellyfin {
+        let unknown = ServerListReply { problem:"Could not verify the Jellyfin user. Refresh before saving." }
+        let me = playlist_http(request(req.server,base,"Users/Me",""),req.server,base) ?? return move unknown
+        let field = std.json.Cursor.new(me).field("Id") ?? return move unknown
+        user = field.as_str() ?? return move unknown
+    }
+    let cmd = match try playlist_command(req,base,user) {
+        .Ok(command) => move command,
+        .Err(err) => return ServerListReply { problem:err.message.clone() },
+    }
+    let body = playlist_http(move cmd,req.server,base) ?? return ServerListReply {}
+    if req.op == .Create || req.op == .Append {
+        return ServerListReply { ok:playlist_written(req,body) }
+    }
+    let rows = playlist_rows(req.server,prefix,req.id,body) ?? return ServerListReply {}
+    ServerListReply { ok:true,user:move user,prefix:move prefix,rows:move rows }
+}

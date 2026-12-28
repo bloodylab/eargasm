@@ -1,0 +1,139 @@
+namespace eargasm
+
+priv const WIDE_SONGS: i32 = 880
+priv const PICKER_WIDTH: i32 = 456
+
+@derive(Copy)
+priv struct SongColumn {
+    field: u64
+    left: i32
+    width: i32
+}
+
+priv struct SongTable {
+    track: i32
+    artist: bool = false
+    mask: u64 = 0
+    cells: Vec<SongColumn> = []
+}
+
+priv fn toggle_column(saved: u64, visible: u64, field: u64) -> u64 {
+    let mask = if saved == 0 { visible } else { saved % 128 }
+    let bit = column_bit(field)
+    if mask == bit { 128 } else if mask / bit % 2 == 1 { mask - bit } else { mask + bit }
+}
+
+priv fn song_table(w: i32, saved: u64, compact: u64) -> SongTable {
+    ordered_song_table(w,saved,compact,[])
+}
+
+priv fn library_song_table(w: i32, l: Library) -> SongTable {
+    if l.column_layout.is_empty() { return song_table(w,l.columns,l.column) }
+    ordered_song_table(w,l.columns,l.column,l.column_layout)
+}
+
+priv fn ordered_song_table(w: i32, saved: u64, compact: u64, layout: Vec<u64>) -> SongTable {
+    let table = SongTable { track: w - 146 }
+    if w <= 590 { return table }
+    if w < WIDE_SONGS {
+        table.track = w * 49 / 100
+        table.artist = compact == 5
+        table.cells.push(SongColumn { field: compact, left: table.track, width: w - 196 - table.track })
+        return table
+    }
+    let fields = default_song_fields()
+    // Automatic layout adds fields as space permits. Explicit picks all fit
+    // even at the breakpoint, with surplus space shared by text columns.
+    let widths: Vec<i32> = if saved == 0 { [124,94,62,64,72,118,86] } else { [90,76,56,58,68,86,70] }
+    let spare = table.track - 230
+    let flexible: i32 = 2
+    for field in fields {
+        let bit = column_bit(field)
+        if saved != 0 && saved / bit % 2 == 0 { continue }
+        if spare < widths[field] { continue }
+        spare -= widths[field]
+        if field == 5 || field == 0 || field == 1 { flexible += 1 }
+        table.mask += bit
+    }
+    table.artist = table.mask / 32 % 2 == 1
+    let extra = spare / flexible
+    table.track = 230 + 2 * extra + spare % flexible
+    let left = table.track
+    // Keep automatic selection priority stable when the display order changes.
+    for field in song_fields(layout) {
+        if table.mask / column_bit(field) % 2 == 0 { continue }
+        let width = widths[field] + if field == 5 || field == 0 || field == 1 { extra } else { 0 }
+        table.cells.push(SongColumn { field, left, width })
+        left += width
+    }
+    table
+}
+
+priv fn column_picker(saved: u64, visible: u64, mut a: Action, x: i32, y: i32) needs { Desk } {
+    let names = ["Album","Genre","Year","Plays","Rating","Artist","Recent","Auto"]
+    let fields: Vec<u64> = [7,5,0,1,2,3,4,6]
+    let sizes: Vec<i32> = [58,56,48,50,58,54,60,48]
+    let left = x
+    for field in fields {
+        let selected = if field == 7 { saved == 0 } else { saved != 0 && saved / column_bit(field) % 2 == 1 }
+        if segment(names[field],-1,left,y,sizes[field],28,12,selected) {
+            a = .Columns(if field == 7 { 0 } else { toggle_column(saved,visible,field) })
+        }
+        left += sizes[field] + 3
+    }
+}
+
+priv fn column_order(field: u64) -> u64 {
+    let orders: Vec<u64> = [3,8,9,4,6,2,7]
+    orders[field]
+}
+
+priv fn column_pointer(field: u64, source: Option<u64>, pressed: bool, released: bool) -> Action {
+    if pressed && !released { return .ColumnDrag(field) }
+    if released {
+        if pressed || source == .Some(field) { return .Order(column_order(field)) }
+        if source is .Some(from) { return .MoveColumn(from,field) }
+    }
+    .Idle
+}
+
+priv fn song_heading(p: Player, mut a: Action, label: str, order: u64, x: i32, y: i32, w: i32, pad: i32, movable: Option<u64>) needs { Desk } {
+    let hot = hover(x,y,w,33)
+    let active = p.order == order || (p.page == .Top && p.order == 0 && order == 4)
+    let ascending = (order <= 3 || order == 8) != p.reverse
+    let name = if active { if ascending { "$label ↑" } else { "$label ↓" } } else { label.clone() }
+    title(name,x + pad,y + 10,11,if active { PINK } else if hot { WHITE } else { MUTED },w - pad)
+    if !hot { return }
+    if movable is .Some(field) {
+        if p.column_drag is .Some(from) && from != field {
+            Desk.box(x,y + 28,w - 4,2,1,PINK)
+        }
+        let action = column_pointer(field,p.column_drag,Desk.click(0),Desk.up(0))
+        if !(action is .Idle) { a = action }
+    } else if Desk.click(0) { a = .Order(order) }
+}
+
+priv fn song_headings(p: Player, table: SongTable, mut a: Action, x: i32, y: i32, w: i32) needs { Desk } {
+    let names = ["ALBUM","GENRE","YEAR","PLAYS","RATING","ARTIST","RECENT"]
+    song_heading(p,mut a,"TRACK",1,x,y,table.track,12,.None)
+    for cell in table.cells {
+        song_heading(p,mut a,names[cell.field],column_order(cell.field),x + cell.left,y,cell.width,0,if w >= WIDE_SONGS { .Some(cell.field) } else { .None })
+    }
+    if w > 590 && w < WIDE_SONGS && icon_btn(IC_TUNE,x + w - 181,y + 8,16,DIM) { a = .Column }
+    song_heading(p,mut a,"TIME",5,x + w - 146,y,56,10,.None)
+}
+
+priv fn song_cells(t: Track, table: SongTable, today: u64, active: bool, x: i32, y: i32) needs { Desk } {
+    let line = if table.artist { y + 20 } else { y + 10 }
+    let offset: i32 = if t.explicit { 85 } else { 68 }
+    if t.explicit { title("E",x + 68,line + 1,13,PINK,16) }
+    title(t.title,x + offset,line,16,if active { RED } else { WHITE },table.track - offset - 10)
+    if !table.artist { text(t.artist,x + 68,y + 33,14,DIM,table.track - 78) }
+    for cell in table.cells {
+        let value = if cell.field != 6 { column_text(t,cell.field) }
+            else if t.heard == 0 { "Never" }
+            else if t.heard >= today { "Today" }
+            else { "${today - t.heard}d ago" }
+        text(value,x + cell.left,y + 21,14,DIM,cell.width - 10)
+    }
+}

@@ -1,0 +1,116 @@
+namespace eargasm
+
+/// Keep only navigation state. Never copy a library, editor contents or
+/// account fields into history. Remote rows are moved on departure.
+priv struct Visit {
+    page: Page
+    tab: u64
+    list: u64
+    category: u64
+    expanded: Option<u64>
+    order: u64
+    reverse: bool
+    scroll: i32
+    filter: str
+    album_art: Option<u64> = .None
+    query: str = ""
+    results: Option<SearchVisit> = .None
+}
+
+priv struct SearchVisit {
+    provider: Server
+    term: str
+    state: LoadState
+    offset: u64
+    rows: Vec<Remote> = []
+    parent: CatalogParent = CatalogParent {}
+    shows: Vec<Remote> = []
+    show_index: u64
+    show_scroll: i32
+    show_query: str
+    artist_index: u64
+    news: News
+}
+
+priv fn remember_page(mut p: Player) {
+    let v = Visit { page:p.page, tab:p.settings_tab, list:p.list, category:p.category, expanded:p.expanded,
+        order:p.order, reverse:p.reverse, scroll:p.scroll, album_art:p.album_art, filter:p.filter.clone() }
+    if p.page == .Search {
+        // Keep at most one result set. A fresh search supersedes older ones.
+        p.visits.retain { old => old.page != .Search }
+        if !p.naming && !p.quick { v.query = p.query.clone() }
+        if remote_view(p) {
+            let r = SearchVisit { provider:p.provider, term:p.server_query.clone(), state:p.lookup.state,
+                offset:p.offset, show_index:p.show_index, show_scroll:p.show_scroll,
+                show_query:p.show_query.clone(), artist_index:p.artist_index, news:p.news }
+            std.mem.swap(mut r.rows,mut p.remote)
+            std.mem.swap(mut r.parent,mut p.parent)
+            std.mem.swap(mut r.shows,mut p.shows)
+            v.results = .Some(move r)
+        }
+    }
+    if p.visits.len() >= 32 { let _ = p.visits.remove(0) ?? return }
+    p.visits.push(move v)
+}
+
+priv fn restore_search(mut p: Player, move r: SearchVisit) {
+    p.provider = r.provider
+    p.server_query = r.term.clone()
+    p.offset = r.offset
+    p.lookup.offset = r.offset
+    p.show_index = r.show_index
+    p.show_scroll = r.show_scroll
+    p.show_query = r.show_query.clone()
+    p.artist_index = r.artist_index
+    let ticket = p.news.ticket
+    p.news = r.news
+    // A canceled request has no owner. Allow explicit retry without
+    // accepting a late response or automatically contacting a service.
+    p.news.ticket = ticket
+    p.news.stop = p.news.next
+    p.lookup.state = if r.state == .Pending || r.news.next < r.news.stop { .Unavailable } else { r.state }
+    std.mem.swap(mut p.remote,mut r.rows)
+    std.mem.swap(mut p.parent,mut r.parent)
+    std.mem.swap(mut p.shows,mut r.shows)
+    p.local_hits = if browsing_episodes(p) { episode_matches(p) } else { local_matches(p.lib,p.remote) }
+    p.editing = !p.mini && !browsing_releases(p)
+}
+
+priv fn return_page(mut p: Player) {
+    if p.visits.is_empty() {
+        if p.page != .Home { enter_page(mut p,.Home) }
+        return
+    }
+    let v = p.visits.pop() ?? return
+    p.filter = v.filter.clone()
+    p.album_art = v.album_art
+    p.list = v.list
+    if v.page == .Settings { p.settings_tab = v.tab }
+    if v.page == .Search { p.query = v.query.clone() }
+    enter_page(mut p,v.page)
+    if v.category != 0 || v.order != 0 || v.reverse {
+        p.category = v.category
+        p.expanded = v.expanded
+        p.order = v.order
+        p.reverse = v.reverse
+        refresh(mut p)
+    }
+    if v.results is .Some(r) { restore_search(mut p,move r) }
+    p.scroll = v.scroll
+}
+
+priv fn open_detail(mut p: Player, page: Page, id: u64) {
+    if id >= p.lib.songs.len() { return }
+    let track = p.lib.songs[id]
+    let filter = if page == .Album { track.album.clone() } else if page == .Artist { track.artist.clone() } else { track.genre.clone() }
+    if p.page == page && p.filter == filter { return }
+    remember_page(mut p)
+    p.filter = move filter
+    if page == .Album { p.album_art = .Some(id) }
+    enter_page(mut p,page)
+}
+
+priv fn go(mut p: Player, page: Page) {
+    if p.page != page { remember_page(mut p) }
+    enter_page(mut p,page)
+}

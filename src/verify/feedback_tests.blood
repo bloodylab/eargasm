@@ -1,0 +1,78 @@
+namespace eargasm
+
+test "heart pulse follows the selected track and settles while paused" {
+    let p = Player { lib:initial(), frame_time:20.0 }
+    toggle_like(mut p,1,20.0)
+    assert p.lib.songs[1].liked && !p.playing
+    assert heart_phase(p,1) == 0.0 && heart_phase(p,0) == 1.0
+    p.frame_time = 20.16
+    assert heart_scale(heart_phase(p,1),true) > 1.18
+    toggle_like(mut p,1,20.16)
+    assert !p.lib.songs[1].liked && heart_phase(p,1) == 0.0
+    p.frame_time = 20.25
+    assert heart_scale(heart_phase(p,1),false) < 0.9
+    p.frame_time = 20.39
+    assert heart_phase(p,1) == 1.0
+    toggle_like(mut p,0,20.39)
+    toggle_like(mut p,2,20.39)
+    assert heart_phase(p,0) == 1.0 && heart_phase(p,2) == 0.0
+    p.frame_time = 20.76
+    assert heart_phase(p,2) == 1.0
+}
+
+test "heart motion respects accessibility and immediately updates liked songs" {
+    for mode in 0..3 {
+        let p = Player { lib:initial(),page:.Liked,frame_time:1.0 }
+        p.lib.motion = mode != 1
+        p.lib.battery = mode == 2
+        toggle_like(mut p,1,1.0)
+        assert p.visible.len() == 1 && p.visible[0] == 1
+        assert (heart_phase(p,1) == 1.0) == (mode != 0)
+        p.lib.motion = false
+        assert heart_phase(p,1) == 1.0
+        toggle_like(mut p,1,1.1)
+        assert p.visible.is_empty() && p.heart_track.is_none()
+        assert p.lib.queue.len() == 3 && current(p.lib) == .Some(0)
+    }
+}
+
+test "heart scale is continuous at each phase boundary" {
+    for liked in [false,true] {
+        let last: f32 = 1.0
+        for i in 0..=1000 {
+            let zoom = heart_scale(i.to_f32() / 1000.0,liked)
+            assert zoom >= 0.8699 && zoom <= 1.1901
+            assert zoom <= last + 0.0016 && zoom >= last - 0.0016
+            last = zoom
+        }
+        assert last > 0.9999 && last < 1.0001
+    }
+}
+
+test "control feedback reverses hover and releases the redraw request" {
+    // Transparent surfaces exercise the actual host clock without a window.
+    provide { Desk } {
+        Desk.feedback_frame(0.0,false,false)
+        Desk.feedback_frame(1.0,true,false)
+        assert Desk.response(0,0,40,40,12,0,0,0,true) == 1.0
+        assert Desk.feedback_moving() != 0
+        Desk.feedback_frame(1.06,true,false)
+        let mid = Desk.response(0,0,40,40,12,0,0,0,true)
+        assert mid > 1.0 && mid < 1.055
+        Desk.feedback_frame(1.06,true,false)
+        assert Desk.response(0,0,40,40,12,0,0,0,false) == mid
+        Desk.feedback_frame(1.22,true,false)
+        assert Desk.response(0,0,40,40,12,0,0,0,false) == 1.0
+        assert Desk.feedback_moving() == 0
+        Desk.feedback_frame(2.0,true,true)
+        let _ = Desk.response(0,0,40,40,12,0,0,0,true)
+        Desk.feedback_frame(2.055,true,false)
+        assert Desk.response(0,0,40,40,12,0,0,0,true) < 0.91
+        Desk.feedback_frame(2.21,true,false)
+        assert Desk.response(0,0,40,40,12,0,0,0,true) > 1.05
+        assert Desk.feedback_moving() == 0
+        Desk.feedback_frame(2.22,false,true)
+        assert Desk.response(0,0,40,40,12,0,0,0,true) == 1.0
+        assert Desk.feedback_moving() == 0
+    }
+}

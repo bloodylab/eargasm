@@ -1,0 +1,205 @@
+namespace eargasm
+
+pub const LIMIT: u64 = 50000
+
+@derive(std.Json)
+pub struct Track {
+    path: str
+    title: str
+    artist: str
+    album: str
+    art: str = ""
+    genre: str = ""
+    year: str = ""
+    duration: u64 = 0
+    plays: u64 = 0
+    stars: u64 = 0
+    liked: bool = false
+    pinned: bool = false
+    blocked: bool = false
+    explicit: bool = false
+    explicit_override: bool = false
+    missing: bool = false
+    revision: str = ""
+    heard: u64 = 0
+    added: u64 = 0
+    gain_db: i64 = 0
+    gain_tag: bool = false
+    server_origin: str = ""
+    bookmark: u64 = 0
+    decoded: str = ""
+}
+
+@derive(std.Json)
+pub struct Playlist {
+    name: str
+    rule: str = ""
+    songs: Vec<u64> = []
+    demo_order: Vec<u64> = []
+}
+
+@derive(std.Json)
+pub struct Library {
+    songs: Vec<Track> = []
+    lists: Vec<Playlist> = []
+    days: Vec<Daily> = []
+    history: Vec<u64> = []
+    queue: Vec<u64> = []
+    cursor: u64 = 0
+    volume: u64 = 65
+    speed: u64 = 100
+    pitch: i64 = 0
+    mode: u64 = 0
+    shuffle: bool = false
+    muted: bool = false
+    motion: bool = true
+    glass: bool = true
+    transparency: u64 = 50
+    blur: u64 = 50
+    fade: u64 = 0
+    stage: u64 = 0
+    visualizer: u64 = 0
+    composition: u64 = 0
+    atmosphere: u64 = 0
+    scenery: str = ""
+    sensitivity: u64 = 70
+    drift: u64 = 50
+    progress_style: u64 = 0
+    effect: u64 = 0
+    output: str = ""
+    output_name: str = ""
+    calibration: Calibration = Calibration {}
+    eq: Equalizer = Equalizer {}
+    eq_presets: Vec<EqPreset> = []
+    profiles: Vec<SoundProfile> = []
+    resume: u64 = 0
+    demos: bool = true
+    hidden_demos: Vec<Track> = []
+    demo_queue: Vec<u64> = []
+    demo_history: Vec<u64> = []
+    column: u64 = 0
+    columns: u64 = 0
+    column_layout: Vec<u64> = []
+    palette: u64 = 0
+    custom_accent: bool = false
+    accent_rgb: u64 = 0xff4057
+    backdrop: u64 = 0
+    strength: u64 = 85
+    season: u64 = 0
+    wallpaper: bool = false
+    hide: bool = false
+    shape: u64 = 0
+    level: bool = false
+    space: u64 = 0
+    bass: i64 = 0
+    treble: i64 = 0
+    background: bool = false
+    awake: bool = false
+    alerts: bool = false
+    left: i32 = 0
+    top: i32 = 0
+    width: i32 = 0
+    height: i32 = 0
+    battery: bool = false
+    timer: u64 = 30
+    chart_country: str = "us"
+    watch: bool = false
+    folders: Vec<str> = []
+    adaptive: bool = false
+    beats: bool = false
+    bindings: Vec<u64> = []
+    followed: Vec<str> = []
+    subscriptions: Vec<Podcast> = []
+}
+
+priv fn demo_length(id: u64) -> u64 { if id == 0 { 26 } else if id == 1 { 18 } else { 25 } }
+
+priv fn initial() -> Library {
+    let lib = Library {}
+    let names = ["Vermilion", "Static Bloom", "Afterimage"]
+    let genres = ["Synthwave", "Downtempo", "Ambient"]
+    for i in 0..3 {
+        lib.songs.push(Track { path: "assets/$i.mp3", title: names[i].clone(), artist: "Eargasm Originals", album: "First Light", genre: genres[i].clone(), duration: demo_length(i) })
+        lib.queue.push(i)
+    }
+    lib
+}
+
+priv fn valid_ids(ids: Vec<u64>, n: u64) -> bool {
+    if ids.len() > LIMIT { return false }
+    for id in ids { if id >= n { return false } }
+    true
+}
+
+priv fn valid(l: Library) -> bool {
+    if !valid_days(l.days) || !valid_outputs(l) || !valid_subscriptions(l.subscriptions) { return false }
+    let n = l.songs.len()
+    if l.pitch < -12 || l.pitch > 12 || n > LIMIT || l.volume > 100 || l.mode > 2 || l.speed < 50 || l.speed > 200 ||
+        l.fade > 10 || l.stage > 6 || l.effect > 4 || l.resume > 864000 ||
+        (l.demos && n < 3) || l.cursor >= std.num.max(1, l.queue.len()) { return false }
+    if l.folders.len() > 128 || !valid_bindings(l.bindings) { return false }
+    if l.visualizer >= SCENE_COUNT || l.progress_style > 2 || l.composition > 5 || l.atmosphere > 3 ||
+        l.sensitivity > 100 || l.drift > 100 || (!l.scenery.is_empty() && !scene_image(l.scenery)) { return false }
+    if l.accent_rgb > 0xffffff || (l.custom_accent && l.palette != 0) { return false }
+    if l.columns > 255 || l.column > 5 || l.palette > ALBUM_COLOR || l.backdrop > 3 || l.strength > 100 || l.transparency > 100 || l.blur > 100 || l.season > 4 || l.shape > 3 || l.space > 3 ||
+        l.bass < -6 || l.bass > 6 || l.treble < -6 || l.treble > 6 || l.timer > 1440 { return false }
+    for path in l.folders { if path.is_empty() || path.contains("\0") { return false } }
+    if !valid_ids(l.queue, n) || !valid_ids(l.history, n) { return false }
+    for p in l.lists { if !valid_ids(p.songs, n) || !valid_rule(p.rule) { return false } }
+    let saved_size = if l.hidden_demos.is_empty() { 0 } else { std.num.min(LIMIT,n + 3) }
+    if !valid_ids(l.demo_queue,saved_size) || !valid_ids(l.demo_history,saved_size) { return false }
+    for list in l.lists { if !valid_ids(list.demo_order,saved_size) { return false } }
+    if !l.hidden_demos.is_empty() {
+        if l.demos || l.hidden_demos.len() != 3 { return false }
+        for i in 0..3 {
+            if l.hidden_demos[i].path != "assets/$i.mp3" || !valid_track(l.hidden_demos[i]) { return false }
+        }
+    }
+    for s in l.songs { if !valid_track(s) { return false } }
+    true
+}
+
+priv fn valid_track(s: Track) -> bool {
+    if s.bookmark > 864000 || (s.bookmark > 0 && !s.server_origin.starts_with("episode:")) { return false }
+    if s.gain_db < -30 || s.gain_db > 15 || s.decoded.contains("\0") || s.stars > 5 || s.plays > 1000000000 || s.duration > 864000 || s.path.contains("\0") { return false }
+    true
+}
+
+priv fn remember(mut l: Library, id: u64) {
+    if id >= l.songs.len() { return }
+    l.history.retain { v => v != id }
+    if l.history.len() >= 500 { let _ = l.history.remove(0) ?? 0 }
+    l.history.push(id)
+    let plays = l.songs[id].plays
+    l.songs[id].plays = std.num.min(1000000000, plays + 1)
+}
+
+priv fn clock_text(seconds: u64) -> str {
+    let sec = seconds % 60
+    if sec < 10 { "${seconds / 60}:0$sec" } else { "${seconds / 60}:$sec" }
+}
+
+priv fn needs_decode(path: str) -> bool {
+    let p = std.text.lower(path)
+    p.ends_with(".aac") || p.ends_with(".m4a") || p.ends_with(".opus") || p.ends_with(".aiff") || p.ends_with(".wma")
+}
+
+priv fn supported(path: str) -> bool {
+    let p = std.text.lower(path)
+    needs_decode(p) || p.ends_with(".mp3") || p.ends_with(".flac") || p.ends_with(".ogg") || p.ends_with(".wav") || p.ends_with(".xm") || p.ends_with(".mod")
+}
+
+priv fn stem(path: str) -> str {
+    let dot = std.text.rfind(path, ".") ?? path.len()
+    path[0..dot].clone()
+}
+
+priv fn local_track(path: str) -> Track {
+    let parts = stem(path).replace("\\", "/").split("/")
+    let n = parts.len()
+    let file = parts[n - 1].split(" - ")
+    let artist = if file.len() > 1 { file[0].clone() } else if n >= 3 { parts[n - 3].clone() } else { "Local files" }
+    let title = if file.len() > 1 { std.text.join(file.slice(1, file.len()), " - ") } else { file[0].clone() }
+    let album = if n > 1 { parts[n - 2].clone() } else { "Local files" }
+    Track { path: path.clone(), artist, title, album }
+}

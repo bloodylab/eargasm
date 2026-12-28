@@ -1,0 +1,55 @@
+#!/bin/bash
+# Keep the last working player until the next build is ready.
+set -eu
+cd "$(dirname "$0")/.."
+mkdir -p target/dev
+export EARGASM_HOME="$PWD/target/dev"
+if ! mkdir target/dev.lock 2>/dev/null; then
+    echo "Development session already running. See target/dev.log." >&2
+    exit 1
+fi
+program=target/player
+if [ "$(uname -s)" = Darwin ]; then
+    contents=target/Eargasm.app/Contents
+    mkdir -p "$contents/MacOS" "$contents/Resources"
+    cp packaging/Info.plist "$contents/Info.plist"
+    /usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier local.eargasm.dev' "$contents/Info.plist"
+    scripts/mac-icon "$contents/Resources/Eargasm.icns"
+    program="$contents/MacOS/Eargasm"
+fi
+pid=
+cleanup() {
+    if [ -n "$pid" ]; then
+        touch target/stop target/restart
+        wait "$pid" || true
+    fi
+    rm -f target/restart
+    rmdir target/dev.lock
+}
+trap cleanup EXIT
+trap 'exit 0' INT TERM
+rm -f target/restart target/stop
+touch -t 200001010000 target/checked
+while [ ! -f target/stop ]; do
+    if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then break; fi
+    if [ -n "$(find src assets package.blood -type f ! -name "*_tests.blood" ! -name "*.smt2" -newer target/checked -print -quit)" ]; then
+        touch target/checked
+        if blood --db "$PWD/target/dev-store" build --dev -o target/candidate; then
+            if [ -n "$pid" ]; then
+                touch target/restart
+                wait "$pid" || true
+                pid=
+                rm -f target/restart
+            fi
+            if [ -f target/stop ]; then break; fi
+            mv target/candidate "$program"
+            if [ -n "${contents:-}" ]; then
+                cp -R assets "$contents/Resources/"
+                codesign --force --sign - target/Eargasm.app
+            fi
+            "$program" --dev-window &
+            pid=$!
+        fi
+    fi
+    sleep 1
+done

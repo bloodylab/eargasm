@@ -1,0 +1,49 @@
+namespace eargasm
+
+test "scene tiles keep equal gaps and reach both edges at all supported widths" {
+    for w in 450..16385 {
+        let right: i32 = 0
+        for i in 0..SCENE_COUNT {
+            let (x,y,width) = scene_tile(w.to_i32(),i)
+            assert x == (if i % 5 == 0 { 0 } else { right + 8 })
+            assert width >= 83 && y == (if i < 5 { 0 } else { 85 })
+            right = x + width
+            if i % 5 == 4 { assert right == w.to_i32() }
+        }
+    }
+}
+
+test "stage settings are independent and malformed drafts cannot load" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { page:.Playing,lib:initial(),playing:true }
+        dispatch(mut p,.StagePicker)
+        assert p.stage_picker && escape_action(mut p) is .StagePicker
+        dispatch(mut p,.Compose(5))
+        assert p.lib.stage == 5
+        dispatch(mut p,.Panel(1))
+        assert p.lib.stage == 0 && p.lib.composition == 0
+        dispatch(mut p,.Compose(2))
+        dispatch(mut p,.Atmosphere(1))
+        dispatch(mut p,.Sensitivity(101))
+        dispatch(mut p,.Drift(0))
+        dispatch(mut p,.Visualizer(4))
+        let l = std.json.decode<Library>(std.json.encode(p.lib))?
+        assert valid(l) && l.composition == 2 && l.atmosphere == 1 && l.visualizer == 4
+        assert p.playing && l.drift == 0 && l.sensitivity == 100
+        go(mut p,.Home)
+        assert !p.stage_picker
+        for path in ["a.PnG","b.JPG","c.jpeg"] { l.scenery = path.clone(); assert valid(l) }
+        for path in ["a.jpg.txt","a\0.png","x.mp3"] { l.scenery = path.clone(); assert !valid(l) }
+        l.scenery = ""
+        l.composition = 6
+        assert !valid(l)
+    }
+}
+
+test "poster highlights use the active timestamp and stay within the shaped line" {
+    let line = timed_line(0,0,"a <00:01.00>b",.Solo)
+    assert poster_end(line,0) == 2 && poster_end(line,999) == 2
+    assert poster_end(line,1000) == 3
+    assert poster_end(timed_line(0,0,"plain",.Solo),20) == 0
+    assert poster_end(timed_line(0,0,"آ <00:01.00>b",.Solo),0) == 3
+}

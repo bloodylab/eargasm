@@ -1,0 +1,223 @@
+namespace eargasm
+
+priv fn chord(code: u64, ctrl: bool, shift: bool) -> u64 {
+    code + (if ctrl { 512 } else { 0 }) + (if shift { 1024 } else { 0 })
+}
+
+priv fn visible_mark(p: Player) -> bool {
+    let anchor = p.marked ?? return false
+    if p.mini || anchor >= p.lyrics.len() || p.mark_end >= p.lyrics.len() { return false }
+    if p.page == .Playing { return p.lib.stage == 2 }
+    p.panel == 2 && p.page != .Settings && p.page != .Keys
+}
+
+/// Dismiss the foreground layer before navigating the underlying page.
+priv fn escape_action(mut p: Player) -> Action {
+    if p.mini { return .Mini }
+    if p.stage_picker { return .StagePicker }
+    if p.quick || p.menu.is_some() || p.naming { return .Dismiss }
+    if p.page == .Settings && (p.settings_tab >= 4 || !p.outputs.is_empty()) { return .Back }
+    if visible_mark(p) {
+        p.marked = .None
+        return .Idle
+    }
+    .Back
+}
+
+priv fn keys(mut p: Player) -> Action needs { Desk } {
+    if p.drag.is_some() {
+        if Desk.pressed(256) { p.drag = .None }
+        return .Idle
+    }
+    if p.stage_picker { return if Desk.pressed(256) { .StagePicker } else { .Idle } }
+    let ctrl = Desk.held(341) || Desk.held(343) || Desk.held(345) || Desk.held(347)
+    if p.accounts.open { return account_keys(mut p,ctrl) }
+    if p.server_lists.open {
+        if Desk.pressed(256) { return .ServerLists(.Close) }
+        return .Idle
+    }
+    let shift = Desk.held(340) || Desk.held(344)
+    if p.market_picker {
+        if Desk.pressed(256) { return .Dismiss }
+        if Desk.pressed(257) { return .Market(p.market_scroll.to_u64()) }
+        if Desk.pressed(264) { market_move(mut p,1) }
+        if Desk.pressed(265) { market_move(mut p,-1) }
+        let typed = if ctrl && Desk.pressed(86) { input(-2) } else { input(-1) }
+        if !typed.is_empty() && typed.len() + p.market_filter.len() <= 80 {
+            p.market_filter.push(typed)
+            p.market_scroll = 0
+        }
+        if Desk.pressed(259) && !p.market_filter.is_empty() {
+            p.market_filter = p.market_filter[0..p.market_filter.floor_char_boundary(p.market_filter.len() - 1)].clone()
+            p.market_scroll = 0
+        }
+        return .Idle
+    }
+    if p.binding is .Some(slot) {
+        if Desk.pressed(256) { p.binding = .None
+            return .Idle }
+        for code in 32..315 {
+            if Desk.pressed(code.to_i32()) {
+                let key = if code == 259 || code == 261 { 0 } else { chord(code,ctrl,shift) }
+                assign_key(mut p.lib.bindings,slot,key)
+                p.binding = .None
+                p.dirty = true
+                return .Idle
+            }
+        }
+        return .Idle
+    }
+    if Desk.pressed(256) { return escape_action(mut p) }
+    if !p.lib.bindings.is_empty() && !p.quick && !p.editing && !p.naming {
+        if ctrl && Desk.pressed(67) && visible_mark(p) { return .Copy(p.mark_end) }
+        for i in 0..p.lib.bindings.len() {
+            let code = p.lib.bindings[i] % 512
+            if code != 0 && p.lib.bindings[i] == chord(code,ctrl,shift) && Desk.pressed(code.to_i32()) {
+                return command_at(p,i / 2)
+            }
+        }
+        return .Idle
+    }
+    if !p.mini && ctrl && shift && Desk.pressed(80) {
+        p.quick = true
+        p.menu = .None
+        p.naming = false
+        p.editing = false
+        p.query = ""
+        return .Idle
+    }
+    if ctrl && Desk.pressed(75) { return .Search }
+    if p.quick || p.editing || p.naming {
+        let typed = if ctrl && Desk.pressed(86) { input(-2) } else { input(-1) }
+        if p.naming && p.edit_mode == 5 && typed.contains("@") {
+            notify(mut p,"Use a proxy without credentials")
+        } else if typed.len() + p.query.len() < (if p.naming && p.edit_mode == 5 { 281 } else { 256 }) { p.query.push(typed) }
+        if Desk.pressed(259) && !p.query.is_empty() {
+            p.query = p.query[0..p.query.floor_char_boundary(p.query.len() - 1)].clone()
+        }
+        if p.editing && (!typed.is_empty() || Desk.pressed(259)) {
+            reset_lookup(mut p)
+            p.remote.clear()
+            p.server_query = ""
+            refresh(mut p)
+        }
+        if Desk.pressed(257) {
+            if p.quick { return quick_action(p,0) }
+            if editing_rule(p) { return .ApplyRule }
+            if p.naming { return commit_edit(mut p) }
+            if ctrl && p.connected { return .Browse }
+            if remote_view(p) && p.remote.is_empty() { return .Idle }
+            if !p.remote.is_empty() && has_tracks(p.provider) { return .Tracks(0) }
+            if !p.remote.is_empty() && p.provider == .Jellyfin { return .ServerTrack(0,true) }
+            if !p.remote.is_empty() && p.local_hits.contains(0) { return .Matched(0) }
+            if !p.remote.is_empty() && p.provider == .Episode && !p.remote[0].enclosure.is_empty() { return .Episode(0,true) }
+            if !p.remote.is_empty() { return if p.provider == .Podcast { .Episodes(0) } else { .Download(0) } }
+            if browsing_episodes(p) { return .Idle }
+            if p.editing { p.editing = false
+                if !p.visible.is_empty() { return .Play(0) } }
+        }
+        return .Idle
+    }
+    if ctrl {
+        if Desk.pressed(67) && visible_mark(p) { return .Copy(p.mark_end) }
+        if Desk.pressed(49) { return .Go(.Home) }
+        if Desk.pressed(50) { return .Search }
+        if Desk.pressed(51) { return .Go(.Library) }
+        if Desk.pressed(52) { return .Go(.Discover) }
+        if Desk.pressed(263) { return .Prev }
+        if Desk.pressed(262) { return .Next }
+        if Desk.pressed(265) { return .Volume(std.num.min(100,p.lib.volume + 5)) }
+        if Desk.pressed(264) { return .Volume(std.num.max(p.lib.volume,5) - 5) }
+        if Desk.pressed(76) { return .Panel(1) }
+        if Desk.pressed(89) { return .Panel(2) }
+        if Desk.pressed(77) { return .Mini }
+        if Desk.pressed(79) { return .Import }
+    }
+    let step: f32 = if shift { 0.1 } else { 10.0 }
+    if Desk.pressed(262) { return .Seek(p.elapsed + step) }
+    if Desk.pressed(263) { return .Seek(p.elapsed - step) }
+    if Desk.pressed(32) {
+        if !p.mini && p.category != 0 && p.page == .Library && Desk.y() >= 152 {
+            let layout = shelf_layout(p)
+            let left = Desk.x() - rail_width() - 24
+            if left >= 0 && left < layout.columns * layout.pitch {
+                let offset = Desk.y() - 152 + p.scroll
+                let expanded = if p.expanded is .Some(k) { k.to_i32() / layout.columns } else { -1 }
+                let row = shelf_row(layout,expanded,offset)
+                if row == expanded && offset >= (row + 1) * layout.step { return .Toggle }
+                let index = row * layout.columns + left / layout.pitch
+                if index.to_u64() < p.tiles.len() { return .Expand(index.to_u64()) }
+            }
+        }
+        return .Toggle
+    }
+    if Desk.pressed(77) { return .Mute }
+    if Desk.pressed(290) { return .Go(.Keys) }
+    if Desk.pressed(300) { return if p.page == .Playing { .Back } else { .Go(.Playing) } }
+    if Desk.pressed(83) { return if p.page == .Playing { .Stage } else { .Shuffle } }
+    if Desk.pressed(82) { return .Repeat }
+    if Desk.pressed(66) && p.page == .Playing { return .Backdrop }
+    if Desk.pressed(70) { return .Full }
+    .Idle
+}
+
+priv fn clamp_page_scroll(mut p: Player, bottom: i32) -> i32 needs { Desk } {
+    let end = page_scroll_limit(p,bottom)
+    p.scroll = std.num.clamp(p.scroll,0,end)
+    end
+}
+
+/// Ease wheel impulses while retaining their exact destination. Small
+/// trackpad movements and reduced-motion input are applied directly.
+priv fn scroll_showcase(mut p: Player, delta: i32, end: i32, elapsed: f64) {
+    let target = std.num.clamp(p.scroll + p.scroll_pending - delta,0,end)
+    let distance = target - p.scroll
+    let fraction = std.num.clamp(elapsed * 20.0,0.12,0.65)
+    let step = (distance.to_f64() * fraction).to_i32()
+    if !p.lib.motion || p.lib.battery || (distance >= -6 && distance <= 6) { p.scroll = target }
+    else { p.scroll += if step == 0 { if distance > 0 { 1 } else { -1 } } else { step } }
+    p.scroll_pending = target - p.scroll
+}
+
+priv fn scroll(mut p: Player) needs { Desk } {
+    if p.mini { p.scroll_pending = 0
+        return }
+    // A restored list can shrink or reflow even when another layer owns the wheel.
+    let bottom = transport_top(p)
+    let end = clamp_page_scroll(mut p,bottom)
+    let showcase = p.page == .Discover || p.page == .Artist
+    let pending = p.scroll_pending
+    p.scroll_pending = 0
+    if p.accounts.open || p.server_lists.open || p.stage_picker { return }
+    if editing_rule(p) { return }
+    let delta = (Desk.wheel() * 38.0).to_i32()
+    if p.market_picker {
+        if delta != 0 { market_move(mut p,if delta < 0 { 1 } else { -1 }) }
+        return
+    }
+    if p.menu.is_some() {
+        let n = std.num.max(0,p.lib.lists.len().to_i32() - menu_count(p).to_i32())
+        p.menu_scroll = std.num.clamp(p.menu_scroll - (if delta > 0 { 1 } else if delta < 0 { -1 } else { 0 }),0,n)
+        return
+    }
+    if p.page != .Playing && Desk.x() < rail_width() && Desk.y() >= RAIL_LIST_TOP {
+        p.rail_scroll = std.num.clamp(p.rail_scroll - (if delta > 0 { 1 } else if delta < 0 { -1 } else { 0 }),0,rail_limit(rail_entries(p).len(),Desk.height()))
+        return
+    }
+    let on_side = side_width(p) > 0 && Desk.x() >= side_left(p) && Desk.x() < side_left(p) + side_width(p)
+    let stage_lyrics = p.page == .Playing && p.lib.stage == 2
+    if p.plain_lyrics && !p.lyrics.is_empty() && ((stage_lyrics && Desk.x() >= Desk.width() - stage_width(Desk.width()) - stage_inset(Desk.width())) ||
+       (p.page != .Playing && p.panel == 2 && on_side)) {
+        let available = side_bottom(p) - (if stage_lyrics { 108 } else { 100 })
+        let limit = std.num.max(0,44 * p.lyrics.len().to_i32() + 38 - available)
+        p.lyric_scroll = std.num.clamp(p.lyric_scroll - delta,0,limit)
+        return
+    }
+    if !on_side && showcase && (delta != 0 || pending != 0) {
+        p.scroll_pending = pending
+        let elapsed = Desk.now() - p.frame_time
+        scroll_showcase(mut p,delta,end,elapsed)
+    } else if !on_side && p.page != .Playing && delta != 0 { p.scroll = std.num.clamp(p.scroll - delta,0,end) }
+    let max_queue = std.num.max(0,p.lib.queue.len().to_i32() * 64 - side_bottom(p) + queue_origin(p) + 20)
+    p.side_scroll = std.num.clamp(p.side_scroll - if on_side { delta } else { 0 },0,max_queue)
+}

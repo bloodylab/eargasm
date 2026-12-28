@@ -1,0 +1,68 @@
+namespace eargasm
+
+test "services model separates queue and play ownership even when counters coincide" {
+    provide { Desk, std.sys.MemFs } {
+        for server in 0..3 {
+            for queue in 0..3 {
+                for transport in 0..3 {
+                    for clears in 0..3 {
+                        for intent in [AfterSave.Library,AfterSave.Queue,AfterSave.Play] {
+                            let p = Player { lib:initial(),server_ticket:server,queue_ticket:queue }
+                            p.paths = path_index(p.lib)
+                            let ticket = save_ticket(p,intent)
+                            assert ticket == if intent == .Queue { queue } else { server }
+                            for _ in 0..transport { dispatch(mut p,menu_action(31)) }
+                            for _ in 0..clears { dispatch(mut p,.Clear) }
+                            let current = clears == 0 && (intent != .Play || transport == 0)
+                            if intent == .Play {
+                                assert (save_ticket(p,intent) == ticket) == current
+                                // Avoid starting the decoder for an accepted play.
+                                if current { continue }
+                            }
+                            let expected = p.lib.queue.clone()
+                            if intent == .Queue && current { expected.push(3) }
+                            saved_track(mut p,local_track("/saved/song.mp3"),intent,ticket)
+                            assert p.lib.songs.len() == 4 && p.lib.queue == expected && !p.playing
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn check_confirmation(open: bool, busy: bool, selecting: bool, draft: bool, allowed: bool,
+                           action: ServerListAction, op: ServerListOp) needs { Desk, std.sys.Fs } {
+    let p = Player { lib:Library {},server_lists:ServerLists { open,busy,selecting } }
+    if draft {
+        p.server_lists.draft = .Some(ServerListRequest { server:.Jellyfin,op,prefix:"j:fixture:",
+            id:if op == .Append { "mix" } else { "" },name:"Mix",ids:["one","two","one"] })
+    }
+    if allowed { p.server_lists.user = "listener" }
+    let send = open && !busy && selecting && draft && allowed && (action is .Confirm)
+    let discard = open && ((action is .Close) || (!busy && (action is .Cancel)))
+    server_list_action(mut p,action)
+    assert p.server_lists.busy == (busy || send)
+    assert p.server_lists.selecting == (selecting && !send && !discard)
+    assert p.server_lists.draft.is_some() == (draft && !send && !discard)
+    if !send { assert p.pending.is_empty(); return }
+    assert p.pending.len() == 1
+    let .ServerLists(req) = p.pending[0] else { assert false; return }
+    assert req.op == op && req.ids == ["one","two","one"]
+    server_list_finish(mut p,ServerListReply {})
+    server_list_action(mut p,.Confirm)
+    assert !p.server_lists.busy && p.pending.len() == 1
+}
+
+test "services model exhausts confirmation gates for create and append" {
+    provide { Desk, std.sys.MemFs } {
+        for mask in 0..32 {
+            for action in [ServerListAction.Confirm,ServerListAction.Close,ServerListAction.Cancel] {
+                for op in [ServerListOp.Create,ServerListOp.Append] {
+                    check_confirmation(mask & 1 != 0,mask & 2 != 0,mask & 4 != 0,mask & 8 != 0,
+                        mask & 16 != 0,action,op)
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,118 @@
+namespace eargasm
+
+test "leaving a pending collection restores its source and rejects late rows" {
+    provide { Desk, std.sys.MemFs } {
+        for kind in [Server.Album,Server.Playlist,Server.Artist] {
+            let p = Player { page: .Search, lib: initial(), query: "First" }
+            lookup(mut p,kind,"First",0)
+            receive_lookup(mut p,p.lookup.ticket,.Some([Remote { server: kind, id: "123", title: "First Light", artist: "", album: "" }]))
+            p.scroll = 96
+            dispatch(mut p,.Tracks(1))
+            assert !in_tracks(p)
+            dispatch(mut p,.Tracks(0))
+            assert in_tracks(p) && fetching(p) && p.remote.is_empty() && p.scroll == 0
+            let ticket = p.lookup.ticket
+            receive_lookup(mut p,ticket,.None)
+            assert in_tracks(p) && p.lookup.state == .Unavailable
+            dispatch(mut p,.RetryLookup)
+            let retry = p.lookup.ticket
+            assert retry > ticket && p.server_query == "123"
+            dispatch(mut p,.Back)
+            receive_lookup(mut p,retry,.Some([]))
+            assert !in_tracks(p) && p.lookup.state == .Ready && p.remote.len() == 1
+            assert p.provider == kind && p.scroll == 96 && p.server_query == "First"
+            dispatch(mut p,.Tracks(0))
+            lookup(mut p,.Chart,"gb",0)
+            assert p.parent.rows.is_empty() && !in_tracks(p)
+        }
+    }
+}
+
+test "play matches retains catalog order and skips missing, excluded and unmatched songs" {
+    let p = Player { page: .Search, lib: initial() }
+    lookup(mut p,.Chart,"gb",0)
+    let rows: Vec<Remote> = []
+    for name in ["Afterimage","Unavailable","Vermilion","Static Bloom","Afterimage"] {
+        rows.push(Remote { server: .Chart, id: "1", title: name.clone(), artist: "Eargasm Originals", album: "" })
+    }
+    receive_lookup(mut p,p.lookup.ticket,.Some(move rows))
+    assert matched_queue(p) == [2,0,1,2]
+    p.lib.songs[0].blocked = true
+    p.lib.songs[1].missing = true
+    assert can_play_matches(p) && matched_queue(p) == [2,2]
+    p.lib.songs[2].blocked = true
+    assert !can_play_matches(p) && matched_queue(p).is_empty()
+    go(mut p,.Home)
+    assert matched_queue(p).is_empty()
+}
+
+@tag("device")
+test "catalog collection hands off from a playing song and keeps playing on back" {
+    provide { Desk, std.sys.Host } {
+        let p = Player { lib: initial(), page: .Search }
+        defer Desk.close_audio()
+        p.lib.muted = true
+        dispatch(mut p,.Select(0))
+        assert p.playing
+        lookup(mut p,.Playlist,"First",0)
+        receive_lookup(mut p,p.lookup.ticket,.Some([Remote { server: .Playlist, id: "123", title: "First Light", artist: "", album: "" }]))
+        dispatch(mut p,.Tracks(0))
+        let rows: Vec<Remote> = []
+        for id in [2u64,0] {
+            rows.push(Remote { server: .Catalog, id: "track-$id", title: p.lib.songs[id].title.clone(), artist: "Eargasm Originals", album: "" })
+        }
+        receive_lookup(mut p,p.lookup.ticket,.Some(move rows))
+        dispatch(mut p,.PlayMatches)
+        pump(mut p)
+        assert in_tracks(p) && p.playing && current(p.lib) == .Some(2) && p.lib.queue == [2,0]
+        dispatch(mut p,.Back)
+        assert p.playing && p.provider == .Playlist && p.local_hits.is_empty() && current(p.lib) == .Some(2)
+    }
+}
+
+test "more tracks keeps scroll and duplicates, retries, and terminates a token cycle" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { page: .Search, lib: initial(), query: "First" }
+        lookup(mut p,.Playlist,"First",0)
+        receive_lookup(mut p,p.lookup.ticket,.Some([Remote { server: .Playlist, id: "123", title: "First Light", artist: "", album: "" }]))
+        dispatch(mut p,.Tracks(0))
+        let song = Remote { server: .Catalog, id: "42", title: "Vermilion", artist: "Eargasm Originals", album: "" }
+        receive_tracks(mut p,p.lookup.ticket,.Some(TrackPage { rows: [song.clone()], next: "A" }))
+        p.scroll = 72
+        dispatch(mut p,.MoreTracks)
+        let id = p.lookup.ticket
+        dispatch(mut p,.MoreTracks)
+        assert p.lookup.ticket == id && p.remote.len() == 1
+        receive_tracks(mut p,id,.None)
+        assert p.parent.next == "A" && p.lookup.state == .Unavailable
+        dispatch(mut p,.MoreTracks)
+        receive_tracks(mut p,id,.Some(TrackPage {}))
+        assert fetching(p)
+        receive_tracks(mut p,p.lookup.ticket,.Some(TrackPage { rows: [song.clone()], next: "B" }))
+        assert p.scroll == 72 && p.remote.len() == 2 && p.local_hits.len() == 2
+        dispatch(mut p,.MoreTracks)
+        receive_tracks(mut p,p.lookup.ticket,.Some(TrackPage { rows: [song.clone()], next: "A" }))
+        assert p.remote.len() == 3 && p.parent.next.is_empty()
+        dispatch(mut p,.MoreTracks)
+        assert !fetching(p)
+        dispatch(mut p,.Back)
+        assert p.remote.len() == 1 && p.remote[0].id == "123"
+    }
+}
+
+test "continuation parser accepts both shelf and append responses and bounds opaque tokens" {
+    let a = track_continuation("""
+    {"onResponseReceivedActions":[{"appendContinuationItemsAction":{"continuationItems":[
+        {"musicResponsiveListItemRenderer":{"playlistItemData":{"videoId":"song"},"flexColumns":[
+         {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Track"}]}}}]}},
+        {"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"opaque=="}}}}
+    ]}}]}
+    ""","Album artist")?
+    assert a.rows.len() == 1 && a.rows[0].artist == "Album artist" && a.next == "opaque=="
+    let b = track_continuation("""
+    {"continuationContents":{"musicPlaylistShelfContinuation":{"contents":[],
+        "continuations":[{"nextContinuationData":{"continuation":"page2"}}]}}}
+    ""","")?
+    assert b.next == "page2" && b.rows.is_empty()
+    assert bounded_token("invalid\nvalue").is_empty()
+}

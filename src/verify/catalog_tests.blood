@@ -1,0 +1,126 @@
+namespace eargasm
+
+test "catalog links never use a provider supplied URL" {
+    let rows = catalog_rows(.Chart,"{\"feed\":{\"results\":[{\"id\":\"1\",\"name\":\"A & B\",\"artistName\":\"C\"}]}}")?
+    assert destination_url(rows[0]) == "https://music.youtube.com/search?q=C%20A%20%26%20B"
+    assert market_ok("gb") && !market_ok("../../") && !market_ok("00")
+    let podcast = catalog_rows(.Podcast,"{\"results\":[{\"collectionId\":123,\"trackName\":\"Test\"}]}")?
+    assert destination_url(podcast[0]) == "https://podcasts.apple.com/podcast/id123"
+    let charts = catalog_rows(.Chart,"{\"feed\":{\"results\":[{\"id\":\"1\",\"name\":\"A\"}]}}")?
+    assert charts.len() == 1
+}
+
+@tag("loopback")
+test "Cider library search and local playback command" {
+    provide { std.sys.Host } {
+        if std.sys.Env.var("EARGASM_FIXTURE") != .Some("1") { return }
+        assert std.sys.Env.var("EARGASM_CIDER_PORT") == .Some("19884")
+        let rows = catalog(.Cider,"test","us") ?? []
+        assert rows.len() == 1 && rows[0].title == "Test"
+        assert cider("playback/pause","{}").is_some()
+        assert cider("playback/refused","{}").is_none()
+    }
+}
+
+@tag("catalog")
+test "public catalog metadata without requesting streams" {
+    provide { std.sys.Host } {
+        if std.sys.Env.var("EARGASM_CATALOG_TEST") != .Some("1") { return }
+        for provider in [Server.Catalog,Server.Album,Server.Artist,Server.Playlist,Server.Video,Server.Chart,Server.Podcast] {
+            let result = catalog(provider,"ambient nature","us") ?? []
+            std.sys.Stdio.write_out("${source_name(provider)}  ${result.len()} results\n")?
+            assert !result.is_empty()
+        }
+    }
+}
+
+@tag("catalog")
+test "public collection details contain song metadata only" {
+    provide { std.sys.Host } {
+        if std.sys.Env.var("EARGASM_CATALOG_TEST") != .Some("1") { return }
+        for kind in [Server.Album,Server.Playlist,Server.Artist] {
+            let hits = catalog(kind,"ambient nature","us") ?? []
+            assert !hits.is_empty()
+            let first = browse_tracks(hits[0].id,"","") ?? TrackPage {}
+            if !first.next.is_empty() {
+                let more = browse_tracks(hits[0].id,first.next,first.credit) ?? TrackPage {}
+                std.sys.Stdio.write_out("Next page  ${more.rows.len()} tracks\n")?
+                assert !more.rows.is_empty()
+            }
+            let tracks = first.rows
+            std.sys.Stdio.write_out("${source_name(kind)}  ${tracks.len()} tracks\n")?
+            assert !tracks.is_empty()
+            assert tracks[0].server == .Catalog && !tracks[0].title.is_empty()
+            assert !tracks[0].artist.is_empty()
+        }
+    }
+}
+
+test "playlist inspection skips unavailable songs and preserves provider order and duplicates" {
+    let rows = catalog_tracks("""
+    {"contents":{"twoColumnBrowseResultsRenderer":{"secondaryContents":{"sectionListRenderer":{"contents":[
+      {"musicPlaylistShelfRenderer":{"contents":[
+        {"musicResponsiveListItemRenderer":{"playlistItemData":{"videoId":"a&b"},"flexColumns":[
+          {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Afterimage"}]}}},
+          {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Eargasm Originals"}]}}}]}},
+        {"musicResponsiveListItemRenderer":{"flexColumns":[]}},
+        {"musicResponsiveListItemRenderer":{"playlistItemData":{"videoId":"a&b"},"flexColumns":[
+          {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Afterimage"}]}}}]}},
+        {"continuationItemRenderer":{}}
+      ]}},
+      {"musicCarouselShelfRenderer":{}}
+    ]}}}}}
+    """)?.rows
+    assert rows.len() == 2 && rows[0].title == "Afterimage" && rows[1].id == rows[0].id
+    assert destination_url(rows[0]) == "https://music.youtube.com/watch?v=a%26b"
+    assert rows[1].artist.is_empty() && local_matches(initial(),rows).len() == 1
+}
+
+test "artist pages only use the first song shelf and ignore recommendations" {
+    let rows = catalog_tracks("""
+    {"contents":{"singleColumnBrowseResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{"contents":[
+        {"musicCarouselShelfRenderer":{}},
+        {"musicShelfRenderer":{"contents":[{"musicResponsiveListItemRenderer":{"playlistItemData":{"videoId":"v"},"flexColumns":[
+            {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Vermilion"}]}}}
+        ]}}]}},
+        {"musicShelfRenderer":{"contents":[{}]}}
+    ]}}}}]}}}
+    """)?.rows
+    assert rows.len() == 1 && rows[0].title == "Vermilion"
+}
+
+test "empty and incomplete shelves cannot discard neighboring songs or truncate artist credits" {
+    let rows = catalog_tracks("""
+    {"contents":{"twoColumnBrowseResultsRenderer":{"secondaryContents":{"sectionListRenderer":{"contents":[
+      {"musicShelfRenderer":{}},
+      {"musicPlaylistShelfRenderer":{"contents":[
+        {"musicResponsiveListItemRenderer":{"playlistItemData":{"videoId":"first"},"flexColumns":[
+          {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"First"}]}}},
+          {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"One"},{"text":" & "},{"text":"Two"},{"text":" • "},{"text":"3:40"}]}}}]}},
+        {"musicResponsiveListItemRenderer":{"playlistItemData":{"videoId":"missing"}}},
+        {"musicResponsiveListItemRenderer":{"playlistItemData":{"videoId":null},"flexColumns":[]}},
+        {"musicResponsiveListItemRenderer":{"playlistItemData":{"videoId":42},"flexColumns":[]}},
+        {"musicResponsiveListItemRenderer":{"playlistItemData":{"videoId":"last"},"flexColumns":[
+          {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Last"}]}}}]}}
+      ]}}
+    ]}}}}}
+    """)?.rows
+    assert rows.len() == 2 && rows[0].artist == "One & Two" && rows[1].id == "last"
+    assert catalog_tracks("""
+    {"contents":{"twoColumnBrowseResultsRenderer":{"secondaryContents":{"sectionListRenderer":{"contents":[
+      {"musicPlaylistShelfRenderer":{"playlistId":"PL1"}}
+    ]}}}}}
+    """)?.rows.is_empty()
+}
+
+test "only album song shelves inherit a missing artist" {
+    let body = std.json.Cursor.new("""
+    {"sectionListRenderer":{"contents":[{"musicShelfRenderer":{"contents":[
+        {"musicResponsiveListItemRenderer":{"playlistItemData":{"videoId":"one"},"flexColumns":[
+          {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"First"}]}}},
+          {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"  "}]}}}]}}
+    ]}}]}}
+    """)
+    let rows = track_shelf(body,"Album artist")?.rows
+    assert rows.len() == 1 && rows[0].artist == "Album artist"
+}

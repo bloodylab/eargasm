@@ -1,0 +1,132 @@
+namespace eargasm
+
+test "server addresses and query isolation" {
+    assert !valid_server("http://remote.test")
+    assert !valid_server("https://user:token@private.test")
+    assert valid_server("https://library.test")
+    assert encode_part("x&y=what?") == "x%26y%3Dwhat%3F"
+}
+
+test "server catalog metadata" {
+    let jelly = remote_rows(.Jellyfin,"{\"Items\":[{\"Id\":\"1\",\"Name\":\"Track\",\"AlbumArtist\":\"Band\"}]}")?
+    assert jelly.len() == 1 && jelly[0].artist == "Band"
+    let sub = remote_rows(.Subsonic,"{\"subsonic-response\":{\"status\":\"ok\",\"searchResult3\":{\"song\":[{\"id\":\"7\",\"title\":\"Demo\"}]}}}")?
+    assert sub.len() == 1 && sub[0].id == "7"
+}
+
+test "server actions save without seizing a newer transport request" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { lib:initial() }
+        p.paths = path_index(p.lib)
+        p.remote.push(Remote { server:.Jellyfin,id:"42",title:"A",artist:"B",album:"C" })
+        choose_server(mut p,0,.Play)
+        let old = p.server_ticket
+        choose_server(mut p,0,.Play)
+        saved_track(mut p,local_track("/saved/42.mp3"),.Play,old)
+        assert !p.playing && p.lib.queue == [0,1,2] && p.lib.songs.len() == 4
+        let now = save_ticket(p,.Queue)
+        saved_track(mut p,local_track("/saved/42.mp3"),.Queue,now)
+        assert p.lib.queue == [0,1,2,3] && p.lib.songs.len() == 4 && valid(p.lib)
+    }
+}
+
+test "server queue survives pause but a late play cannot override media commands" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { lib:initial() }
+        p.paths = path_index(p.lib)
+        p.remote.push(Remote { server:.Jellyfin,id:"42",title:"A",artist:"B",album:"C" })
+        choose_server(mut p,0,.Queue)
+        let queued = save_ticket(p,.Queue)
+        choose_server(mut p,0,.Play)
+        let play = save_ticket(p,.Play)
+        dispatch(mut p,menu_action(31))
+        assert play != save_ticket(p,.Play)
+        saved_track(mut p,local_track("/saved/42.mp3"),.Play,play)
+        assert !p.playing && p.lib.queue == [0,1,2]
+        saved_track(mut p,local_track("/saved/42.mp3"),.Queue,queued)
+        assert !p.playing && p.lib.queue == [0,1,2,3]
+        dispatch(mut p,.Clear)
+        saved_track(mut p,local_track("/saved/42.mp3"),.Queue,queued)
+        assert p.lib.queue == [0] && valid(p.lib)
+        let prior = p.server_ticket
+        p.playing = true
+        dispatch(mut p,menu_action(30))
+        assert p.server_ticket > prior
+    }
+}
+
+test "server queue reuses only complete copies from the selected base and Save refreshes" {
+    provide { Desk, std.sys.MemFs } {
+        let data = ""
+        for _ in 0..64 { data.push("0123456789") }
+        std.sys.write_text("/copy.mp3",data)?
+        for server in [Server.Jellyfin,Server.Subsonic] {
+            let p = Player { lib:initial() }
+            let origin = server_origin(server,"https://music.test/a","42")
+            p.remote.push(Remote { server,id:"42",title:"A",artist:"B",album:"C",origin:origin.clone() })
+            let t = local_track("/copy.mp3")
+            t.server_origin = server_origin(server,"https://music.test/b","42")
+            p.lib.songs.push(move t)
+            choose_server(mut p,0,.Queue)
+            assert p.pending.len() == 1 && p.lib.queue == [0,1,2]
+            p.pending.clear()
+            p.lib.songs[3].server_origin = origin.clone()
+            choose_server(mut p,0,.Queue)
+            assert p.pending.is_empty() && p.lib.queue == [0,1,2,3] && p.dirty
+            choose_server(mut p,0,.Library)
+            assert p.pending.len() == 1
+            if p.pending[0] is .Keep(row,intent,_) {
+                assert row.origin == origin && intent == .Library
+            } else { assert false }
+            p.pending.clear()
+            p.lib.songs[3].missing = true
+            choose_server(mut p,0,.Queue)
+            assert p.pending.len() == 1
+            p.lib.songs[3].missing = false
+            p.lib.songs[3].path = "/gone.mp3"
+            choose_server(mut p,0,.Queue)
+            assert p.pending.len() == 2 && p.lib.queue == [0,1,2,3]
+        }
+    }
+}
+
+@tag("device")
+test "server offline play supersedes a pending play even during refresh" {
+    provide { Desk, std.sys.Host } {
+        let p = Player { lib:initial() }
+        defer Desk.close_audio()
+        p.lib.muted = true
+        p.paths = path_index(p.lib)
+        let origin = server_origin(.Jellyfin,"https://music.test","42")
+        p.remote.push(Remote { server:.Jellyfin,id:"42",title:"A",artist:"B",album:"C",origin:origin.clone() })
+        p.lib.songs[2].server_origin = origin.clone()
+        p.saving.push(remote_key(p.remote[0]))
+        let old = p.server_ticket
+        choose_server(mut p,0,.Play)
+        assert p.playing && current(p.lib) == .Some(2) && p.pending.is_empty()
+        assert p.server_ticket > old && p.lib.queue == [0,1,2]
+        saved_track(mut p,local_track("/saved/late.mp3"),.Play,old)
+        assert current(p.lib) == .Some(2) && p.lib.queue == [0,1,2]
+    }
+}
+
+test "refreshing an offline copy replaces analysis and tags but retains user metadata" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { lib: Library { demos: false }, today: 10 }
+        let t = local_track("/offline/copy.mp3")
+        t.server_origin = "j:demo:1"
+        t.revision = "original"
+        t.stars = 4
+        saved_track(mut p,move t,.Library,0)
+        let _ = p.analysis.insert(0,Analysis {})
+        let fresh = local_track("/offline/copy.mp3")
+        fresh.title = "Updated"
+        fresh.revision = "new"
+        fresh.server_origin = "j:demo:1"
+        fresh.gain_db = -4
+        saved_track(mut p,move fresh,.Library,0)
+        assert p.lib.songs.len() == 1 && p.analysis.is_empty()
+        assert p.lib.songs[0].stars == 4 && p.lib.songs[0].title == "Updated"
+        assert p.lib.songs[0].gain_db == -4 && p.lib.songs[0].server_origin == "j:demo:1"
+    }
+}

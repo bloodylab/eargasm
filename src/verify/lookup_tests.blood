@@ -1,0 +1,153 @@
+namespace eargasm
+
+test "discover preserves source identity through pending, failure, retry, empty and completion" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { lib: initial() }
+        dispatch(mut p,.Explore(2))
+        assert fetching(p) && remote_view(p) && p.remote.is_empty()
+        let first = p.lookup.ticket
+        dispatch(mut p,.Explore(3))
+        let second = p.lookup.ticket
+        receive_lookup(mut p,first,.None)
+        assert fetching(p) && p.lookup.ticket == second
+        receive_lookup(mut p,second,.None)
+        assert !fetching(p) && remote_view(p) && p.lookup.state == .Unavailable
+        dispatch(mut p,.RetryLookup)
+        let third = p.lookup.ticket
+        assert third > second && fetching(p)
+        receive_lookup(mut p,second,.Some([]))
+        assert fetching(p)
+        receive_lookup(mut p,third,.Some([]))
+        assert remote_view(p) && !fetching(p) && p.lookup.state == .Empty
+        dispatch(mut p,.Go(.Library))
+        receive_lookup(mut p,third,.None)
+        assert !remote_view(p) && !fetching(p)
+    }
+}
+
+test "a saved country opens the selected chart and dismissal preserves the search" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { lib: initial(), page: .Search, query: "Local" }
+        dispatch(mut p,.Markets)
+        dispatch(mut p,.Dismiss)
+        assert !p.market_picker && p.query == "Local"
+        dispatch(mut p,.Markets)
+        p.market_filter = "Japan"
+        dispatch(mut p,.Market(0))
+        assert p.market == "jp" && p.lib.chart_country == "jp"
+        assert p.provider == .Chart && fetching(p) && p.server_query == "jp"
+    }
+}
+
+test "failed and empty server pages preserve visible rows, cursor and scroll" {
+    let p = Player { lib: initial(), page: .Search }
+    lookup(mut p,.Jellyfin,"Studio",0)
+    let first = p.lookup.ticket
+    receive_lookup(mut p,first,.Some([Remote { server: .Jellyfin, id: "1", title: "Test", artist: "", album: "" }]))
+    p.scroll = 23
+    lookup(mut p,.Jellyfin,"Studio",25)
+    let next = p.lookup.ticket
+    assert fetching(p) && p.offset == 0 && p.remote.len() == 1
+    receive_lookup(mut p,next,.None)
+    assert p.lookup.state == .Unavailable && p.scroll == 23
+    retry_lookup(mut p)
+    let retry = p.lookup.ticket
+    assert p.lookup.offset == 25
+    receive_lookup(mut p,retry,.Some([]))
+    assert p.lookup.state == .End && p.offset == 0 && p.scroll == 23 && p.remote.len() == 1
+    lookup(mut p,.Album,"Studio",0)
+    assert p.remote.is_empty() && p.scroll == 0 && fetching(p)
+}
+
+test "a pending episode lookup cannot replace the restored podcast list" {
+    let p = Player { lib: initial(), page: .Search, provider: .Podcast, server_query: "Studio" }
+    p.remote.push(Remote { server: .Podcast, id: "8", title: "Test", artist: "", album: "" })
+    open_episodes(mut p,0)
+    let ticket = p.lookup.ticket
+    assert fetching(p) && browsing_episodes(p)
+    back_to_shows(mut p)
+    receive_lookup(mut p,ticket,.None)
+    assert p.provider == .Podcast && p.remote.len() == 1 && p.lookup.state == .Ready
+}
+
+test "skeleton geometry is deterministic and bounded at every supported width" {
+    for w in 100..1400 {
+        for i in 0..7 {
+            let width = skeleton_width(w.to_i32(),i)
+            assert width >= 1 && width < w.to_i32() && width == skeleton_width(w.to_i32(),i + 7)
+        }
+    }
+}
+
+test "lookups bypass a full import queue, ignore superseded jobs and repaint on delivery" {
+    provide { Desk, std.sys.Host } {
+        let p = Player { lib: Library { demos: false }, page: .Search }
+        p.lib.watch = false
+        p.listens.checked = true
+        let requests = std.sync.Channel.new<Job>(1)
+        defer std.sync.Channel.release(move requests)
+        let lookups = std.sync.Channel.new<Job>(1)
+        defer std.sync.Channel.release(move lookups)
+        let results = std.sync.Channel.new<Import>(2)
+        defer std.sync.Channel.release(move results)
+        let _ = requests.try_send(.Path("folder"))
+        lookup(mut p,.Artist,"First",0)
+        lookup(mut p,.Artist,"Second",0)
+        let ticket = p.lookup.ticket
+        assert !drain(mut p,requests,lookups,results)
+        assert fetching(p) && lookups.len() == 1
+        lookup(mut p,.Artist,"Third",0)
+        assert !drain(mut p,requests,lookups,results)
+        assert p.lookup.state == .Busy
+        let .Ok(.Lookup(id,_,term,_,_)) = lookups.try_recv() else { assert false
+            return }
+        assert id == ticket && term == "Second"
+        retry_lookup(mut p)
+        let _ = results.try_send(.Results(ticket,.None))
+        assert drain(mut p,requests,lookups,results) && fetching(p)
+        let _ = results.try_send(.Results(p.lookup.ticket,.Some([])))
+        assert drain(mut p,requests,lookups,results) && p.lookup.state == .Empty
+        assert requests.len() == 1 && !drain(mut p,requests,lookups,results)
+    }
+}
+
+test "grouped controls divide odd widths with equal margins and constant gaps" {
+    for size in 474..1650 {
+        for n in 5..7 {
+            let count = n.to_i32()
+            let w = size.to_i32()
+            let end = 99
+            for i in 0..n {
+                let (left,width) = segment_bounds(100,w,i.to_i32(),count)
+                assert left == end + 4
+                assert width >= 74
+                end = left + width
+            }
+            assert end == 100 + w - 3
+        }
+    }
+}
+
+test "episode matches attach only to the current show and disappear on back" {
+    let p = Player { page: .Search, provider: .Podcast, lib: initial() }
+    p.remote.push(Remote { server: .Podcast, id: "8", title: "First Light", artist: "Host", album: "" })
+    open_episodes(mut p,0)
+    let ticket = p.lookup.ticket
+    receive_lookup(mut p,ticket,.Some([Remote { server: .Episode, show_id: 8, id: "10", title: "Afterimage", artist: "", album: "" }]))
+    assert p.local_hits.lookup(0) == .Some(2)
+    back_to_shows(mut p)
+    assert p.local_hits.is_empty() && p.provider == .Podcast
+}
+
+test "bursts keep one latest catalog request and one independent lyric request" {
+    let jobs = Lookups {}
+    retain_lookup(mut jobs,.News(3,0,"Name","us"))
+    retain_lookup(mut jobs,.Lyrics(LyricQuery { key: "first", artist: "A", title: "B", duration: 75 }))
+    retain_lookup(mut jobs,.Lookup(4,.Chart,"gb","gb",0))
+    retain_lookup(mut jobs,.Lyrics(LyricQuery { key: "last", artist: "C", title: "D", duration: 90 }))
+    retain_lookup(mut jobs,.Lookup(5,.Album,"Evening","gb",0))
+    assert jobs.catalog is .Some(.Lookup(5,.Album,"Evening","gb",0))
+    let .Some(.Lyrics(q)) = jobs.lyrics else { assert false
+        return }
+    assert q.key == "last"
+}

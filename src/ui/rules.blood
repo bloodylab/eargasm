@@ -1,0 +1,102 @@
+namespace eargasm
+
+priv fn editing_rule(p: Player) -> bool {
+    p.naming && p.edit_mode == 2 && p.page == .Playlist && p.list < p.lib.lists.len()
+}
+
+/// Only replace the selected condition. Custom terms, including spelling and
+/// accents, survive switches between the preset controls and typed rules.
+priv fn rule_values(row: u64) -> Vec<str> {
+    match row {
+        0 => ["","any"],
+        1 => ["","stars:1","stars:2","stars:3","stars:4","stars:5"],
+        2 => ["","unheard:7","unheard:30","unheard:90","never"],
+        3 => ["","source:local","source:jellyfin","source:subsonic","source:podcast"],
+        4 => ["","order:added","order:plays","order:stars","order:random"],
+        5 => ["","limit:10","limit:25","limit:50","limit:100"],
+        _ => [],
+    }
+}
+
+priv fn same_filter(row: u64, token: str) -> bool {
+    let lower = std.text.lower(token)
+    match row {
+        0 => lower == "any",
+        1 => lower.starts_with("stars:"),
+        2 => lower.starts_with("unheard:") || lower == "never",
+        3 => lower.starts_with("source:"),
+        4 => lower.starts_with("order:"),
+        5 => lower.starts_with("limit:"),
+        _ => false,
+    }
+}
+
+priv fn change_rule(raw: str, row: u64, col: u64) -> str {
+    let value = rule_values(row).get_cloned(col) ?? return raw.clone()
+    let terms: Vec<str> = []
+    for token in raw.split(" ") {
+        if !token.is_empty() && !same_filter(row,token) { terms.push(token.clone()) }
+    }
+    if !value.is_empty() { terms.push(move value) }
+    let next = std.text.join(terms," ")
+    if next.len() > 255 { raw.clone() } else { move next }
+}
+
+priv fn rule_group(mut a: Action, raw: str, row: u64, name: str, names: Vec<str>, x: i32, y: i32) needs { Desk } {
+    let choices = rule_values(row)
+    let selected = ""
+    for term in raw.split(" ") {
+        if same_filter(row,term) { selected = std.text.lower(term) }
+    }
+    Desk.system_text(name,x,y + 18,14,1,DIM,112)
+    Desk.material(x + 120,y,452,36,18,PANEL,PANE)
+    for i in 0..names.len() {
+        let (left,width) = segment_bounds(x + 120,452,i.to_i32(),names.len().to_i32())
+        if segment(names[i],-1,left,y + 3,width,30,13,selected == choices[i]) { a = .RuleChoice(row,i) }
+    }
+}
+
+priv fn rule_editor(p: Player, mut a: Action) needs { Desk } {
+    let x = (Desk.width() - 620) / 2
+    let y = (Desk.height() - 482) / 2
+    let left = x + 24
+    a = .Idle
+    Desk.box(0,0,Desk.width(),Desk.height(),0,0x000000aa)
+    Desk.material(x,y,620,482,CHROME_RADIUS,PANEL,SHEET)
+    Desk.system_text("Smart playlist",left,y + 32,22,1,WHITE,190)
+    Desk.caption(p.lib.lists[p.list].name,-1,left + 198,y + 14,342,36,15,0,-1,DIM)
+    if close_button(x + 620,y,32) { a = .Dismiss }
+    let raw = p.query
+    let valid = valid_rule(raw)
+    Desk.material(left,y + 62,572,40,12,HOVER,BUTTON)
+    Desk.icon(IC_TUNE,left + 12,y + 73,18,PINK)
+    let label = if raw.is_empty() { "Type a rule or choose filters below" } else { "$raw|" }
+    if !raw.is_empty() && Desk.measure(label,15) > 516 {
+        let lo: u64 = 0
+        let hi = raw.len()
+        while lo < hi {
+            let at = (lo + hi) / 2
+            let pos = raw.floor_char_boundary(at)
+            if Desk.measure(raw[pos..raw.len()],15) > 490 { lo = at + 1 }
+            else { hi = at }
+        }
+        let start = raw.floor_char_boundary(hi)
+        label = "…${raw[start..raw.len()]}|"
+    }
+    Desk.system_text(label,left + 42,y + 82,15,0,if raw.is_empty() { DIM } else { WHITE },518)
+    let hint = if !valid { "Check the rule syntax before saving." }
+        else if raw.trim().is_empty() { "An empty rule restores the manual playlist." }
+        else { "Add custom terms such as liked, genre:jazz or since:2020." }
+    Desk.system_text(hint,left,y + 123,13,0,if valid { DIM } else { PINK },572)
+    rule_group(mut a,raw,0,"Match",["All conditions","Any condition"],left,y + 146)
+    rule_group(mut a,raw,1,"Min. rating",["Any","1","2","3","4","5"],left,y + 190)
+    rule_group(mut a,raw,2,"Not heard",["Any","7 days","30 days","90 days","Never"],left,y + 234)
+    rule_group(mut a,raw,3,"Source",["All","Local","Jellyfin","Subsonic","Podcasts"],left,y + 278)
+    rule_group(mut a,raw,4,"Order",["Library","Added","Plays","Rating","Daily mix"],left,y + 322)
+    rule_group(mut a,raw,5,"Track limit",["None","10","25","50","100"],left,y + 366)
+    if tab("Clear filters",left,y + 422,116,36,14,false) { a = .ClearRule }
+    if tab("Cancel",left + 342,y + 422,98,36,14,false) || (Desk.click(0) && !hover(x,y,620,482)) { a = .Dismiss }
+    if valid {
+        if button("Save",IC_CHECK,left + 452,y + 420,120,true) { a = .ApplyRule }
+    } else { Desk.caption("Save",IC_CHECK,left + 452,y + 420,120,40,15,1,1,MUTED) }
+}

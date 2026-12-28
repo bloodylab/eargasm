@@ -1,0 +1,76 @@
+# Verification
+
+The verification suite contains **156 symbolic obligations in 28 models**. Each obligation has a separate satisfiability check for its assumptions. Another 11 positive examples show concrete classes of behavior the models admit. These 167 satisfiable cases are reported separately from the 156 proofs.
+
+## Reproduce the results
+
+Run from the repository root with Z3 available on PATH. The first two commands need only a POSIX shell, standard utilities and Z3. The others require the [build toolchain](guide.md#build-from-source).
+
+```sh
+scripts/check-prover
+scripts/prove
+BLOOD_NO_VERDICT_CACHE=1 scripts/check
+scripts/check-pcm-sanitizers
+node scripts/check-cli.cjs --live
+```
+
+On macOS, package the app and run `scripts/check-window-macos --live-resize` with Screen Recording and Accessibility enabled. Keep the pointer free during the test. It moves the mouse over a disposable window, captures the window while each drag is still active and restores the pointer. The checks measure the 42-point Play disk, sidebar edges, titlebar buttons and frame bounds as the window crosses both layout breakpoints and reaches its minimum size.
+
+[The proof runner](../scripts/prove) checks that every SMT file is registered in the [manifest](../src/verify/proofs.txt). Its columns give the model name, proof count and extra example count. For each obligation, the solver must first accept the assumptions, then find no counterexample after the negation is added. A timeout, unknown verdict, missing result, unexpected answer or solver error fails the run. The runner saves each sequence in `target/<model>.proofs` and the combined output in `target/proofs.txt`.
+
+[Negative tests](../scripts/check-prover) introduce a false theorem, inconsistent premises, an unregistered model and an incorrect count. A fixture also substitutes unknown, timeout and satisfiable answers for a required proof. The checks run on temporary copies.
+
+## What is proved
+
+| Model | Proofs | Properties under the stated assumptions |
+|---|---:|---|
+| [Bundled tracks](../src/verify/demos.smt2) | 4 | Imported ID round trip for a three-track prefix, filtered queue cursor bounds, occurrence rank and fallback when a playing demo is removed |
+| [Scenes](../src/verify/scenes.smt2) | 3 | Picker spacing, 16-bit mesh indices and packing 24 frequency bins |
+| [Album lighting](../src/verify/adaptive.smt2) | 3 | Color interpolation, minimum luma and highlight lift before rounding |
+| [Equalizer](../src/verify/equalizer.smt2) | 3 | Monotonic gain ramp, final step and stereo peak limit under ideal arithmetic |
+| [Discovery](../src/verify/showcase.smt2) | 3 | Mosaic dimensions, continuity at sticky headers and access to the last row |
+| [Episode bookmarks](../src/verify/bookmarks.smt2) | 3 | Independent positions, bounded resume and exact preservation of valid positions |
+| [Queue](../src/verify/queue.smt2) | 19 | Navigation, repeat, reorder permutations, insertion, removal, occurrence identity, shuffle displacement, lyric search progress, time and overlap bounds |
+| [Transport](../src/verify/transport.smt2) | 6 | Source overlap budget, tempo tolerance, transient alignment, longest eligible beat span and fallback choices |
+| [Seek](../src/verify/seek.smt2) | 4 | IEEE binary32 forward and backward deltas, rewind saturation, preservation of in-range targets and a target strictly before EOF for nonempty recordings |
+| [Control feedback](../src/verify/feedback.smt2) | 4 | Heart scale limits, endpoints, hover reversal bounds and track-specific expiry under ideal arithmetic |
+| [Handoff](../src/verify/handoff.smt2) | 3 | Beat phase, PCM ring indices and ownership of the transition boundary |
+| [Gain](../src/verify/dsp.smt2) | 5 | Whole-dB gain bounds, feasibility, optimality and monotonicity under peak and loudness constraints |
+| [Outputs](../src/verify/outputs.smt2) | 4 | Profile capacity, destination removal, switching back and unrelated entries |
+| [Commands](../src/verify/commands.smt2) | 8 | Unsigned 64-bit page bounds, one-based indices, duplicate queue entries, deadline overflow, expiry and volume saturation |
+| [Storage](../src/verify/storage.smt2) | 7 | Backup rotation, interrupted pruning, revision guards, archive ordering and retry behavior |
+| [Services](../src/verify/services.smt2) | 5 | Invalidation of stale playback requests, independent queue requests, draft cancellation, confirmation and duplicate submission |
+| [Listening reports](../src/verify/listens.smt2) | 4 | Bounded pending reports and protected in-flight batches |
+| [Statistics](../src/verify/statistics.smt2) | 3 | Bounds and ordering of timeline points |
+| [Calendar](../src/verify/calendar.smt2) | 2 | Calendar indexing and bounds |
+| [Layout](../src/verify/layout.smt2) | 14 | Calibration segments and readout clearance, playlist scrolling, restored table offsets, market capacity, focus movement, Back clearance beside Search and centered stage tabs, shortcut spacing, close target margins and separation from Clear |
+| [Interactions](../src/verify/interactions.smt2) | 13 | Escape precedence in settings, library and queue visibility, hit testing, separate grip and remove targets, click precedence, drop bounds and agreement between preview and committed order |
+| [Window](../src/verify/chrome.smt2) | 13 | Full-height sidebar alignment, playback controls, seek targets and scrub preview clearance, artwork and queue clearance, desktop and mini geometry, window buttons, notification insets and discover controls |
+| [Spectrum response](../src/verify/response.smt2) | 6 | Bounded normalization and easing, transient decay in silence, audio-driven phase wrapping and Tide history direction across sample boundaries |
+| [Playhead](../src/verify/playhead.smt2) | 4 | Bounded prediction, immediate reset, nondecreasing position at a constant rate and continuous advances before the lead limit |
+| [Pulse](../src/verify/pulse.smt2) | 4 | Bounded phase advance, level smoothing without overshoot, pause and reduced motion, and the height of the ECG trace |
+| [Loading](../src/verify/loading.smt2) | 3 | Skeleton geometry and spacing |
+| [Catalog](../src/verify/catalog.smt2) | 3 | Header and row clearance, stale result tickets |
+| [Accent](../src/verify/accent.smt2) | 3 | RGB channel isolation and byte bounds |
+
+## How the models connect to the app
+
+The SMT files are hand-written models. The solver checks the mathematical statements in those files. A separate set of tests calls production functions to catch disagreements between the models and the program.
+
+- [Commands](../src/verify/commands_model_tests.blood) exercises every pair of integer volume levels and steps from 0 to 100, every removal and cursor through ten entries with duplicate songs, extreme offsets and timestamps, and seek boundaries. The [live command check](../scripts/check-cli.cjs) uses a disposable profile.
+- [Beat selection](../src/verify/transport_model_tests.blood) uses an independent search for the best eligible beat. [Gain tests](../src/verify/dsp_model_tests.blood) enumerate 130,257 pairs of quarter-dB inputs and compare production output with a search over all 37 allowed gains.
+- [Offline mixer tests](../src/verify/pcm_tests.c) run with AddressSanitizer and UndefinedBehaviorSanitizer on the macOS and Linux CI jobs. They exercise compiled code using synthetic audio and decoder stubs. Sanitizers detect errors on executed paths.
+- [Storage](../src/verify/storage_model_tests.blood) exercises the in-memory filesystem. [Service tests](../src/verify/services_model_tests.blood) use synthetic requests. The separate loopback suite checks HTTP behavior.
+- [Feedback tests](../src/verify/feedback_tests.blood) exercise the production clock, redraw requests, rapid Like changes, filtering and reduced motion. The device capture compares animated and resting glyph coverage, glints and button press depth.
+- [Source tests](../src/verify/demos_tests.blood) exercise old profiles, save and reload, duplicate queue entries, capacity and playlist edits. The symbolic model assumes the surviving counts are correct. It excludes serialization, decoder state and legacy duplicate paths.
+- [Geometry](../src/verify/layout_model_tests.blood) exercises desktop widths from 840 through 16,384 points. [Pointer tests](../src/verify/interactions_model_tests.blood) check dispatch with simultaneous events. Device captures and the [pixel checks](../scripts/check-controls.swift) test rendered output independently.
+
+Run `target/eargasm --pictures --halo` and `target/eargasm --pictures --tide` for two deterministic sequences using 24 synthetic envelopes and timed transients. The device gate checks each set of 120 frames for flashes and abrupt changes with Bloodshot. The [mixer tests](../src/verify/pcm_tests.c) separately exercise every octave center at three sample rates, stereo cancellation, silence and response at four display rates. The response model treats exponential filter weights as values between zero and one. It excludes sampling, numerical rounding and the visual appearance of the shader.
+
+The [playhead tests](../src/verify/playhead_tests.blood) advance a 30 Hz audio clock against six display rates from 30 to 240 Hz and playback rates from half to double speed. The model uses real arithmetic. It assumes a nondecreasing sample and constant speed for the monotonicity check. Seeks and track changes explicitly reset the clock. The device fixture stacks 16 simulated 120 Hz frames in one screenshot. The [pixel test](../scripts/check-controls.swift) measures the colored tip, remaining rail and handle separately for each style. These checks cover fractional movement independently of display refresh timing.
+
+## Limits
+
+The [playback layout tests](../src/verify/dock_tests.blood) exercise the production clock at 30, 60, 120 and 144 frames per second. The pulse model uses ideal real arithmetic and excludes GPU sampling. The overlap model uses integer milliseconds and the gain model uses real arithmetic. The seek proof assumes finite nonnegative binary32 durations through 864,000 seconds and elapsed time within the recording. The deadline proof assumes the caller and window share the same boot and can compare monotonic nanoseconds across processes via `std.perf.now_ns()` (`CLOCK_UPTIME_RAW` on macOS, `CLOCK_MONOTONIC` on Linux and `QueryPerformanceCounter` on Windows). Request ownership excludes ticket counter wraparound. Archive proofs model observed file revisions and the order of effects. They assume the filesystem honors atomic replacement.
+
+These results do not prove the entire program, third-party codecs, shader execution, native drivers, network services or all possible thread schedules. Run `scripts/check --device` for native audio, animation and screenshot checks. Use `scripts/loopback` for the network fixtures. Recheck assumptions whenever production behavior changes.

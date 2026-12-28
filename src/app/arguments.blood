@@ -1,0 +1,104 @@
+namespace eargasm
+
+/// Resolve files in the caller's directory before window startup changes the
+/// working directory or a second instance forwards them to another process.
+priv fn cli_files(args: Vec<str>, first: u64) -> Option<Vec<str>> needs { std.sys.Fs } {
+    if args.len() <= first { return .None }
+    let paths: Vec<str> = []
+    for i in first..args.len() {
+        let path = std.sys.Fs.resolve(args[i]) ?? return .None
+        if !(std.sys.Fs.exists(path) ?? false) { return .None }
+        paths.push(move path)
+    }
+    .Some(move paths)
+}
+
+priv fn cli_valid(args: Vec<str>) -> bool {
+    let v = args.get_cloned(1) ?? ""
+    let n = std.num.parse_u64(v) ?? std.u64.MAX
+    match args[0] {
+        "--mute" | "--pin" | "--like" | "--mini" | "--shuffle" => args.len() == 1 || v == "on" || v == "off"
+        "--repeat" => args.len() == 1 || "off one all context track".split(" ").contains(v)
+        "--volume-up" | "--volume-down" => args.len() == 1 || n <= 100
+        "--volume" => !v.contains(":") && (n <= 100 || (v.starts_with("-") || v.starts_with("+")) && number(v,0).is_some())
+        "--rate" => n <= 5
+        "--speed" => n >= 50 && n <= 200
+        "--timer" => n <= 1440
+        "--stop-at" => clock_minute(v).is_some()
+        "--seek-by" | "--seek-to" => player_seek(v,0.0,args[0] == "--seek-by").is_some()
+        "--seek" => number(v,0).is_some()
+        "--page" => player_page(v).is_some()
+        "--play-id" | "--queue-id" | "--queue-remove" | "--queue-jump" | "--output" | "--track" => n > 0 && n < std.u64.MAX
+        "--queue-move" => n > 0 && n < std.u64.MAX && (std.num.parse_u64(args[2]) ?? 0) > 0
+        "--play-search" => if v == "--kind" { args.len() > 3 && "song album artist playlist".split(" ").contains(args[2]) && !player_words(args,3).is_empty() }
+            else { !v.starts_with("--") && !player_words(args,1).is_empty() }
+        "--search" | "--queue" | "--queue-next" | "--play" => args.len() == 1 || !player_words(args,1).is_empty()
+        "--devices" | "--now-playing" => args.len() == 1 || v == "--raw"
+        _ => true
+    }
+}
+
+priv fn cli_args(raw: Vec<str>) -> Option<Vec<str>> needs { std.sys.Fs } {
+    if raw.is_empty() { return .Some([]) }
+    let first = raw[0]
+    if first == "--" { return cli_files(raw,1) }
+    if first == "-h" { return if raw.len() == 1 { .Some(["--help"]) } else { .None } }
+    if first == "-V" { return if raw.len() == 1 { .Some(["--version"]) } else { .None } }
+    if first == "--dev-window" || first == "--pictures" || first == "--capture" || first == "--frames" {
+        if raw.len() == 1 || raw.len() == 2 && ((first == "--frames" && raw[1] == "--scroll") ||
+            ((first == "--frames" || first == "--pictures") && (raw[1] == "--halo" || raw[1] == "--tide")) ||
+            (first == "--capture" && raw[1] == "--controls")) { return .Some(raw.clone()) }
+        return .None
+    }
+    let flag = first.starts_with("--")
+    let name = if flag { first[2..first.len()].clone() } else { first.clone() }
+    if raw.get_cloned(1) == .Some("--help") && raw.len() == 2 { return .Some(["--help",name.clone()]) }
+    if name == "open" { return cli_files(raw,1) }
+    for cmd in command_specs() {
+        if cmd.name != name { continue }
+        // Keep --seek's established absolute syntax. Bare seek is relative.
+        let op = if first == "seek" { "--seek-by" } else { "--$name" }
+        let args: Vec<str> = [op.clone()]
+        let escape = (op == "--seek-by" || op == "--seek") && raw.get_cloned(1) == .Some("--")
+        let begin: u64 = if escape { 2 } else { 1 }
+        for i in begin..raw.len() { args.push(raw[i].clone()) }
+        if args.len() - 1 < cmd.min_args || args.len() - 1 > cmd.max_args || !cli_valid(args) { return .None }
+        return .Some(move args)
+    }
+    if flag { return .None }
+    cli_files(raw,0)
+}
+
+priv fn cli_info(args: Vec<str>) -> Option<str> {
+    let op = args.get_cloned(0) ?? return .None
+    match op {
+        "--help" => command_help(args.get_cloned(1) ?? "")
+        "--version" => .Some("Eargasm $VERSION\n")
+        "--commands" => .Some("${std.json.encode(command_specs())}\n")
+        "--completion" => cli_completion(args[1])
+        _ => .None
+    }
+}
+
+priv fn offline_query(args: Vec<str>) -> u8 needs { Desk, std.sys.Fs, std.sys.Stdio, std.sys.Env } {
+    if args[0] == "--devices" {
+        std.sys.Stdio.eprintln("Open Eargasm to list audio outputs.")
+        return 3
+    }
+    if args[0] == "--now-playing" || args[0] == "--status" {
+        std.sys.Stdio.write_out("{\"status\":\"closed\"}\n") ?? return 3
+        return 0
+    }
+    let revision = Revision {}
+    let lib = restore(state_path(),mut revision) ?? {
+        std.sys.Stdio.eprintln("Cannot read the library. Your files were left intact.")
+        return 3
+    }
+    let p = Player { lib:move lib,today:Desk.day() }
+    let data = cli_read(p,args) ?? {
+        std.sys.Stdio.eprintln("Invalid query or index. Run eargasm help library for options.")
+        return 2
+    }
+    std.sys.Stdio.write_out("$data\n") ?? return 3
+    0
+}

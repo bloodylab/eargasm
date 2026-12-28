@@ -1,0 +1,107 @@
+namespace eargasm
+
+priv fn listen_example(at: u64) -> Listen {
+    Listen { at, title: "Test \"title\" \\ slash\nline", artist: "Námé", album: "", seconds: 60 }
+}
+
+test "ListenBrainz qualifies by heard duration once per play and ignores seeks" {
+    assert !listened_enough(29,999999)
+    assert !listened_enough(30,14999)
+    assert listened_enough(30,15000)
+    assert !listened_enough(901,239999)
+    assert listened_enough(901,240000)
+    provide { std.sys.Clock.Live } {
+        let p = Player { lib: initial() }
+        p.lib.demos = false
+        p.lib.songs[0].duration = 60
+        p.elapsed = 59.0
+        follow_listen(mut p)
+        assert p.pending.is_empty() && p.listens.waiting.is_empty()
+        p.listens.path = "/memory/listens.json"
+        follow_listen(mut p)
+        follow_listen(mut p)
+        assert p.pending.len() == 1 && p.listens.waiting.is_empty()
+        p.listened_ms = 30000
+        follow_listen(mut p)
+        follow_listen(mut p)
+        assert p.pending.len() == 1 && p.listens.waiting.len() == 1
+        assert p.listens.waiting[0].at == p.listens.began
+    }
+}
+
+test "ListenBrainz JSON and configuration keep private data out of arguments" {
+    let rows: Vec<Listen> = [listen_example(100),listen_example(101)]
+    let now = listen_body(rows,1,true)
+    assert !now.contains("listened_at") && !now.contains("release_name")
+    assert std.json.Cursor.new(now).field("listen_type")?.as_str()? == "playing_now"
+    let single = listen_body(rows,1,false)
+    assert single.contains("\"listened_at\":100") && single.contains("\"single\"")
+    let batch = listen_body(rows,2,false)
+    let obj = std.json.Cursor.new(batch)
+    assert obj.field("listen_type")?.as_str()? == "import"
+    assert obj.field("payload")?.index(1)?.field("track_metadata")?.field("track_name")?.as_str()? == rows[1].title
+    assert listen_config("test\nurl = file",single).is_none()
+    assert listen_config("test", "bad\rheader").is_none()
+    let config = listen_config("sentinel",single) ?? ""
+    assert config.contains("Authorization: Token sentinel") && config.contains("data-raw")
+    let cmd = listen_request()
+    for arg in cmd.args {
+        assert !arg.contains("sentinel") && !arg.contains("Námé") && arg != "--location"
+    }
+}
+
+test "ListenBrainz retries on failure, splits invalid batches and isolates the active prefix" {
+    let q = Listens { sending: 50 }
+    for i in 1..=501 { enqueue_listen(mut q,listen_example(i)) }
+    assert q.waiting.len() == 500 && q.waiting[49].at == 50 && q.waiting[50].at == 52
+    advance_listens(mut q,503,2.0)
+    assert q.retry_at == 62.0 && q.pause == 120.0 && q.waiting.len() == 500
+    q.sending = 50
+    advance_listens(mut q,413,62.0)
+    assert q.batch == 25 && q.waiting.len() == 500
+    q.sending = 25
+    advance_listens(mut q,200,63.0)
+    assert q.waiting.len() == 475 && q.waiting[0].at == 26 && q.pause == 60.0
+    q.sending = 1
+    advance_listens(mut q,400,64.0)
+    assert q.waiting[0].at == 27
+    q.sending = 1
+    advance_listens(mut q,401,65.0)
+    assert q.refused && q.waiting[0].at == 27
+}
+
+test "ListenBrainz pending metadata survives restart and invalid files stay intact" {
+    provide { std.sys.MemFs } {
+        let path = "/profile/listens.json"
+        let q = Listens { path: path.clone() }
+        enqueue_listen(mut q,listen_example(40))
+        assert store_listens(q)
+        let saved = listen_queue(path) ?? Listens {}
+        assert saved.waiting.len() == 1 && saved.waiting[0].title == q.waiting[0].title
+        std.sys.write_text(path,"broken")?
+        assert listen_queue(path).is_none() && std.sys.Fs.read_text(path)? == "broken"
+    }
+}
+
+test "ListenBrainz curl interface carries the entire request over a local pipe" {
+    if std.os.target() == .Windows { return }
+    provide { std.sys.Host } {
+        let config = listen_config("sentinel","{}") ?? ""
+        let cmd = std.sys.argv_command(["/bin/sh","-c",r"read -r first && read -r second && printf 201"])
+        assert transmit_listen(cmd,config) == 201
+    }
+}
+
+test "ListenBrainz retains unsaved changes until the disk accepts a checkpoint" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/profile","occupied")?
+        let q = Listens { path: "/profile/listens.json" }
+        enqueue_listen(mut q,listen_example(100))
+        assert !checkpoint_listens(mut q,12.0)
+        assert q.dirty && q.save_after == 22.0 && q.waiting.len() == 1
+        std.sys.Fs.remove("/profile")?
+        assert checkpoint_listens(mut q,14.0)
+        assert !q.dirty && q.save_after == 0.0
+        assert (listen_queue(q.path) ?? Listens {}).waiting.len() == 1
+    }
+}

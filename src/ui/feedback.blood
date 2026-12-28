@@ -1,0 +1,70 @@
+namespace eargasm
+
+/// Animate the visible surface only. Pointer ownership stays with the caller.
+priv fn surface(x: i32, y: i32, w: i32, h: i32, radius: i32, base: u32, over: u32, kind: i32, hot: bool) needs { Desk } {
+    let _ = Desk.response(x,y,w,h,radius,base,over,kind,hot)
+}
+
+priv fn highlight(x: i32, y: i32, w: i32, h: i32, radius: i32, hot: bool) needs { Desk } {
+    surface(x,y,w,h,radius,0,HOVER,BUTTON,hot)
+}
+
+priv fn icon_response(x: i32, y: i32, size: i32, hot: bool) -> f32 needs { Desk } {
+    let diameter = size + 12
+    Desk.response(x - 6,y - 6,diameter,diameter,(diameter + 1) / 2,0,0xffffff18,0,hot)
+}
+
+/// The visible disc has equal top and trailing margins. Keep a larger
+/// pointer target for dismissal, independent of hover and press animation.
+priv fn close_symbol(cx: i32, cy: i32, hot: bool) needs { Desk } {
+    let scale = Desk.response(cx - 12,cy - 12,24,24,12,0,0xffffff20,0,hot)
+    Desk.symbol(IC_CLOSE,cx - 8,cy - 8,16,if hot { WHITE } else { DIM },scale)
+}
+
+priv fn close_target(right: i32, top: i32, inset: i32) -> (i32,i32) {
+    (right - inset - 16,top + inset - 16)
+}
+
+priv fn close_button(right: i32, top: i32, inset: i32) -> bool needs { Desk } {
+    let (x,y) = close_target(right,top,inset)
+    let hot = hover(x,y,32,32)
+    close_symbol(x + 16,y + 16,hot)
+    hot && Desk.click(0)
+}
+
+priv fn heart_phase(p: Player, id: u64) -> f32 {
+    if !p.lib.motion || p.lib.battery || p.heart_track != .Some(id) { return 1.0 }
+    let duration = if p.lib.songs[id].liked { 0.36 } else { 0.22 }
+    std.num.clamp((p.frame_time - p.heart_start) / duration,0.0,1.0).to_f32()
+}
+
+priv fn ease(t: f32) -> f32 { t * t * (3.0 - 2.0 * t) }
+
+/// A short anticipation, one soft overshoot and a quiet return to rest.
+priv fn heart_scale(t: f32, liked: bool) -> f32 {
+    if !liked {
+        if t < 0.38 { return 1.0 - 0.13 * ease(t / 0.38) }
+        return 0.87 + 0.13 * ease((t - 0.38) / 0.62)
+    }
+    if t < 0.15 { return 1.0 - 0.1 * ease(t / 0.15) }
+    if t < 0.44 { return 0.9 + 0.29 * ease((t - 0.15) / 0.29) }
+    1.19 - 0.19 * ease((t - 0.44) / 0.56)
+}
+
+priv fn heart(p: Player, id: u64, x: i32, y: i32, size: i32, hot: bool, outline: u32) needs { Desk } {
+    let liked = p.lib.songs[id].liked
+    let t = heart_phase(p,id)
+    let scale = icon_response(x,y,size,hot)
+    let zoom = heart_scale(t,liked) + (scale - 1.0) * t
+    Desk.heart(x,y,size,if liked { IC_HEART } else { IC_HEART_OUTLINE },t,zoom,if hot { PINK } else { outline },RED)
+}
+
+priv fn like_button(p: Player, id: u64, x: i32, y: i32, size: i32, outline: u32) -> bool needs { Desk } {
+    let hot = hover(x - 6,y - 6,size + 12,size + 12)
+    heart(p,id,x,y,size,hot,outline)
+    hot && Desk.click(0)
+}
+
+priv fn selection(x: i32, y: i32, w: i32, h: i32, radius: i32, active: bool, hot: bool) needs { Desk } {
+    surface(x,y,w,h,radius,if active { 0x37151eff } else { 0 },if active { 0x37151eff } else { HOVER },SELECTED,hot)
+}

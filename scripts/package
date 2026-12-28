@@ -1,0 +1,53 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+mkdir -p dist
+platform=${1:-$(uname -s)}
+binary=${2:-target/eargasm}
+# Stage a clean tree so old assets cannot leak into subsequent releases.
+stage=$(mktemp -d dist/.package.XXXXXX)
+trap 'rm -rf "$stage"' EXIT
+case "$platform" in
+    Darwin)
+        name=Eargasm.app
+        archive=Eargasm-macos-arm64.zip
+        app=$stage/$name
+        contents=$app/Contents
+        mkdir -p "$contents/MacOS" "$contents/Resources"
+        cp packaging/Info.plist "$contents/Info.plist"
+        cp "$binary" "$contents/MacOS/Eargasm"
+        cp -R assets "$contents/Resources/"
+        scripts/mac-icon "$contents/Resources/Eargasm.icns"
+        codesign --force --sign - "$app"
+        codesign --verify --deep --strict "$app"
+        ditto -c -k --norsrc --keepParent "$app" "$stage/$archive"
+        ;;
+    Linux|linux-arm64|linux-x86_64)
+        if [ "$platform" = Linux ]; then
+            case "$(uname -m)" in
+                aarch64|arm64) platform=linux-arm64 ;;
+                x86_64) platform=linux-x86_64 ;;
+                *) exit 2 ;;
+            esac
+        fi
+        name="Eargasm-$platform"
+        archive=$name.tar.gz
+        mkdir "$stage/$name"
+        cp "$binary" "$stage/$name/eargasm"
+        cp packaging/install packaging/eargasm.desktop "$stage/$name/"
+        cp -R assets "$stage/$name/"
+        (cd "$stage" && tar -czf "$archive" "$name")
+        ;;
+    windows-x86_64)
+        name=Eargasm-windows-x86_64
+        archive=$name.zip
+        mkdir "$stage/$name"
+        cp "$binary" "$stage/$name/Eargasm.exe"
+        cp -R assets "$stage/$name/"
+        (cd "$stage" && zip -qr "$archive" "$name")
+        ;;
+    *) exit 2 ;;
+esac
+if [ -e "dist/$name" ]; then mv "dist/$name" "$stage/previous"; fi
+mv "$stage/$name" dist/
+mv "$stage/$archive" dist/

@@ -1,0 +1,95 @@
+namespace eargasm
+
+pub struct Sink {
+    key: str
+    name: str
+    index: i32
+}
+
+priv fn list_outputs() -> Vec<Sink> needs { Desk } {
+    let choices: Vec<Sink> = [Sink { key: "", name: "System default", index: -1 }]
+    let buf: Vec<u8> = Vec.filled(512,0)
+    for i in 0..Desk.outputs() {
+        let n = Desk.output_info(i,1,mut buf.items.slice_mut(0,buf.len()))
+        if n == 0 { continue }
+        let key = std.enc.hex_32(std.hash.blake3(buf[0..n]))
+        let len = Desk.output_info(i,0,mut buf.items.slice_mut(0,buf.len()))
+        let name = std.text.from_utf8_slice(buf[0..len]) ?? continue
+        if !name.is_empty() { choices.push(Sink { key: move key, name: move name, index: i.to_i32() }) }
+    }
+    choices
+}
+
+priv fn sink_index(choices: Vec<Sink>, key: str) -> Option<i32> {
+    for choice in choices {
+        if choice.key == key { return .Some(choice.index) }
+    }
+    .None
+}
+
+priv fn output_lost(mut p: Player) needs { Desk } {
+    Desk.close_audio()
+    p.loaded = false
+    p.playing = false
+    p.lib.resume = p.elapsed.to_u64()
+    p.handoff = Handoff {}
+    p.peak = 0.0
+    p.dirty = true
+    notify(mut p,"Audio output unavailable. Choose another in Sound.")
+}
+
+/// Never silently reroute a missing explicit output to another speaker.
+priv fn prepare_output(mut p: Player) -> bool needs { Desk } {
+    if Desk.output_status() > 0 { return true }
+    if Desk.output_status() < 0 { Desk.close_audio() }
+    if p.lib.output.is_empty() { return true }
+    let choices = list_outputs()
+    if sink_index(choices,p.lib.output) is .Some(index) && Desk.switch_output(index) == 1 { return true }
+    output_lost(mut p)
+    false
+}
+
+/// Recreate the current deck at the same time and transport state, preserving
+/// history, the current queue occurrence, lyric selection and the play counter.
+priv fn restore_output(mut p: Player, index: i32) -> bool needs { Desk } {
+    if Desk.switch_output(index) == 0 { return false }
+    if !p.loaded {
+        Desk.close_audio()
+        return true
+    }
+    let id = current(p.lib) ?? return false
+    let song = p.lib.songs[id]
+    let file = if song.decoded.is_empty() { song.path.clone() } else { song.decoded.clone() }
+    if Desk.load(file,0) == 0 { return false }
+    if !p.playing { Desk.pause(1) }
+    p.length = Desk.time(1)
+    let seconds = p.elapsed
+    jump(mut p,seconds)
+    true
+}
+
+priv fn choose_output(mut p: Player, index: u64) needs { Desk } {
+    if index >= p.outputs.len() { return }
+    let choice = p.outputs[index]
+    let key = choice.key.clone()
+    let name = choice.name.clone()
+    p.outputs.clear()
+    if key == p.lib.output { return }
+    let choices = list_outputs()
+    let old = sink_index(choices,p.lib.output)
+    let .Some(route) = sink_index(choices,key) else {
+        p.outputs = move choices
+        p.output_page = 0
+        notify(mut p,"Device no longer available.")
+        return
+    }
+    if !restore_output(mut p,route) {
+        if old is .Some(previous) && restore_output(mut p,previous) {
+            notify(mut p,"Unable to switch. Previous output restored.")
+        } else { output_lost(mut p) }
+        return
+    }
+    activate_profile(mut p.lib,key,name)
+    p.dirty = true
+    announce(mut p,IC_VOLUME,name)
+}

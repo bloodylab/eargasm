@@ -1,0 +1,22 @@
+namespace eargasm
+
+priv const SCENE_COUNT: u64 = 10
+
+priv fn scene_image(path: str) -> bool {
+    if path.is_empty() || path.contains("\0") || path.len() >= 2048 { return false }
+    let file = std.text.lower(path)
+    file.ends_with(".jpg") || file.ends_with(".jpeg") || file.ends_with(".png")
+}
+
+/// Only enhanced timestamps can advance the highlight. Plain LRC switches
+/// whole lines and an untimed title remains still.
+priv fn poster_end(line: Line, ms: u64) -> u64 {
+    if line.text.is_empty() || line.harmony { return 0 }
+    let end: u64 = 0
+    for word in line.words {
+        if word.at > ms { break }
+        end = word.end
+        if singing(word,ms) { break }
+    }
+    line.text.floor_char_boundary(std.num.min(end,line.text.len()))
+}

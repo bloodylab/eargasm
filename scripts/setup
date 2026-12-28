@@ -1,0 +1,43 @@
+#!/bin/sh
+# Install only the matching header and static library, without changing the host.
+set -eu
+cd "$(dirname "$0")/.."
+case "$(uname -s)-$(uname -m)" in
+  Darwin-arm64) export MACOSX_DEPLOYMENT_TARGET=15.0; host=macos; sha=100437734a44d56ed9d2a1c4b249dbfc6d6cc3477a45e306f9f56fe5f1e2b4ef ;;
+  Linux-aarch64) host=linux_arm64; sha=281f3456c9e11c090442f5c1ca923c2c272c8fe53e6693fcd22f07c52f76da5a ;;
+  Linux-x86_64) host=linux_amd64; sha=586bbc32f3596d439382b1c5dbc6c1c573eb7e1d00fe92be7d4deb116883720d ;;
+  *) echo "Unsupported host. On Windows run scripts/setup.ps1." >&2; exit 1 ;;
+esac
+mkdir -p target vendor/lib vendor/include
+base="raylib-6.2_$host"
+archive="$base.tar.gz"
+if [ ! -f "target/$archive" ]; then
+    gh release download 6.2 -R raysan5/raylib -p "$archive" -D target
+fi
+if command -v sha256sum >/dev/null; then
+    echo "$sha  target/$archive" | sha256sum -c -
+else
+    echo "$sha  target/$archive" | shasum -a 256 -c -
+fi
+tar -xzf "target/$archive" -C vendor --strip-components=1 "$base/include/raylib.h" "$base/lib/libraylib.a"
+# The upstream prebuilt archive disables FLAC. Link the same revision's
+# audio object first so the archive loader skips its stock raudio member.
+source_dir=${RAYLIB_SOURCE:-"$(mktemp -d)"}
+if [ -z "${RAYLIB_SOURCE:-}" ]; then
+    trap 'rm -rf "$source_dir"' EXIT
+    gh repo clone raysan5/raylib "$source_dir" -- --branch 6.2 --depth 1 --sparse --filter=blob:none
+    git -C "$source_dir" sparse-checkout set src
+fi
+test "$(git -C "$source_dir" rev-parse HEAD)" = 02566453880e06bec97f5b8160fa6fe1e98397ca
+clang -O2 -DSUPPORT_FILEFORMAT_FLAC=1 -I"$source_dir/src" -c src/host/audio/device.c -o target/raudio.o
+ar rcs vendor/lib/libearaudio.a target/raudio.o
+if [ "$(uname -s)" = Linux ]; then
+    clang -std=c17 -O2 -Wall -Wextra -Werror $(pkg-config --cflags gio-2.0) -c src/host/linux/session.c -o target/session.o
+    ar rcs vendor/lib/libearaudio.a target/session.o
+fi
+if [ "$(uname -s)" = Darwin ]; then
+    clang -fobjc-arc -fblocks -O2 -Wall -Wextra -Werror -c src/host/macos/notifications.m -o target/notifications.o
+    clang -fobjc-arc -O2 -Wall -Wextra -Werror -c src/host/macos/text.m -o target/text.o
+    clang -fobjc-arc -O2 -Wall -Wextra -Werror -c src/host/macos/window.m -o target/window.o
+    ar rcs vendor/lib/libearaudio.a target/notifications.o target/text.o target/window.o
+fi

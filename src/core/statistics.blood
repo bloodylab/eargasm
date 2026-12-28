@@ -1,0 +1,85 @@
+namespace eargasm
+
+/// The same UTC day number as Track.heard. Only aggregate values are
+/// retained, so no additional track identifiers are stored in the profile.
+@derive(Copy, std.Json)
+pub struct Daily {
+    day: u64
+    starts: u64 = 0
+    ms: u64 = 0
+}
+
+priv fn valid_days(days: Vec<Daily>) -> bool {
+    if days.len() > 365 { return false }
+    let previous: u64 = 0
+    for d in days {
+        if d.day <= previous || d.starts > 1000000000 || d.ms > 86400000 { return false }
+        previous = d.day
+    }
+    true
+}
+
+priv fn accumulate(mut days: Vec<Daily>, day: u64, ms: u64, start: bool) {
+    if day == 0 { return }
+    // A clock correction must never overwrite a later day's totals.
+    if !days.is_empty() && days[days.len() - 1].day > day { return }
+    if days.is_empty() || days[days.len() - 1].day < day {
+        days.retain { d => day - d.day < 365 }
+        days.push(Daily { day })
+    }
+    let i = days.len() - 1
+    if start { days[i].starts = std.num.min(1000000000,days[i].starts + 1) }
+    days[i].ms = std.num.min(86400000,days[i].ms + std.num.min(2000,ms))
+}
+
+priv fn heard_interval(last: u64, now: u64) -> u64 {
+    if last == 0 || last >= now || now - last > 2000 { 0 } else { now - last }
+}
+
+priv struct Timeline {
+    bars: Vec<u64> = []
+    peak: u64 = 1
+    starts: u64 = 0
+    ms: u64 = 0
+}
+
+priv fn timeline(days: Vec<Daily>, today: u64, span: u64) -> Timeline {
+    let chart = Timeline {}
+    let n: u64 = if span == 365 { 12 } else if span == 30 { 30 } else { 7 }
+    for _ in 0..n { chart.bars.push(0) }
+    for d in days {
+        if today < d.day || today - d.day >= span { continue }
+        let index = n - 1 - (today - d.day) * n / span
+        chart.bars[index] += d.ms
+        chart.peak = std.num.max(chart.peak,chart.bars[index])
+        chart.starts += d.starts
+        chart.ms += d.ms
+    }
+    chart
+}
+
+/// Monday is row zero. Unix day zero was Thursday. The oldest day
+/// and today share a weekday, exactly 52 columns apart.
+priv fn calendar_slot(today: u64, age: u64) -> u64 {
+    364 + (today % 7 + 3) % 7 - std.num.min(age,364)
+}
+
+priv fn calendar_date(day: u64) -> std.time.Date {
+    std.time.civil_from_days(std.num.min(day,std.time.CIVIL_MAX_DAY.to_u64()).to_i64())
+}
+
+/// Fixed thresholds keep the same shade meaningful across the year.
+/// A start with no measured listening time still gets a mark.
+priv fn calendar_level(d: Daily) -> u64 {
+    if d.ms >= 7200000 { 4 }
+    else if d.ms >= 1800000 { 3 }
+    else if d.ms >= 300000 { 2 }
+    else if d.ms > 0 || d.starts > 0 { 1 }
+    else { 0 }
+}
+
+priv fn calendar_focus(today: u64, pinned: u64, hovered: u64) -> u64 {
+    if pinned > 0 && pinned <= today && today - pinned < 365 { pinned }
+    else if hovered > 0 && hovered <= today && today - hovered < 365 { hovered }
+    else { today }
+}

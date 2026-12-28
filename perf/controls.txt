@@ -1,0 +1,342 @@
+target/settings.png offsets in logical pixels
+PASS Sound group (+0.00,+0.00)  icon y +0.00  label y +0.25
+PASS Appearance group (+0.25,+0.00)  icon y +0.00  label y +0.25
+PASS General group (+0.00,+0.00)  icon y +0.00  label y +0.25
+PASS Desktop group (+0.25,+0.00)  icon y +0.00  label y +0.25
+PASS Stop at… group (+0.25,+0.00)  icon y +0.00  label y +0.00
+PASS Add music group (+0.25,+0.00)  icon y +0.00  label y +0.25
+PASS Hide demos group (-0.25,+0.00)  icon y +0.00  label y +0.25
+target/compact.png offsets in logical pixels
+PASS Sound group (+0.00,+0.00)  icon y +0.00  label y +0.25
+PASS Appearance group (+0.25,+0.00)  icon y +0.00  label y +0.25
+PASS General group (+0.00,+0.00)  icon y +0.00  label y +0.25
+PASS Desktop group (+0.25,+0.00)  icon y +0.00  label y +0.25
+PASS Stop at… group (+0.25,+0.00)  icon y +0.00  label y +0.00
+PASS Add music group (+0.25,+0.00)  icon y +0.00  label y +0.25
+PASS Hide demos group (-0.25,+0.00)  icon y +0.00  label y +0.25
+target/home.png offsets in logical pixels
+Top edges in display pixels [16, 16, 16, 16]
+Sharp title 236
+PASS 24 centered controls
+target/keys.png offsets in logical pixels
+PASS 19 centered controls
+target/discover.png offsets in logical pixels
+PASS 10 centered controls
+target/library.png offsets in logical pixels
+PASS 5 centered controls
+target/search.png offsets in logical pixels
+Top edges in display pixels [16, 16, 16, 16]
+PASS 27 centered controls
+target/playlist.png offsets in logical pixels
+PASS 2 centered controls
+target/stats.png offsets in logical pixels
+PASS 3 centered controls
+target/podcasts.png offsets in logical pixels
+PASS 4 centered controls
+target/episodes.png offsets in logical pixels
+PASS 8 centered controls
+target/outputs.png offsets in logical pixels
+PASS 1 centered controls
+target/calibration.png offsets in logical pixels
+PASS 2 centered controls
+target/releases.png offsets in logical pixels
+PASS 2 centered controls
+target/stage.png offsets in logical pixels
+Sharp title 211
+target/menu.png offsets in logical pixels
+Menu footer inset 24.5 center offset -0.25
+Menu footer inset 24.0 center offset 0.0
+PASS 2 centered controls
+target/liked.png offsets in logical pixels
+Top edges in display pixels [16, 16, 16, 16]
+PASS 21 centered controls
+target/discover-small.png offsets in logical pixels
+Top edges in display pixels [16, 16, 16, 16]
+PASS 24 centered controls
+target/notice.png offsets in logical pixels
+Top edges in display pixels [16, 16, 16, 16]
+Notice center offset 0.25 0.0
+target/notice-light.png offsets in logical pixels
+Notice center offset -1.0 0.0
+target/shimmer.png offsets in logical pixels
+Skeleton contrast 44 33
+target/shimmer-late.png offsets in logical pixels
+Skeleton contrast 20 20
+target/shimmer-still.png offsets in logical pixels
+Skeleton contrast 23 24
+target/shimmer-light.png offsets in logical pixels
+Skeleton contrast 44 32
+target/tracks.png offsets in logical pixels
+PASS 8 centered controls
+target/smart.png offsets in logical pixels
+PASS 31 centered controls
+target/connections.png offsets in logical pixels
+PASS 2 centered controls
+target/accounts.png offsets in logical pixels
+PASS 8 centered controls
+target/server-lists.png offsets in logical pixels
+PASS 10 centered controls
+target/colors.png offsets in logical pixels
+PASS 1 centered controls
+target/record.png offsets in logical pixels
+ECG crest positions [21, 77, 133] stroke ends at 766
+target/record-queue.png offsets in logical pixels
+ECG crest positions [22, 78, 134] stroke ends at 766
+target/record-lyrics.png offsets in logical pixels
+ECG crest positions [] stroke ends at 766
+target/progress.png offsets in logical pixels
+Progress 0 tip travel 1.4345238095238093 step range 0.08928571428571352 0.10714285714285765
+Progress 0 rail travel 1.4318181818181817 step range 0.09090909090908994 0.10606060606060641
+Progress 0 handle travel 1.4232024336283189 step range 0.07933027655653291 0.10881354684411804
+Progress 1 tip travel 1.4345238095238093 step range 0.08928571428571352 0.10714285714285765
+Progress 1 rail travel 1.4318181818181817 step range 0.09090909090908994 0.10606060606060641
+Progress 1 handle travel 1.423202433628262 step range 0.07933027655644764 0.11031143125205745
+Progress 2 tip travel 1.4345238095238093 step range 0.08928571428571352 0.10714285714285765
+Progress 2 rail travel 1.4318181818181817 step range 0.09090909090908994 0.10606060606060641
+Progress 2 handle travel 1.423202433628262 step range 0.07933027655644764 0.11031143125205745
+target/linux-arm64/settings.png offsets in logical pixels
+PASS Sound group (+0.00,+0.00)  icon y +0.00  label y +0.50
+PASS Appearance group (+0.00,+0.00)  icon y +0.00  label y +0.50
+PASS General group (+0.00,+0.00)  icon y +0.00  label y +0.50
+PASS Desktop group (+0.50,+0.00)  icon y +0.00  label y +0.00
+PASS Stop at… group (+0.50,+0.00)  icon y +0.00  label y +0.50
+PASS Add music group (+0.00,+0.00)  icon y +0.00  label y +0.50
+PASS Hide demos group (+0.00,+0.00)  icon y +0.00  label y +0.50
+target/linux-arm64/compact.png offsets in logical pixels
+PASS Sound group (+0.00,+0.00)  icon y +0.00  label y +0.50
+PASS Appearance group (+0.00,+0.00)  icon y +0.00  label y +0.50
+PASS General group (+0.00,+0.00)  icon y +0.00  label y +0.50
+PASS Desktop group (+0.50,+0.00)  icon y +0.00  label y +0.00
+PASS Stop at… group (+0.50,+0.00)  icon y +0.00  label y +0.50
+PASS Add music group (+0.00,+0.00)  icon y +0.00  label y +0.50
+PASS Hide demos group (+0.00,+0.00)  icon y +0.00  label y +0.50
+target/linux-arm64/home.png offsets in logical pixels
+Top edges in display pixels [18, 18, 18, 18]
+PASS 24 centered controls
+target/linux-arm64/stats.png offsets in logical pixels
+PASS 3 centered controls
+target/linux-arm64/podcasts.png offsets in logical pixels
+PASS 4 centered controls
+target/linux-arm64/episodes.png offsets in logical pixels
+PASS 8 centered controls
+target/linux-arm64/outputs.png offsets in logical pixels
+PASS 1 centered controls
+target/linux-arm64/releases.png offsets in logical pixels
+PASS 2 centered controls
+target/linux-arm64/menu.png offsets in logical pixels
+Menu footer inset 24.0 center offset 0.5
+Menu footer inset 24.0 center offset 0.5
+PASS 2 centered controls
+target/linux-arm64/discover.png offsets in logical pixels
+PASS 10 centered controls
+target/linux-arm64/discover-small.png offsets in logical pixels
+Top edges in display pixels [18, 18, 18, 18]
+PASS 24 centered controls
+target/linux-arm64/liked.png offsets in logical pixels
+Top edges in display pixels [18, 18, 18, 18]
+PASS 21 centered controls
+target/linux-arm64/library.png offsets in logical pixels
+PASS 5 centered controls
+target/linux-arm64/search.png offsets in logical pixels
+Top edges in display pixels [18, 18, 18, 18]
+PASS 27 centered controls
+target/linux-arm64/stage.png offsets in logical pixels
+target/linux-arm64/progress.png offsets in logical pixels
+Progress 0 tip travel 1.404761904761905 step range 0.08333333333333304 0.125
+Progress 0 rail travel 1.4242424242424239 step range 0.07575757575757525 0.1212121212121211
+Progress 0 handle travel 1.3832171900335481 step range 0.06847025643705251 0.11214224034790732
+Progress 1 tip travel 1.404761904761905 step range 0.08333333333333304 0.125
+Progress 1 rail travel 1.4242424242424239 step range 0.07575757575757525 0.1212121212121211
+Progress 1 handle travel 1.3832171900335197 step range 0.06847025643696725 0.11214224034790732
+Progress 2 tip travel 1.404761904761905 step range 0.08333333333333304 0.125
+Progress 2 rail travel 1.4242424242424239 step range 0.07575757575757525 0.1212121212121211
+Progress 2 handle travel 1.3832171900335197 step range 0.06847025643696725 0.11214224034790732
+target/linux-arm64/record.png offsets in logical pixels
+ECG crest positions [22, 78, 134] stroke ends at 766
+target/linux-arm64/record-queue.png offsets in logical pixels
+ECG crest positions [22, 78, 134] stroke ends at 766
+target/linux-arm64/record-lyrics.png offsets in logical pixels
+ECG crest positions [] stroke ends at 766
+target/linux-arm64/calibration.png offsets in logical pixels
+PASS 2 centered controls
+target/linux-arm64/notice.png offsets in logical pixels
+Top edges in display pixels [18, 18, 18, 18]
+Notice center offset 0.0 0.5
+target/linux-arm64/notice-light.png offsets in logical pixels
+Notice center offset 0.0 0.5
+target/linux-arm64/shimmer.png offsets in logical pixels
+Skeleton contrast 44 33
+target/linux-arm64/shimmer-light.png offsets in logical pixels
+Skeleton contrast 43 31
+target/linux-arm64/tracks.png offsets in logical pixels
+PASS 8 centered controls
+target/linux-arm64/smart.png offsets in logical pixels
+PASS 31 centered controls
+target/linux-arm64/accounts.png offsets in logical pixels
+PASS 8 centered controls
+target/linux-arm64/server-lists.png offsets in logical pixels
+PASS 10 centered controls
+target/linux-amd64/settings.png offsets in logical pixels
+PASS Sound group (+0.00,+0.00)  icon y +0.00  label y +0.50
+PASS Appearance group (+0.00,+0.00)  icon y +0.00  label y +0.50
+PASS General group (+0.00,+0.00)  icon y +0.00  label y +0.50
+PASS Desktop group (+0.50,+0.00)  icon y +0.00  label y +0.00
+PASS Stop at… group (-0.50,+0.00)  icon y +0.00  label y +0.50
+PASS Add music group (+0.50,+0.00)  icon y +0.00  label y +0.50
+PASS Hide demos group (+0.50,+0.00)  icon y +0.00  label y +0.50
+target/linux-amd64/compact.png offsets in logical pixels
+PASS Sound group (+0.00,+0.00)  icon y +0.00  label y +0.50
+PASS Appearance group (+0.00,+0.00)  icon y +0.00  label y +0.50
+PASS General group (+0.00,+0.00)  icon y +0.00  label y +0.50
+PASS Desktop group (+0.50,+0.00)  icon y +0.00  label y +0.00
+PASS Stop at… group (-0.50,+0.00)  icon y +0.00  label y +0.50
+PASS Add music group (+0.50,+0.00)  icon y +0.00  label y +0.50
+PASS Hide demos group (+0.50,+0.00)  icon y +0.00  label y +0.50
+target/linux-amd64/home.png offsets in logical pixels
+Top edges in display pixels [18, 18, 18, 18]
+PASS 24 centered controls
+target/linux-amd64/stats.png offsets in logical pixels
+PASS 3 centered controls
+target/linux-amd64/podcasts.png offsets in logical pixels
+PASS 4 centered controls
+target/linux-amd64/episodes.png offsets in logical pixels
+PASS 8 centered controls
+target/linux-amd64/outputs.png offsets in logical pixels
+PASS 1 centered controls
+target/linux-amd64/releases.png offsets in logical pixels
+PASS 2 centered controls
+target/linux-amd64/menu.png offsets in logical pixels
+Menu footer inset 24.0 center offset 0.0
+Menu footer inset 24.0 center offset 0.0
+PASS 2 centered controls
+target/linux-amd64/discover.png offsets in logical pixels
+PASS 10 centered controls
+target/linux-amd64/discover-small.png offsets in logical pixels
+Top edges in display pixels [18, 18, 18, 18]
+PASS 24 centered controls
+target/linux-amd64/liked.png offsets in logical pixels
+Top edges in display pixels [18, 18, 18, 18]
+PASS 21 centered controls
+target/linux-amd64/library.png offsets in logical pixels
+PASS 5 centered controls
+target/linux-amd64/search.png offsets in logical pixels
+Top edges in display pixels [18, 18, 18, 18]
+PASS 27 centered controls
+target/linux-amd64/stage.png offsets in logical pixels
+target/linux-amd64/progress.png offsets in logical pixels
+Progress 0 tip travel 1.404761904761905 step range 0.08333333333333304 0.125
+Progress 0 rail travel 1.4242424242424239 step range 0.07575757575757525 0.1212121212121211
+Progress 0 handle travel 1.3832171900335481 step range 0.06847025643705251 0.11214224034790732
+Progress 1 tip travel 1.404761904761905 step range 0.08333333333333304 0.125
+Progress 1 rail travel 1.4242424242424239 step range 0.07575757575757525 0.1212121212121211
+Progress 1 handle travel 1.3832171900335197 step range 0.06847025643696725 0.11214224034790732
+Progress 2 tip travel 1.404761904761905 step range 0.08333333333333304 0.125
+Progress 2 rail travel 1.4242424242424239 step range 0.07575757575757525 0.1212121212121211
+Progress 2 handle travel 1.3832171900335197 step range 0.06847025643696725 0.11214224034790732
+target/linux-amd64/record.png offsets in logical pixels
+ECG crest positions [22, 78, 134] stroke ends at 766
+target/linux-amd64/record-queue.png offsets in logical pixels
+ECG crest positions [22, 78, 134] stroke ends at 766
+target/linux-amd64/record-lyrics.png offsets in logical pixels
+ECG crest positions [] stroke ends at 766
+target/linux-amd64/calibration.png offsets in logical pixels
+PASS 2 centered controls
+target/linux-amd64/notice.png offsets in logical pixels
+Top edges in display pixels [18, 18, 18, 18]
+Notice center offset 1.0 0.0
+target/linux-amd64/notice-light.png offsets in logical pixels
+Notice center offset 0.0 0.0
+target/linux-amd64/shimmer.png offsets in logical pixels
+Skeleton contrast 44 33
+target/linux-amd64/shimmer-light.png offsets in logical pixels
+Skeleton contrast 44 32
+target/linux-amd64/tracks.png offsets in logical pixels
+PASS 8 centered controls
+target/linux-amd64/smart.png offsets in logical pixels
+PASS 31 centered controls
+target/linux-amd64/accounts.png offsets in logical pixels
+PASS 8 centered controls
+target/linux-amd64/server-lists.png offsets in logical pixels
+PASS 10 centered controls
+target/winobj/settings.png offsets in logical pixels
+PASS Sound group (+0.00,+0.00)  icon y +0.00  label y +0.00
+PASS Appearance group (+0.00,+0.00)  icon y +0.00  label y +0.50
+PASS General group (+0.00,+0.00)  icon y +0.00  label y +0.00
+PASS Desktop group (+0.50,+0.00)  icon y +0.00  label y +0.50
+PASS Stop at… group (+0.50,+0.00)  icon y +0.00  label y +0.50
+PASS Add music group (+0.00,+0.00)  icon y +0.00  label y +0.00
+PASS Hide demos group (+0.50,+0.00)  icon y +0.00  label y +0.00
+target/winobj/compact.png offsets in logical pixels
+PASS Sound group (+0.00,+0.00)  icon y +0.00  label y +0.00
+PASS Appearance group (+0.00,+0.00)  icon y +0.00  label y +0.50
+PASS General group (+0.00,+0.00)  icon y +0.00  label y +0.00
+PASS Desktop group (+0.50,+0.00)  icon y +0.00  label y +0.50
+PASS Stop at… group (+0.50,+0.00)  icon y +0.00  label y +0.50
+PASS Add music group (+0.00,+0.00)  icon y +0.00  label y +0.00
+PASS Hide demos group (+0.50,+0.00)  icon y +0.00  label y +0.00
+target/winobj/home.png offsets in logical pixels
+Top edges in display pixels [18, 18, 18, 18]
+PASS 24 centered controls
+target/winobj/stats.png offsets in logical pixels
+PASS 3 centered controls
+target/winobj/podcasts.png offsets in logical pixels
+PASS 4 centered controls
+target/winobj/episodes.png offsets in logical pixels
+PASS 8 centered controls
+target/winobj/outputs.png offsets in logical pixels
+PASS 1 centered controls
+target/winobj/releases.png offsets in logical pixels
+PASS 2 centered controls
+target/winobj/menu.png offsets in logical pixels
+Menu footer inset 24.0 center offset 0.5
+Menu footer inset 24.0 center offset 0.5
+PASS 2 centered controls
+target/winobj/discover.png offsets in logical pixels
+PASS 10 centered controls
+target/winobj/discover-small.png offsets in logical pixels
+Top edges in display pixels [18, 18, 18, 18]
+PASS 24 centered controls
+target/winobj/liked.png offsets in logical pixels
+Top edges in display pixels [18, 18, 18, 18]
+PASS 21 centered controls
+target/winobj/library.png offsets in logical pixels
+PASS 5 centered controls
+target/winobj/search.png offsets in logical pixels
+Top edges in display pixels [18, 18, 18, 18]
+PASS 27 centered controls
+target/winobj/stage.png offsets in logical pixels
+target/winobj/progress.png offsets in logical pixels
+Progress 0 tip travel 1.404761904761905 step range 0.08333333333333304 0.125
+Progress 0 rail travel 1.4242424242424239 step range 0.07575757575757525 0.1212121212121211
+Progress 0 handle travel 1.3832171900335481 step range 0.06847025643705251 0.11214224034790732
+Progress 1 tip travel 1.404761904761905 step range 0.08333333333333304 0.125
+Progress 1 rail travel 1.4242424242424239 step range 0.07575757575757525 0.1212121212121211
+Progress 1 handle travel 1.3832171900335197 step range 0.06847025643696725 0.11214224034790732
+Progress 2 tip travel 1.404761904761905 step range 0.08333333333333304 0.125
+Progress 2 rail travel 1.4242424242424239 step range 0.07575757575757525 0.1212121212121211
+Progress 2 handle travel 1.3832171900335197 step range 0.06847025643696725 0.11214224034790732
+target/winobj/record.png offsets in logical pixels
+ECG crest positions [22, 78, 134] stroke ends at 766
+target/winobj/record-queue.png offsets in logical pixels
+ECG crest positions [22, 78, 134] stroke ends at 766
+target/winobj/record-lyrics.png offsets in logical pixels
+ECG crest positions [] stroke ends at 766
+target/winobj/calibration.png offsets in logical pixels
+PASS 2 centered controls
+target/winobj/notice.png offsets in logical pixels
+Top edges in display pixels [18, 18, 18, 18]
+Notice center offset 1.0 0.5
+target/winobj/notice-light.png offsets in logical pixels
+Notice center offset 0.0 0.0
+target/winobj/shimmer.png offsets in logical pixels
+Skeleton contrast 44 33
+target/winobj/shimmer-light.png offsets in logical pixels
+Skeleton contrast 44 32
+target/winobj/tracks.png offsets in logical pixels
+PASS 8 centered controls
+target/winobj/smart.png offsets in logical pixels
+PASS 31 centered controls
+target/winobj/accounts.png offsets in logical pixels
+PASS 8 centered controls
+target/winobj/server-lists.png offsets in logical pixels
+PASS 10 centered controls

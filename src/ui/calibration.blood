@@ -1,0 +1,73 @@
+namespace eargasm
+
+priv fn signed_step(v: i64) -> str { if v > 0 { "+$v" } else { "$v" } }
+
+priv fn pitch_control(mut a: Action, x: i32, y: i32, w: i32, value: i64) needs { Desk } {
+    Desk.icon(IC_TUNE,x + 12,y + 11,20,DIM)
+    Desk.caption("Pitch · semitones",-1,x + 47,y,w - 268,42,16,0,0,WHITE)
+    let right = x + w - 12
+    if tab("-",right - 202,y + 4,38,34,18,false) { a = .Pitch(value - 1) }
+    if tab(signed_step(value),right - 158,y + 4,60,34,15,value != 0) { a = .Pitch(0) }
+    if tab("+",right - 92,y + 4,38,34,18,false) { a = .Pitch(value + 1) }
+    if icon_btn(IC_REPEAT,right - 30,y + 11,20,DIM) { a = .Pitch(0) }
+}
+
+priv fn calibration_label(band: u64, v: i64) -> str {
+    if band != 0 { return "${signed_step(v)} dB" }
+    if v == 0 { "Center" } else if v < 0 { "L ${-v} dB" } else { "R $v dB" }
+}
+
+/// Leave the same clear space on both sides of the measured readouts.
+priv fn calibration_rows(y: i32) -> (i32,i32,i32,i32) {
+    let bands = y + 55
+    let values = bands + 42 + CHROME_GAP
+    let card = values + 20 + CHROME_GAP
+    (bands,values,card,card + 140 + CHROME_GAP)
+}
+
+// Sound subpages 4–9 follow the six listening steps.
+priv fn calibration_panel(p: Player, mut a: Action, x: i32, y: i32, w: i32) needs { Desk } {
+    let c = p.lib.calibration
+    let band = p.settings_tab - 4
+    let v = band_value(c,band)
+    let names = ["Balance","Bass","Warmth","Mids","Presence","Air"]
+    let hints = [
+        "Move toward the quieter ear until a centered vocal sits in the middle.",
+        "Follow the kick drum. Add weight or cut back if it booms.",
+        "Listen to guitar. Add body or ease back if the chords sound muddy.",
+        "Listen for the lead voice. Bring it forward or soften a nasal sound.",
+        "Focus on words and snare hits. Add definition or ease back if they bite.",
+        "Listen to cymbal tails. Add sparkle or tame a hiss, then compare A and B."
+    ]
+    let route = if p.lib.output.is_empty() { "System default" } else { p.lib.output_name.clone() }
+    settings_header(mut a,"Headphone calibration · $route","Reset all",-1,.ResetCalibration,x,y,w)
+    let inner = w - 18
+    let (bands,values,card,compare) = calibration_rows(y)
+    Desk.material(x + 9,bands,inner,42,21,PANEL,PANE)
+    for i in 0..6 {
+        let (left,cell) = segment_bounds(x + 9,inner,i.to_i32(),6)
+        if segment(names[i],-1,left,bands + 3,cell,36,14,i == band) { a = .Tab(4 + i) }
+        Desk.caption(calibration_label(i,band_value(c,i)),-1,left,values,cell,20,13,if i == band { 1 } else { 0 },1,if i == band { PINK } else { DIM })
+    }
+    Desk.material(x + 9,card,w - 18,140,16,PANEL,PANE)
+    let prompt = if p.playing { "Step ${band + 1} of 6  ·  ${names[band]}" } else { "Play a familiar song at a comfortable volume" }
+    title(prompt,x + 23,card + 10,16,WHITE,w - 46)
+    text(hints[band],x + 23,card + 34,14,DIM,w - 46)
+    let span = w - 50
+    Desk.material(x + 23,card + 57,w - 46,41,20,PANEL,PANE)
+    for i in 0..13 {
+        let n = i.to_i64() - 6
+        let label = if band == 0 && n < 0 { "L${-n}" } else if band == 0 && n > 0 { "R$n" } else { signed_step(n) }
+        let left = i.to_i32() * span / 13
+        let size = (i.to_i32() + 1) * span / 13 - left
+        if segment(label,-1,x + 26 + left,card + 60,size - 2,35,14,v == n) { a = .Correction(band,n) }
+    }
+    text("Adjust to hear B. Switch to A to bypass calibration for this output.",x + 23,card + 107,14,DIM,w - 46)
+    let half = (w - 174) / 2
+    Desk.material(x + 9,compare,half * 2 + 12,46,23,PANEL,PANE)
+    if segment("A  ·  Bypass",-1,x + 12,compare + 3,half,40,15,!c.active) { a = .Compare(false) }
+    if segment("B  ·  Calibrated",-1,x + half + 18,compare + 3,half,40,15,c.active) { a = .Compare(true) }
+    if button(if band == 5 { "Done" } else { "Next" },if band == 5 { IC_CHECK } else { IC_CHEVRON },x + w - 141,compare + 3,132,true) {
+        a = .Tab(if band == 5 { 0 } else { p.settings_tab + 1 })
+    }
+}

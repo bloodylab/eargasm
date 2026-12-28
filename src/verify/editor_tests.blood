@@ -1,0 +1,39 @@
+namespace eargasm
+
+test "preset filters retain custom terms and replace only their own field" {
+    let raw = "genre:Café stars:2 title:blues order:title"
+    assert change_rule(raw,1,4) == "genre:Café title:blues order:title stars:4"
+    assert change_rule(raw,4,0) == "genre:Café stars:2 title:blues"
+    assert change_rule("never liked",2,3) == "liked unheard:90"
+    assert change_rule("any liked",0,0) == "liked"
+    assert change_rule("artist:Radio",55,0) == "artist:Radio"
+    for row in 0..6 {
+        for col in 0..rule_values(row).len() {
+            assert valid_rule(change_rule(raw,row,col))
+        }
+    }
+}
+
+test "playlist editing is reversible and invalid drafts never replace saved rules" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { page: .Playlist, lib: initial() }
+        p.lib.lists.push(Playlist { name: "Mix", songs: [1], rule: "liked" })
+        dispatch(mut p,.Edit(2))
+        dispatch(mut p,.RuleChoice(3,1))
+        assert editing_rule(p) && p.query == "liked source:local"
+        dispatch(mut p,.Dismiss)
+        assert !editing_rule(p) && p.lib.lists[0].rule == "liked"
+        dispatch(mut p,.Edit(2))
+        p.query = "stars:9"
+        dispatch(mut p,.ApplyRule)
+        assert editing_rule(p) && p.lib.lists[0].rule == "liked"
+        dispatch(mut p,.ClearRule)
+        dispatch(mut p,.RuleChoice(5,1))
+        dispatch(mut p,.ApplyRule)
+        assert !editing_rule(p) && p.lib.lists[0].rule == "limit:10"
+        dispatch(mut p,.Edit(2))
+        dispatch(mut p,.ClearRule)
+        dispatch(mut p,.ApplyRule)
+        assert p.visible == [1]
+    }
+}

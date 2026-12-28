@@ -1,0 +1,232 @@
+namespace eargasm
+
+/// Shared keyboard and pointer settings. All controls use the same action path.
+priv fn option(mut a: Action, x: i32, y: i32, w: i32, icon: i32, name: str, value: str, action: Action) needs { Desk } {
+    let hot = hover(x,y,w,42)
+    highlight(x,y,w,42,10,hot)
+    Desk.icon(icon,x + 12,y + 11,20,DIM)
+    Desk.caption(name,-1,x + 47,y,w - 268,42,16,0,0,WHITE)
+    Desk.caption(value,-1,x + w - 208,y,165,42,14,1,0,PINK)
+    Desk.icon(IC_CHEVRON,x + w - 32,y + 12,18,DIM)
+    if hot && Desk.click(0) { a = action }
+}
+
+priv fn enabled(on: bool) -> str { if on { "On" } else { "Off" } }
+
+priv fn settings_section(tab: u64) -> u64 {
+    if tab == 15 { 0 } else if tab == 13 { 2 } else if tab >= 11 { 1 } else if tab >= 4 { 0 } else { tab }
+}
+
+priv fn music_sources(p: Player, mut a: Action, x: i32, y: i32, w: i32) needs { Desk } {
+    let count = p.lib.folders.len()
+    let folders = if count == 0 { "No folders added" } else if count == 1 { "1 folder" } else { "$count folders" }
+    settings_header(mut a,"Music sources","",-1,.Idle,x,y,w)
+    let top = y + 56
+    let hot = hover(x + 9,top,w - 18,92)
+    surface(x + 9,top,w - 18,92,14,PANEL,HOVER,PANE,hot)
+    Desk.art(x + 23,top + 14,64,64,0,0.0,0.0,10.0)
+    Desk.system_text("Eargasm Originals",x + 103,top + 32,17,1,WHITE,w - 270)
+    Desk.system_text("First Light  ·  3 demo songs  ·  Included with the app",x + 103,top + 59,14,0,DIM,w - 270)
+    let right = x + w - 24
+    if tab(if p.lib.demos { "Disable" } else { "Enable" },right - 112,top + 28,112,36,14,!p.lib.demos) || (hot && Desk.click(0)) { a = .ToggleDemos }
+    let note = if p.lib.demos { "Disable to hide these songs. You can bring them back at any time." }
+        else { "Enable to add all three songs to your library. No download needed." }
+    Desk.system_text(note,x + 13,top + 116,14,0,DIM,w - 26)
+    Desk.box(x + 12,y + 199,w - 24,1,0,LINE)
+    Desk.system_text("Local music",x + 12,y + 231,17,1,WHITE,w - 240)
+    Desk.system_text(folders,x + 12,y + 255,14,0,DIM,w - 240)
+    if tab("Add folder",right - 112,y + 225,112,36,14,false) { a = .Import }
+    option(mut a,x,y + 280,w,IC_LIBRARY_OUTLINE,"Watch imported folders",enabled(p.lib.watch),.Watch)
+}
+
+priv fn settings(p: Player, mut a: Action, x: i32, w: i32) needs { Desk } {
+    if p.page == .Keys {
+        bindings(p,mut a,x,w)
+        return
+    }
+    let heading = if p.settings_tab == 14 { "Theme" } else if p.settings_tab == 11 { "Custom" } else { "Settings" }
+    Desk.caption(heading,-1,x,81,w - 555,40,28,1,0,WHITE)
+    let tabs = ["Sound","Appearance","General","Desktop"]
+    let symbols: Vec<i32> = [IC_TUNE,IC_STAGE,IC_SETTINGS,IC_MINI]
+    let widths: Vec<i32> = [114,160,123,131]
+    let left = x + w - 543
+    Desk.material(left - 3,78,546,46,23,PANEL,PANE)
+    for i in 0..4 {
+        if segment(tabs[i],symbols[i],left,81,widths[i],40,14,settings_section(p.settings_tab) == i) { a = .Tab(i) }
+        left += widths[i] + 4
+    }
+    let y: i32 = 136
+    let height = if p.settings_tab == 0 && !p.outputs.is_empty() {
+        if p.outputs.len() > 5 { 344 } else { 96 + p.outputs.len().to_i32() * 42 }
+    } else if p.settings_tab == 0 { 310 } else if p.settings_tab == 3 { 344 }
+        else if p.settings_tab == 10 { 236 } else { 344 }
+    Desk.material(x,y,w,height,CHROME_RADIUS,PANEL,PANE)
+    let inset = if p.settings_tab == 1 { 4 } else if p.settings_tab == 2 { 11 } else if p.settings_tab == 3 || (p.settings_tab == 0 && p.outputs.is_empty()) { 8 } else { 3 }
+    settings_rows(p,mut a,x + 7,y + inset,w - 14)
+}
+
+priv fn settings_rows(p: Player, mut a: Action, x: i32, y: i32, w: i32) needs { Desk } {
+    if p.settings_tab == 15 {
+        equalizer_panel(p,mut a,x,y,w)
+        return
+    }
+    if p.settings_tab == 13 {
+        music_sources(p,mut a,x,y,w)
+        return
+    }
+    if p.settings_tab == 14 {
+        theme_panel(p,mut a,x,y,w)
+        return
+    }
+    if p.settings_tab == 12 {
+        visual_settings(p,mut a,x,y,w)
+        return
+    }
+    if p.settings_tab == 11 {
+        color_panel(p,mut a,x,y,w)
+        return
+    }
+    if p.settings_tab == 16 {
+        settings_header(mut a,"Liquid Glass","Reset",-1,.GlassLevels(50,50),x,y,w)
+        option(mut a,x,y + 54,w,IC_STAGE,"Glass effects",enabled(p.lib.glass),.Glass)
+        glass_levels(p,mut a,x + 12,y + 112,w - 24)
+        return
+    }
+    if p.settings_tab == 1 {
+        option(mut a,x,y + 294,w - 190,IC_STAGE,"Liquid Glass",enabled(p.lib.glass),.Tab(16))
+        if tab("Now Playing…",x + w - 164,y + 298,152,34,14,false) { a = .Tab(12) }
+        let palettes = ["Blood","Daylight","Amber","Iris","Jade","Adaptive"]
+        let skies = ["Automatic","Silk","Halo","Horizon"]
+        let seasons = ["Off","Snow","Petals","Leaves","Fireflies"]
+        let shapes = ["Bar","Cover","Square","Horizon"]
+        option(mut a,x,y,w,IC_STAGE,"Theme",if p.lib.custom_accent { "Custom" } else { palettes[p.lib.palette].clone() },.Tab(14))
+        option(mut a,x,y + 42,w - 234,IC_DISC,"Backdrop",skies[p.lib.backdrop],.Backdrop)
+        let power = p.lib.strength
+        Desk.caption("${power}%",-1,x + w - 208,y + 42,46,42,14,1,0,PINK)
+        if slider(x + w - 150,y + 61,126,power.to_f32()/100.0) is .Some(f) {
+            a = .Strength((f*100.0 + 0.5).to_u64())
+        }
+        option(mut a,x,y + 84,w,IC_STAGE,"Season",seasons[p.lib.season],.Season)
+        option(mut a,x,y + 126,w,IC_PIN,"Behind all pages",enabled(p.lib.wallpaper),.Wallpaper)
+        option(mut a,x,y + 168,w,IC_EXPAND,"Hide stage controls",enabled(p.lib.hide),.Hide)
+        option(mut a,x,y + 210,w,IC_MINI,"Mini player",shapes[p.lib.shape],.Shape)
+        option(mut a,x,y + 252,w,IC_STAGE,"Motion",if p.lib.motion { "Full" } else { "Reduced" },.Motion)
+        return
+    }
+    let effects = ["Flat", "Bass boost", "Treble lift", "Reduce vocals", "Crossfeed"]
+    if p.settings_tab >= 4 && p.settings_tab <= 9 {
+        calibration_panel(p,mut a,x,y,w)
+        return
+    }
+    if p.settings_tab == 0 {
+        if !p.outputs.is_empty() {
+            output_picker(p,mut a,x,y,w)
+            return
+        }
+        option(mut a,x,y,w,IC_VOLUME,"Audio output",if p.lib.output.is_empty() { "System default" } else { p.lib.output_name.clone() },.Outputs)
+        option(mut a,x,y + 42,w,IC_TUNE,"Headphone calibration",if p.lib.calibration.active { "On" } else { "Bypassed" },.Tab(4))
+        option(mut a,x,y + 84,w,IC_SPEED,"Playback speed","${p.lib.speed}%",.Speed)
+        option(mut a,x,y + 126,w,IC_BARS,"Transition",if p.lib.beats { "Beat-aware" } else if p.lib.adaptive { "Adaptive mix" } else if p.lib.fade > 0 { "${p.lib.fade} seconds" } else { "Gapless" },.Fade)
+        pitch_control(mut a,x,y + 168,w,p.lib.pitch)
+        option(mut a,x,y + 210,w - 158,IC_TUNE,"Tone and room",effects[p.lib.effect],.Tab(10))
+        if tab("Equalizer…",x + w - 146,y + 214,134,34,14,p.lib.eq.active) { a = .Tab(15) }
+        option(mut a,x,y + 252,w,IC_VOLUME,"Volume leveling",enabled(p.lib.level),.Level)
+        return
+    }
+    if p.settings_tab == 10 {
+        settings_header(mut a,"Tone and room","",-1,.Idle,x,y,w)
+        option(mut a,x,y + 54,w,IC_TUNE,"Sound",effects[p.lib.effect],.Effect)
+        let rooms = ["Dry","Studio","Chamber","Hall"]
+        option(mut a,x,y + 96,w,IC_DISC,"Room",rooms[p.lib.space],.Room)
+        option(mut a,x,y + 138,w,IC_TUNE,"Bass","${p.lib.bass} dB",.Bass)
+        option(mut a,x,y + 180,w,IC_TUNE,"Treble","${p.lib.treble} dB",.Treble)
+        return
+    }
+    if p.settings_tab == 3 {
+        let service_y = y + (if std.os.target() == .Windows { 162 } else { 142 })
+        if tab("Accounts",x + 12,service_y,128,34,14,false) { a = .Account(0) }
+        if tab("Server playlists",x + 148,service_y,168,34,14,false) { a = .ServerLists(.Open) }
+        proxy_controls(p,mut a,x,y + 218,w)
+        option(mut a,x,y,w,IC_MINI,"Keep playing after close",enabled(p.lib.background),.Background)
+        option(mut a,x,y + 42,w,IC_TIMER,"Keep awake while playing",enabled(p.lib.awake),.Awake)
+        option(mut a,x,y + 84,w,IC_INFO,"Track notifications",enabled(p.lib.alerts),.Alerts)
+        if std.os.target() == .Windows {
+            text("Notifications require the tray icon. Enable playback after close.",x + 47,y + 133,14,DIM,w - 60)
+        }
+        return
+    }
+    option(mut a,x,y,w,IC_TIMER,"Sleep timer",if p.sleep_end > 0.0 { "Cancel timer" } else { "Start timer" },.Timer)
+    option(mut a,x,y + 42,w,IC_TIMER,"Timer length","${p.lib.timer} minutes",.Duration)
+    Desk.icon(IC_HISTORY,x + 12,y + 98,20,DIM)
+    Desk.caption("Scheduled pause",-1,x + 47,y + 88,w - 268,40,16,0,0,WHITE)
+    if button("Stop at…",IC_TIMER,x + w - 208,y + 88,148,false) { a = .StopAt }
+    Desk.box(x + 12,y + 141,w - 24,1,0,LINE)
+    option(mut a,x,y + 154,w,IC_SPEED,"Limit animation to 30 FPS",enabled(p.lib.battery),.Battery)
+    option(mut a,x,y + 196,w,IC_NOT_FOR_ME,"Excluded songs","View",.Go(.Blocked))
+    option(mut a,x,y + 238,w,IC_INFO,"Keyboard shortcuts","F1",.Go(.Keys))
+    option(mut a,x,y + 280,w,IC_LIBRARY_OUTLINE,"Music sources",if p.lib.demos { "Demos on" } else { "Demos off" },.Tab(13))
+}
+
+priv fn menu(p: Player, mut a: Action, id: u64) needs { Desk } {
+    let t = p.lib.songs[id]
+    let count = menu_count(p)
+    let h = 464 + count.to_i32() * 36
+    let x = Desk.width() / 2 - 180
+    let reveal = ease(dock_phase(p,p.menu_start))
+    let y = (Desk.height() - h) / 2 + ((1.0 - reveal) * 12.0 + 0.5).to_i32()
+    a = .Idle
+    Desk.box(0,0,Desk.width(),Desk.height(),0,(181.0 * reveal).to_u32())
+    Desk.box(x + 4,y + 7,352,h,20,0x00000025)
+    Desk.material(x,y,360,h,20,0x211c21ff,SHEET)
+    cover(p.lib,id,x + 20,y + 19,54)
+    Desk.motion_source(x + 20,y + 19,54)
+    title(t.title,x + 90,y + 24,19,WHITE,212)
+    text(t.artist,x + 90,y + 50,14,DIM,212)
+    if close_button(x + 360,y,34) || (Desk.click(0) && !hover(x,y,360,h)) { a = .Dismiss }
+    for i in 0..5 {
+        if icon_btn(if i < t.stars { IC_STAR_FULL } else { IC_STAR },x + 24 + i.to_i32() * 39,y + 92,22,RED) { a = .Rate(id,i + 1) }
+    }
+    if icon_btn(if t.pinned { IC_PIN } else { IC_PIN_OUTLINE },x + 259,y + 92,22,PINK) { a = .Pin(id) }
+    if like_button(p,id,x + 307,y + 92,22,RED) { a = .Like(id) }
+    let labels = ["Play next","Add to queue",if t.blocked { "Allow autoplay" } else { "Not for me" },"View album","View artist","New playlist",if t.explicit { "Remove explicit mark" } else { "Mark explicit" },if p.lib.followed.contains(t.artist) { "Unfollow artist" } else { "Follow artist" }]
+    let icons = [IC_PLAY_NEXT,IC_QUEUE,IC_NOT_FOR_ME,IC_DISC,IC_DISC,IC_PLUS,IC_INFO,IC_PIN]
+    let actions: Vec<Action> = [.Add(id,true),.Add(id,false),.Block(id),.Album(id),.Artist(id),.NewList,.Explicit(id),.Follow(id)]
+    for i in 0..(8 + count) {
+        let row = y + 136 + i.to_i32() * 36
+        let hot = hover(x + 10,row,340,36)
+        highlight(x + 10,row,340,36,9,hot)
+        if i < 8 {
+            Desk.icon(icons[i],x + 24,row + 8,20,DIM)
+            Desk.caption(labels[i],-1,x + 60,row,270,36,15,0,0,WHITE)
+            if hot && Desk.click(0) { a = actions[i] }
+        } else {
+            let list = p.lib.lists[i - 8 + p.menu_scroll.to_u64()]
+            Desk.icon(if list.songs.contains(id) { IC_CHECK } else { IC_PLUS },x + 24,row + 8,20,PINK)
+            Desk.caption(list.name,-1,x + 60,row,270,36,15,0,0,WHITE)
+            if hot && Desk.click(0) { a = .Include(i - 8 + p.menu_scroll.to_u64(),id) }
+        }
+    }
+    let foot = y + h - 40
+    Desk.box(x + 24,foot - 3,312,1,0,LINE)
+    let count_text = if t.plays == 1 { "Played once" } else { "Played ${t.plays} times" }
+    Desk.caption(count_text,-1,x + 24,foot,166,32,13,0,0,DIM)
+    if !t.genre.is_empty() {
+        let span = std.num.clamp(Desk.measure(t.genre,13),1,138)
+        let hot = hover(x + 328 - span,foot,span + 16,32)
+        Desk.caption(t.genre,-1,x + 336 - span,foot,span,32,13,1,-1,if hot { WHITE } else { PINK })
+        if hot && Desk.click(0) { a = .Genre(id) }
+    }
+}
+
+/// Shared secondary pages reserve the same inset and centerline for both actions.
+priv fn settings_header(mut a: Action, label: str, action: str, icon: i32, command: Action, x: i32, y: i32, w: i32) needs { Desk } {
+    let cy = y + 27
+    let right = x + w - 9
+    let inset = if action.is_empty() { 0 } else { 124 }
+    Desk.system_text(label,x + 12,cy,18,1,WHITE,w - 21 - inset)
+    if action.is_empty() { return }
+    let hot = hover(right - 108,cy - 16,108,32)
+    surface(right - 108,cy - 16,108,32,16,PANEL,HOVER,BUTTON,hot)
+    Desk.caption(action,icon,right - 108,cy - 16,108,32,13,1,1,WHITE)
+    if hot && Desk.click(0) { a = command }
+}

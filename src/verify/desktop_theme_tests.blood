@@ -1,0 +1,178 @@
+namespace eargasm
+
+test "appearance cycles only through the supported styles" {
+    let choice: u64 = 0
+    for i in 0..6 {
+        assert choice == i
+        choice = next_palette(choice)
+    }
+    assert choice == 0 && next_palette(std.u64.MAX) == 0
+}
+
+test "legacy appearance preferences migrate without losing the library" {
+    provide { std.sys.MemFs } {
+        let path = "/profile/library.json"
+        std.sys.Fs.make_dir_all("/profile")?
+        let revision = Revision {}
+        for i in 0..10 {
+            let l = initial()
+            l.palette = i
+            l.songs[0].liked = true
+            let raw = std.json.encode(l)
+            std.sys.write_text(path,raw)?
+            let result = restore(path,mut revision)
+            if i == 9 { assert result.is_none()
+                continue }
+            let .Some(saved) = result else { assert false
+                return }
+            assert saved.palette == (if i < 6 { i } else if i == 7 { 1 } else { 0 })
+            assert saved.songs[0].liked && saved.queue == l.queue
+            assert std.sys.Fs.read_text(path)? == raw
+            assert save(path,saved,mut revision)
+        }
+    }
+}
+
+test "every component round trips and preset switches preserve the chosen color" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { lib: initial() }
+        for i in 0..3 {
+            for c in 0..256 {
+                let previous = p.lib.accent_rgb
+                p.lib.accent_rgb = replace_component(previous,i,c)
+                assert draft_rgb(accent_draft(p.lib.accent_rgb)) == p.lib.accent_rgb
+                for j in 0..3 {
+                    assert component(p.lib.accent_rgb,j) == (if i == j { c } else { component(previous,j) })
+                }
+            }
+        }
+        assert accent_hex(p.lib.accent_rgb) == "#FFFFFF"
+        dispatch(mut p,.Tab(11))
+        dispatch(mut p,.Tint(accent_draft(0xff01ff),.None))
+        dispatch(mut p,.ApplyAccent)
+        assert p.settings_tab == 14 && p.lib.custom_accent && p.lib.palette == 0
+        dispatch(mut p,.Palette)
+        assert !p.lib.custom_accent && p.lib.palette == 0
+        dispatch(mut p,.Tab(11))
+        dispatch(mut p,.ApplyAccent)
+        assert accent_hex(p.lib.accent_rgb) == "#FF01FF" && valid(p.lib)
+        let saved = std.json.decode<Library>(std.json.encode(p.lib))?
+        assert saved.custom_accent && saved.accent_rgb == 0xff01ff
+        p.lib.accent_rgb = 0x1000000
+        assert !valid(p.lib)
+    }
+}
+
+test "native navigation discards account fields without mutating library preferences" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { lib: initial() }
+        for i in 0..4 { p.accounts.status.push(AccountStatus {}) }
+        dispatch(mut p,.Account(0))
+        dispatch(mut p,.Account(7))
+        account_edit(mut p.accounts,"draft",false,false)
+        assert p.accounts.secret == "draft"
+        dispatch(mut p,.Go(.Home))
+        assert !p.accounts.open && p.accounts.secret.is_empty() && p.accounts.status.len() == 4
+    }
+}
+
+test "theme previews leave the preset and saved accent intact until applied" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { lib: initial() }
+        let original = p.lib.accent_rgb
+        for i in 0..6 {
+            dispatch(mut p,.Theme(i))
+            dispatch(mut p,.Tab(11))
+            dispatch(mut p,.Tint(accent_draft(0x10ffff),.Some(.Field)))
+            assert p.lib.palette == i && !p.lib.custom_accent && p.lib.accent_rgb == original
+            dispatch(mut p,.Tab(14))
+            assert p.accent_draft.is_none() && p.accent_drag.is_none()
+            dispatch(mut p,.ApplyAccent)
+            assert p.lib.palette == i && !p.lib.custom_accent && p.lib.accent_rgb == original
+        }
+        dispatch(mut p,.Theme(6))
+        assert p.lib.palette == 5
+    }
+}
+
+test "accent picker covers the hue circle and achromatic edges" {
+    let colors: Vec<u64> = [0xff0000,0xffff00,0x00ff00,0x00ffff,0x0000ff,0xff00ff,0xff0000]
+    for i in 0..7 {
+        let draft = AccentDraft { hue: i.to_f32(), saturation: 1.0, value: 1.0 }
+        assert draft_rgb(draft) == colors[i]
+        draft.saturation = 0.0
+        assert draft_rgb(draft) == 0xffffff
+        draft.value = 0.0
+        assert draft_rgb(draft) == 0
+    }
+    for i in 0..256 {
+        let rgb = i * 0x010101
+        assert draft_rgb(accent_draft(rgb)) == rgb
+    }
+}
+
+test "accent drag stays on its control beyond the color field" {
+    let black = pick_accent(accent_draft(0xff0000),.Field,440,290,400)
+    assert draft_rgb(black) == 0
+    let green = pick_accent(black,.Hue,100,10,300)
+    assert draft_rgb(green) == 0 && green.hue == 2.0
+    assert draft_rgb(pick_accent(green,.Field,440,-5,400)) == 0x00ff00
+    assert draft_rgb(pick_accent(green,.Field,-10,-20,400)) == 0xffffff
+    assert preview_accent(0) == 0x949494 && preview_accent(0xffffff) == 0xffffff
+}
+
+test "color previews leave pending saves intact and commit only on Apply" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { lib:initial(),page:.Settings,settings_tab:11 }
+        let draft = accent_draft(0x10ffff)
+        for pending in [false,true] {
+            p.dirty = pending
+            dispatch(mut p,.Tint(draft,.Some(.Field)))
+            assert p.dirty == pending && p.accent_drag.is_some()
+            dispatch(mut p,.Tint(draft,.None))
+            assert p.dirty == pending && p.accent_drag.is_none()
+        }
+        p.dirty = false
+        dispatch(mut p,.ApplyAccent)
+        assert p.dirty && p.lib.accent_rgb == 0x10ffff && p.lib.custom_accent
+    }
+}
+
+test "collapsed picker surfaces skip rendering and retain the draft" {
+    provide { Desk } {
+        let p = Player { lib:initial() }
+        let a: Action = .Idle
+        let draft = accent_draft(0xbe1234)
+        for span in [-1i32,0] {
+            spectrum(0,0,span + 1,18)
+            color_panel(p,mut a,0,0,300 + span)
+            assert a is .Idle
+            assert draft_rgb(pick_accent(draft,.Field,12,24,span)) == 0xbe1234
+            assert draft_rgb(pick_accent(draft,.Hue,12,24,span)) == 0xbe1234
+        }
+    }
+}
+
+test "adaptive theme and independent glass settings survive restore and navigation" {
+    provide { Desk, std.sys.MemFs } {
+        let legacy = std.json.decode<Library>("{\"palette\":5}")?
+        assert legacy.palette == ALBUM_COLOR && legacy.glass && legacy.transparency == 50 && legacy.blur == 50
+        let p = Player { lib:initial(),page:.Settings }
+        dispatch(mut p,.Theme(5))
+        dispatch(mut p,.Tab(16))
+        dispatch(mut p,.GlassLevels(0,101))
+        assert p.dirty && p.lib.transparency == 0 && p.lib.blur == 100
+        dispatch(mut p,.Glass)
+        dispatch(mut p,.Back)
+        assert p.settings_tab == 1
+        let saved = std.json.decode<Library>(std.json.encode(p.lib))?
+        assert valid(saved) && saved.palette == ALBUM_COLOR && !saved.glass && saved.transparency == 0 && saved.blur == 100
+        dispatch(mut p,.GlassLevels(101,12))
+        assert p.lib.transparency == 100 && p.lib.blur == 12
+        p.lib.blur = 101
+        assert !valid(p.lib)
+        p.lib.blur = 12
+        p.lib.transparency = 101
+        assert !valid(p.lib)
+    }
+}

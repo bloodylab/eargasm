@@ -1,0 +1,102 @@
+namespace eargasm
+
+priv fn legacy_unheard(value: std.json.Cursor) -> Option<str> {
+    if (value.as_str() ?? "") == "Any" { return .Some("") }
+    if (value.as_str() ?? "") == "Never" { return .Some("never") }
+    let fields = value
+    let .Some(field) = fields.next_field() ?? return .None else { return .None }
+    if (std.text.from_utf8_slice(field.key_raw) ?? "") != "Days" { return .None }
+    let days = field.value.as_u64() ?? return .None
+    if days > 65535 || (fields.next_field() ?? return .None).is_some() { return .None }
+    .Some("unheard:$days")
+}
+
+priv fn legacy_order(value: str) -> Option<str> {
+    match value {
+        "Title" => .Some("title"),
+        "Added" => .Some("added"),
+        "MostPlayed" => .Some("plays"),
+        "LastHeard" => .Some("heard"),
+        "LongestUnheard" => .Some("unheard"),
+        "Stars" => .Some("stars"),
+        "Newest" => .Some("newest"),
+        "Chance" => .Some("random"),
+        _ => .None,
+    }
+}
+
+/// Inspect every key so a newer constraint cannot silently disappear.
+priv fn legacy_rule(source: std.json.Cursor) -> Option<str> {
+    let fields = source
+    let seen: Set<str> = Set.new()
+    let clauses: Vec<str> = []
+    let order = "title"
+    let bounds: Map<str,u64> = Map.new()
+    loop {
+        let .Some(field) = fields.next_field() ?? return .None else { break }
+        let key = std.text.from_utf8_slice(field.key_raw) ?? return .None
+        if !seen.insert(key.clone()) { return .None }
+        let value = field.value
+        let absent = (value.kind() ?? return .None) == .Null
+        match key {
+            "artist" | "genre" | "album" | "title" => {
+                if absent { continue }
+                let words = value.as_str() ?? return .None
+                if words.len() > 255 || words.contains(":") || words.contains("\0") { return .None }
+                for word in std.text.split_whitespace(words) { clauses.push("$key:$word") }
+            },
+            "liked" => { if value.as_bool() ?? return .None { clauses.push("liked") } },
+            "any" => { if value.as_bool() ?? return .None { clauses.push("any") } },
+            "unheard" => {
+                let mode = legacy_unheard(value) ?? return .None
+                if !mode.is_empty() { clauses.push(move mode) }
+            },
+            "order" => order = legacy_order(value.as_str() ?? return .None) ?? return .None,
+            "source" => {
+                if absent { continue }
+                let kind = value.as_str() ?? return .None
+                if kind != "Local" && kind != "Jellyfin" && kind != "Subsonic" { return .None }
+                clauses.push("source:${std.text.lower(kind)}")
+            },
+            "from_year" | "to_year" | "shortest" | "longest" | "plays_least" | "plays_most" | "added" | "stars" | "most" => {
+                if absent { continue }
+                let n = value.as_u64() ?? return .None
+                if (key == "from_year" || key == "to_year") && (n == 0 || n > 65535) { return .None }
+                if (key == "added" || key == "most") && n > 65535 { return .None }
+                if n > 1000000000 { return .None }
+                let _ = bounds.insert(key.clone(),n)
+            },
+            _ => return .None,
+        }
+    }
+    // A reversed upper bound is ignored, independent of JSON key order.
+    if bounds.lookup("from_year") is .Some(n) { clauses.push("since:$n") }
+    if bounds.lookup("to_year") is .Some(n) && n >= (bounds.lookup("from_year") ?? 0) { clauses.push("until:$n") }
+    if bounds.lookup("shortest") is .Some(n) { clauses.push("shortest:$n") }
+    if bounds.lookup("longest") is .Some(n) && n >= (bounds.lookup("shortest") ?? 0) { clauses.push("longest:$n") }
+    if bounds.lookup("plays_least") is .Some(n) { clauses.push("plays:$n") }
+    if bounds.lookup("plays_most") is .Some(n) && n >= (bounds.lookup("plays_least") ?? 0) { clauses.push("maxplays:$n") }
+    if bounds.lookup("added") is .Some(n) { clauses.push("added:$n") }
+    if bounds.lookup("stars") is .Some(n) { clauses.push("stars:$n") }
+    if bounds.lookup("most") is .Some(n) { clauses.push("limit:$n") }
+    clauses.push("order:$order")
+    let rule = std.text.join(clauses," ")
+    if !valid_rule(rule) { return .None }
+    .Some(move rule)
+}
+
+priv fn legacy_duration(row: std.json.Cursor) -> u64 {
+    let seconds = row.f64_or("seconds",0.0) ?? 0.0
+    if seconds > 0.0 && seconds <= 864000.0 { return seconds.to_u64() }
+    let clock = row.str_or("duration","") ?? return 0
+    let parts = clock.split(":")
+    if parts.len() < 2 || parts.len() > 3 { return 0 }
+    let total: u64 = 0
+    for i in 0..parts.len() {
+        let n = std.num.parse_u64(parts[i]) ?? return 0
+        if n > 864000 || (i > 0 && n >= 60) { return 0 }
+        total = total * 60 + n
+        if total > 864000 { return 0 }
+    }
+    total
+}

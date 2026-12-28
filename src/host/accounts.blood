@@ -1,0 +1,211 @@
+namespace eargasm
+
+priv shareable extern service Vault {
+    fn session(kind: u64, write: i32, data: [u8], mut out: [u8]) -> u64 = "eg_account_session"
+    fn keychain(op: i32, name: [u8], data: [u8], mut out: [u8]) -> u64 = "eg_account_keychain"
+}
+
+@derive(std.Json)
+priv struct Account {
+    kind: u64
+    address: str
+    secret: str
+}
+
+priv struct AccountStatus {
+    address: str = ""
+    environment: bool = false
+    saved: bool = false
+    enabled: bool = false
+}
+
+priv struct Accounts {
+    open: bool = false
+    kind: u64 = 0
+    status: Vec<AccountStatus> = []
+    address: str = ""
+    secret: str = ""
+    focus_key: bool = false
+    remember: bool = false
+    pending: u64 = 0
+    confirm: bool = false
+    message: str = ""
+}
+
+priv fn account_token_name(kind: u64) -> str {
+    ["EARGASM_JELLYFIN_TOKEN","EARGASM_SUBSONIC_KEY","EARGASM_LISTENBRAINZ_TOKEN","EARGASM_CIDER_TOKEN"][kind].clone()
+}
+
+priv fn account_override(kind: u64) -> Option<Account> needs { std.sys.Env } {
+    let name = ["EARGASM_JELLYFIN","EARGASM_SUBSONIC","","EARGASM_CIDER_PORT"][kind]
+    let base: Option<str> = if kind == 2 { .None } else { std.sys.Env.var(name) }
+    let key = std.sys.Env.var(account_token_name(kind))
+    // Even an incomplete override shadows the entire saved pair.
+    if base.is_none() && key.is_none() { return .None }
+    .Some(Account { kind, address: base ?? "", secret: key ?? "" })
+}
+
+priv fn valid_port(s: str) -> bool {
+    if s.is_empty() || s.len() > 5 || s.starts_with("0") { return false }
+    for c in s.chars() { if c < 48 || c > 57 { return false } }
+    (std.num.parse_u64(s) ?? return false) <= 65535
+}
+
+priv fn account_address(kind: u64, s: str) -> bool {
+    if kind == 2 { return s.is_empty() }
+    if kind == 3 { return valid_port(s) }
+    if kind > 1 || s.len() > 1024 || !valid_server(s) { return false }
+    let parts = s.split("://")
+    if parts.len() != 2 { return false }
+    let components = parts[1].split("/")
+    let authority = components[0]
+    let endpoint = if authority.ends_with("]") || !authority.contains(":") { "$authority:443" } else { authority.clone() }
+    if !valid_proxy("https://$endpoint") { return false }
+    for i in 1..components.len() {
+        let part = components[i]
+        if part == "." || part == ".." || (part.is_empty() && i + 1 < components.len()) { return false }
+        for c in part.chars() {
+            if !(c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 ||
+                c == 45 || c == 46 || c == 95 || c == 126) { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_account(a: Account) -> bool {
+    if !account_address(a.kind,a.address) { return false }
+    if a.kind == 2 { return listen_token(a.secret) }
+    if a.secret.is_empty() { return a.kind == 3 }
+    if a.secret.len() > 2048 { return false }
+    for c in a.secret.chars() { if c < 33 || c > 126 { return false } }
+    true
+}
+
+priv fn decode_account(kind: u64, value: str) -> Option<Account> {
+    let record = std.json.decode<Account>(value) ?? return .None
+    if record.kind != kind || !valid_account(record) { return .None }
+    .Some(move record)
+}
+
+priv fn publish_account(kind: u64, data: str) needs { Vault } {
+    let buf: Vec<u8> = []
+    let _ = Vault.session(kind,1,data,mut buf.items.slice_mut(0,0))
+}
+
+priv fn session_record(kind: u64) -> Option<str> needs { Vault } {
+    let buf: Vec<u8> = Vec.filled(8192,0)
+    let n = Vault.session(kind,0,"",mut buf.items.slice_mut(0,buf.len()))
+    if n == 0 { return .None }
+    .Some(std.text.from_utf8_slice(buf[0..n]) ?? return .None)
+}
+
+priv fn active_account(kind: u64) -> Option<Account> needs { std.sys.Env } {
+    if kind > 3 { return .None }
+    if account_override(kind) is .Some(record) {
+        if !valid_account(record) { return .None }
+        return .Some(move record)
+    }
+    decode_account(kind,std.sys.Env.var("=eargasm/account/$kind") ?? return .None)
+}
+
+/// The reserved lookup contains '=' and cannot be supplied by an OS variable.
+/// Never expose session credentials in environment enumeration or subprocesses.
+priv layer AccountEnv: std.sys.Env needs { std.sys.Env, Vault } {
+    fn var(name: str) -> Option<str> {
+        if name.starts_with("=eargasm/account/") {
+            for i in 0..4 {
+                if name == "=eargasm/account/$i" {
+                    return session_record(i)
+                }
+            }
+            return .None
+        }
+        std.sys.Env.var(name)
+    }
+    fn var_bytes(name: str) -> Option<std.bytes.Bytes> { std.sys.Env.var_bytes(name) }
+    fn vars_bytes() -> Vec<std.sys.EnvEntryBytes> { std.sys.Env.vars_bytes() }
+    fn arg(i: u64) -> Option<str> { std.sys.Env.arg(i) }
+    fn arg0_bytes() -> Option<std.bytes.Bytes> { std.sys.Env.arg0_bytes() }
+    fn arg_bytes(i: u64) -> Option<std.bytes.Bytes> { std.sys.Env.arg_bytes(i) }
+    fn hostname() -> str fails { std.sys.IoError } { std.sys.Env.hostname()? }
+}
+
+/// Keep proxy and certificate settings. Remove all unrelated account keys
+/// and inject only the selected token for curl's variable expansion.
+priv fn account_environment(mut cmd: std.sys.Command, kind: u64, secret: str) needs { std.sys.Env } {
+    let entries: Vec<str> = []
+    for entry in std.sys.Env.vars_bytes() {
+        let name = entry.key.to_str() ?? continue
+        if name.is_empty() || name.lower().starts_with("eargasm_") { continue }
+        let value = entry.value.to_str() ?? continue
+        entries.push("$name=$value")
+    }
+    if !secret.is_empty() { entries.push("${account_token_name(kind)}=$secret") }
+    cmd.env = .Some(move entries)
+}
+
+priv fn authenticated(move cmd: std.sys.Command, server: Server, base: str) -> Option<std.sys.Command> needs { std.sys.Env } {
+    if server != .Jellyfin && server != .Subsonic { return .None }
+    let kind: u64 = if server == .Jellyfin { 0 } else { 1 }
+    let record = active_account(kind) ?? return .None
+    if record.address != base { return .None }
+    account_environment(mut cmd,kind,record.secret)
+    .Some(move cmd)
+}
+
+priv fn account_path(kind: u64) -> str needs { std.sys.Env } {
+    std.path.join(std.path.parent(state_path()) ?? ".","account-$kind")
+}
+
+priv fn account_file(path: str, value: str) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? return false) ?? return false
+    match try std.sys.Fs.lstat(path) {
+        .Ok(meta) => if meta.kind != .File { return false },
+        .Err(err) => if err.kind != .NotFound { return false }
+    }
+    let file = std.sys.AtomicFile.create(path,0o600) ?? return false
+    std.sys.AtomicFile.write_all(file,value) ?? {
+        std.sys.AtomicFile.abort(move file)
+        return false
+    }
+    (try std.sys.AtomicFile.commit(move file)).is_ok()
+}
+
+priv fn read_account_file(path: str) -> Option<str> needs { std.sys.Fs } {
+    let meta = std.sys.Fs.stat(path) ?? return .None
+    if meta.kind != .File || (std.os.target() != .Windows && (meta.mode & 0o077) != 0) { return .None }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path,8192) ?? return .None
+    .Some(bytes.to_str() ?? return .None)
+}
+
+priv fn keychain_record(path: str, op: i32, data: str) -> Option<str> needs { Vault } {
+    let name = std.enc.hex_32(std.hash.blake3(path))
+    let buf: Vec<u8> = Vec.filled(8192,0)
+    let n = Vault.keychain(op,name,data,mut buf.items.slice_mut(0,buf.len()))
+    if n == 0 { return .None }
+    if op != 0 { return .Some("") }
+    .Some(std.text.from_utf8_slice(buf[0..n]) ?? return .None)
+}
+
+priv fn stored_account(kind: u64, path: str) -> Option<Account> needs { Vault, std.sys.Fs } {
+    let data = read_account_file(path) ?? return .None
+    if std.os.target() != .Linux {
+        if data != "System vault" { return .None }
+        return decode_account(kind,keychain_record(path,0,"") ?? return .None)
+    }
+    decode_account(kind,data)
+}
+
+priv fn persist_account(path: str, data: str) -> bool needs { Vault, std.sys.Fs } {
+    if std.os.target() == .Linux { return account_file(path,data) }
+    let exists = std.sys.Fs.exists(path) ?? return false
+    if !account_file(path,"System vault") { return false }
+    if keychain_record(path,1,data).is_some() { return true }
+    if !exists { std.sys.Fs.remove(path) ?? return false }
+    false
+}
+
+priv fn forget_account(path: str) -> bool needs { Vault, std.sys.Fs } {
+    if std.os.target() != .Linux && keychain_record(path,2,"").is_none() { return false }
+    (try std.sys.Fs.remove(path)).is_ok()
+}

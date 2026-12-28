@@ -1,0 +1,48 @@
+namespace eargasm
+
+@derive(Copy)
+priv enum LocalMatch { Unseen, Unique(u64), Ambiguous }
+
+priv fn match_label(value: str) -> str {
+    std.text.lower(std.text.join(std.text.split_whitespace(value)," "))
+}
+
+// Keep punctuation, credits and version labels. Prefix the artist length so
+// separators in either field cannot turn two different pairs into one key.
+priv fn song_key(artist: str, title: str) -> Option<str> {
+    let name = match_label(artist)
+    if name.is_empty() || name == "local files" || name == "unknown artist" { return .None }
+    let label = match_label(title)
+    if label.is_empty() { return .None }
+    .Some("${name.len()}:$name$label")
+}
+
+/// Compute once when results or library metadata change. Charts may omit
+/// albums and the catalog's third run isn't reliably an album, so neither
+/// can safely break ties. Index only the requested songs.
+priv fn local_matches(l: Library, rows: Vec<Remote>) -> Map<u64,u64> {
+    let wanted: Map<str,LocalMatch> = Map.new()
+    let keys: Map<u64,str> = Map.new()
+    let matches: Map<u64,u64> = Map.new()
+    for i in 0..rows.len() {
+        let row = rows[i]
+        if row.server != .Catalog && row.server != .Chart { continue }
+        let key = song_key(row.artist,row.title) ?? continue
+        wanted.insert(key.clone(),.Unseen)
+        keys.insert(i,move key)
+    }
+    if wanted.is_empty() { return matches }
+    for id in 0..l.songs.len() {
+        let song = l.songs[id]
+        if song.missing || song.path.is_empty() { continue }
+        let key = song_key(song.artist,song.title) ?? continue
+        let state = wanted.get(key) ?? continue
+        if state is .Unseen { wanted.insert(move key,.Unique(id)) }
+        else { wanted.insert(move key,.Ambiguous) }
+    }
+    for i in keys.keys_view() {
+        let key = keys.get_view(i) ?? continue
+        if wanted.lookup(key) is .Some(.Unique(id)) { matches.insert(i,id) }
+    }
+    matches
+}

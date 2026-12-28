@@ -1,0 +1,69 @@
+namespace eargasm
+
+test "proxy strict endpoints" {
+    for s in ["system","direct","http://localhost:80","https://proxy.test:65535","socks5://127.0.0.1:1080","socks5h://[::1]:9050"] {
+        assert valid_proxy(s)
+    }
+    for s in ["","ftp://host:20","http://host","http://:80","http://a:0","http://a:65536","http://a:-1","http://a:01","http://user:pass@host:80","http://user@host:80","http://a:80/","http://a:80?","http://a:80#","http://a:80\n","http://a..b:8","http://-test:9","http://999.1.2.3:8","http://127.1:80","http://[xyz]:80","http://host:80 --config"] {
+        assert !valid_proxy(s)
+    }
+}
+
+test "proxy storage" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("proxy")?
+        defer { let _ = try std.r#test.TempDir.close(move tmp) }
+        let path = std.path.join(tmp.path(),"proxy")
+        assert read_proxy(path) == "system"
+        assert write_proxy(path,"http://host:8888")
+        assert !write_proxy(path,"http://a:b@host:8888")
+        assert read_proxy(path) == "http://host:8888"
+        assert write_proxy(path,"direct")
+        assert read_proxy(path) == "direct"
+        if !(std.os.target() is .Windows) {
+            assert (std.sys.Fs.stat(path)?.mode & 0o777) == 0o600
+        }
+        std.sys.write_text(path,"http://bad:secret@host:80")?
+        assert read_proxy(path) == "system"
+    }
+}
+
+test "proxy loopback overrides all modes" {
+    for base in ["http://localhost:9000","https://LOCALHOST./test","https://127.1","https://127.22.1.9","https://[::1]","https://[::ffff:127.0.0.1]"] {
+        for value in ["system","direct","socks5h://proxy.test:1080"] {
+            let cmd = request(.Jellyfin,base,"Items","")
+            route_proxy(mut cmd,base,value)
+            assert cmd.args.contains("*") && !cmd.args.contains("--proxy")
+        }
+    }
+    let cmd = listen_request()
+    route_proxy(mut cmd,"https://localhost.example","system")
+    assert !cmd.args.contains("--noproxy")
+    route_proxy(mut cmd,"https://127.example","http://host:8080")
+    assert cmd.args.contains("--proxy") && cmd.args.contains("http://host:8080") && cmd.args.contains("")
+}
+
+test "proxy public destinations respect explicit mode" {
+    let cmd = listen_request()
+    route_proxy(mut cmd,"","direct")
+    assert cmd.args.contains("--noproxy") && cmd.args.contains("*")
+    assert !proxy_loopback("https://[2001:db8::1]:8080")
+    assert !proxy_loopback("https://remote.test/path/localhost")
+    assert !proxy_loopback("https://127.0.0.1.example:8080")
+    let remote = request(.Subsonic,"https://library.test","search","")
+    route_proxy(mut remote,"https://library.test","socks5h://localhost:1080")
+    assert remote.args.contains("--expand-url") && remote.args.contains("socks5h://localhost:1080")
+}
+
+test "proxy worker sees saved profile on next command" {
+    provide { std.sys.Host } {
+        provide { std.sys.MemFs } {
+            assert load_proxy() == "system"
+            assert save_proxy("https://proxy.test:8080")
+            let cmd = routed(listen_request(),"")
+            assert cmd.args.contains("https://proxy.test:8080")
+            assert save_proxy("direct")
+            assert routed(listen_request(),"").args.contains("*")
+        }
+    }
+}

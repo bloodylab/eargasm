@@ -1,0 +1,460 @@
+namespace eargasm
+
+@derive(Copy, Eq)
+pub enum Page {
+    Home, Search, Library, Discover, Liked, History, Pinned, Playlist, Settings, Playing, Keys, Album, Artist, Top, Unplayed, Rated, Blocked, Genre, Stats, Followed
+}
+
+@derive(Copy)
+pub enum AccentDrag { Hue, Field }
+
+pub struct Player {
+    accounts: Accounts = Accounts {}
+    server_lists: ServerLists = ServerLists {}
+    lib: Library
+    phase: f32 = 0.1
+    frame_time: f64 = 0.0
+    heart_track: Option<u64> = .None
+    heart_start: f64 = 0.0
+    volume_focus: f32 = 0.0
+    volume_drag: bool = false
+    play_glyph: bool = false
+    play_changed: f64 = -1.0
+    menu_start: f64 = -1.0
+    drag_gap: f32 = 0.0
+    wave_phase: f32 = 0.60
+    wave_level: f32 = 0.0
+    playhead: Playhead = Playhead {}
+    upcoming: u64 = 0
+    video_for: Option<u64> = .None
+    video_deadline: f64 = 0.0
+    video_file: str = ""
+    page: Page = .Home
+    visits: Vec<Visit> = []
+    filter: str = ""
+    album_art: Option<u64> = .None
+    query: str = ""
+    visible: Vec<u64> = []
+    category: u64 = 0
+    tiles: Vec<u64> = []
+    showcase: Showcase = Showcase {}
+    expanded: Option<u64> = .None
+    order: u64 = 0
+    list: u64 = 0
+    scroll: i32 = 0
+    scroll_pending: i32 = 0
+    side_scroll: i32 = 0
+    panel: u64 = 1
+    editing: bool = false
+    naming: bool = false
+    quitting: bool = false
+    binding: Option<u64> = .None
+    key_page: u64 = 0
+    quick: bool = false
+    edit_mode: u64 = 0
+    seed: Option<u64> = .None
+    rail_scroll: i32 = 0
+    menu_scroll: i32 = 0
+    section: str = ""
+    source: Option<u64> = .None
+    column_drag: Option<u64> = .None
+    today: u64 = 0
+    marked: Option<u64> = .None
+    mark_end: u64 = 0
+    last_input: f64 = 0.0
+    eq_band: u64 = 4
+    eq_drag: bool = false
+    eq_compare: bool = false
+    settings_tab: u64 = 0
+    accent_draft: Option<AccentDraft> = .None
+    accent_drag: Option<AccentDrag> = .None
+    outputs: Vec<Sink> = []
+    output_page: u64 = 0
+    reverse: bool = false
+    menu: Option<u64> = .None
+    drag: Option<u64> = .None
+    drag_handle: bool = false
+    drag_count: u64 = 0
+    drag_moved: bool = false
+    drag_y: i32 = 0
+    drag_offset: i32 = 0
+    drag_tick: f64 = 0.0
+    mini: bool = false
+    loaded: bool = false
+    listened_ms: u64 = 0
+    listens: Listens = Listens {}
+    server_heard: bool = false
+    tick_ms: u64 = 0
+    span: u64 = 7
+    calendar_day: u64 = 0
+    counted: bool = false
+    playing: bool = false
+    scrub: Option<f32> = .None
+    elapsed: f32 = 0.0
+    seeks: u64 = 0
+    length: f32 = 0.0
+    peak: f32 = 0.0
+    handoff: Handoff = Handoff {}
+    analysis: Map<u64,Analysis> = Map.new()
+    sleep_end: f64 = 0.0
+    lyrics: Vec<Line> = []
+    lyric_request: str = ""
+    lyric_dir: str = ""
+    plain_lyrics: bool = false
+    lyric_scroll: i32 = 0
+    notice: Notice = Notice {}
+    dirty: bool = false
+    paths: Map<str,u64> = Map.new()
+    watch_at: f64 = 0.0
+    pending: Vec<Job> = []
+    lookup: Lookup = Lookup {}
+    scanning: bool = false
+    saving: Vec<str> = []
+    cider_pending: u64 = 0
+    server_reports: u64 = 0
+    remote: Vec<Remote> = []
+    local_hits: Map<u64,u64> = Map.new()
+    market: str = "us"
+    stage_picker: bool = false
+    market_picker: bool = false
+    market_filter: str = ""
+    market_scroll: i32 = 0
+    provider: Server = .Catalog
+    offset: u64 = 0
+    cider_enabled: bool = false
+    connected: bool = false
+    proxy: str = "system"
+    pending_proxy: str = ""
+    server_query: str = ""
+    server_ticket: u64 = 0
+    queue_ticket: u64 = 0
+    parent: CatalogParent = CatalogParent {}
+    shows: Vec<Remote> = []
+    show_scroll: i32 = 0
+    artist_index: u64 = 0
+    news: News = News {}
+    show_index: u64 = 0
+    show_query: str = ""
+}
+
+priv fn matches(t: Track, term: str) -> bool {
+    term.is_empty() || std.text.lower(t.title).contains(term) || std.text.lower(t.artist).contains(term) ||
+        std.text.lower(t.album).contains(term) || std.text.lower(t.genre).contains(term) || t.year.contains(term)
+}
+
+priv fn rows(l: Library, page: Page, filter: str, query: str, list: u64, order: u64) -> Vec<u64> {
+    ordered_rows(l,page,filter,query,list,order,0)
+}
+
+priv fn ordered_rows(l: Library, page: Page, filter: str, query: str, list: u64, order: u64, today: u64) -> Vec<u64> {
+    let ids: Vec<u64> = []
+    let term = std.text.lower(query.trim())
+    if page == .Home && order == 0 {
+        // Stable partition keeps both groups in import order and leaves
+        // the library indices and the live queue untouched.
+        for i in 0..l.songs.len() {
+            if l.songs[i].pinned { ids.push(i) }
+        }
+        for i in 0..l.songs.len() {
+            if !l.songs[i].pinned { ids.push(i) }
+        }
+    } else if page == .History {
+        for i in 0..l.history.len() { ids.push(l.history[l.history.len() - 1 - i]) }
+    } else if page == .Playlist && list < l.lists.len() {
+        ids = list_rows(l,list,today)
+    } else {
+        for i in 0..l.songs.len() {
+            let t = l.songs[i]
+            let show = match page {
+                .Liked => t.liked,
+                .Followed => l.followed.contains(t.artist),
+                .Pinned => t.pinned,
+                .Album => t.album == filter,
+                .Artist => t.artist == filter,
+                .Genre => t.genre == filter,
+                .Search => matches(t, term),
+                .Top => t.plays > 0 && !t.blocked,
+                .Unplayed => t.plays == 0 && !t.blocked,
+                .Rated => t.stars >= 4 && !t.blocked,
+                .Blocked => t.blocked,
+                .Discover => !t.blocked,
+                _ => true,
+            }
+            if show { ids.push(i) }
+        }
+    }
+    if order != 0 || page == .Top {
+        ids.sort_by { a, b =>
+            let x = l.songs[a]
+            let y = l.songs[b]
+            if order == 1 { std.text.cmp(x.title, y.title) }
+            else if order == 2 { std.text.cmp(x.artist, y.artist) }
+            else if order == 3 { std.text.cmp(x.album, y.album) }
+            else if order == 8 { std.text.cmp(x.genre,y.genre) }
+            else if order == 9 { std.text.cmp(y.year,x.year) }
+            else if metric(x,order) > metric(y,order) { .Less } else if metric(x,order) < metric(y,order) { .Greater } else { .Equal }
+        }
+    }
+    ids
+}
+
+/// Changing column order only affects song rows. Keep the browsing
+/// shelves and their scroll anchor stable when sorting below them.
+priv fn refresh_order(mut p: Player) {
+    if p.page != .Discover && p.page != .Artist {
+        refresh(mut p)
+        return
+    }
+    p.scroll_pending = 0
+    p.visible = ordered_rows(p.lib,p.page,p.filter,p.query,p.list,p.order,p.today)
+    if p.reverse { p.visible.reverse() }
+}
+
+priv fn refresh(mut p: Player) {
+    p.scroll_pending = 0
+    if p.page == .Library && p.category != 0 {
+        p.tiles = collection_tiles(p.lib,p.category)
+        if p.expanded is .Some(i) && i >= p.tiles.len() { p.expanded = .None }
+        p.visible = if p.expanded is .Some(index) { collection_songs(p.lib,p.category,p.tiles[index],p.today) } else { [] }
+        return
+    }
+    p.visible = ordered_rows(p.lib, p.page, p.filter, p.query, p.list, p.order,p.today)
+    if p.reverse { p.visible.reverse() }
+    if p.page == .Discover { p.showcase = discover_showcase(p.lib) }
+    if p.page == .Artist { p.showcase = artist_showcase(p.lib,p.visible) }
+    p.scroll = 0
+}
+
+priv fn enter_page(mut p: Player, page: Page) {
+    if p.accounts.open { close_accounts(mut p) }
+    if p.server_lists.open {
+        p.server_lists.open = false
+        p.server_lists.selecting = false
+        p.server_lists.draft = .None
+    }
+    reset_lookup(mut p)
+    p.outputs.clear()
+    p.accent_draft = .None
+    p.accent_drag = .None
+    if page != .Search { p.query = "" }
+    p.stage_picker = false
+    p.page = page
+    p.binding = .None
+    p.remote.clear()
+    p.server_query = ""
+    p.category = 0
+    p.tiles.clear()
+    p.expanded = .None
+    p.order = 0
+    p.reverse = false
+    p.edit_mode = 0
+    p.seed = .None
+    p.editing = !p.mini && page == .Search
+    p.naming = false
+    p.menu = .None
+    refresh(mut p)
+}
+
+priv struct Notice {
+    message: str = ""
+    icon: i32 = IC_INFO
+    width: i32 = 0
+    began: f64 = 0.0
+    until: f64 = 0.0
+}
+
+priv fn announce(mut p: Player, icon: i32, msg: str) needs { Desk } {
+    let now = Desk.now()
+    let width = Desk.measure(msg,13)
+    let lifetime = if icon == IC_CHECK { 2.0 } else if width > 260 { 4.5 } else { 3.0 }
+    p.notice = Notice { message: msg.clone(), icon, width, began: now, until: now + lifetime }
+}
+
+priv fn notify(mut p: Player, msg: str) needs { Desk } {
+    announce(mut p,IC_INFO,msg)
+}
+
+priv fn read_lyrics(path: str) -> Vec<Line> needs { std.sys.Fs } {
+    let file = "${stem(path)}.lrc"
+    let data = std.sys.Fs.read_regular_bounded(file,1048576) ?? return []
+    let lines = parse_lrc(data.to_str() ?? return [])
+    for ext in [".latin.lrc",".translation.lrc"] {
+        let bytes = std.sys.Fs.read_regular_bounded("${stem(path)}$ext",1048576) ?? continue
+        let other = parse_lrc(bytes.to_str() ?? continue)
+        merge_alternate(mut lines,other)
+        break
+    }
+    lines
+}
+
+priv fn halt(mut p: Player) needs { Desk } {
+    p.scrub = .None
+    Desk.stop()
+    p.playing = false
+    p.loaded = false
+    p.elapsed = 0.0
+    p.lib.resume = 0
+    p.handoff = Handoff {}
+}
+
+priv fn start(mut p: Player, at: u64) needs { Desk, std.sys.Fs } {
+    let .Some(id) = p.lib.queue.get_cloned(at) else { return }
+    if p.lib.songs[id].missing {
+        notify(mut p,"File missing. Reconnect its folder and rescan.")
+        return
+    }
+    if !prepare_output(mut p) { return }
+    if Desk.load(audio_path(p.lib.songs[id]),0) == 0 {
+        halt(mut p)
+        notify(mut p, "Can’t play this file. Check the format and audio output.")
+        return
+    }
+    adopt(mut p,at)
+
+    let saved = episode_position(p.lib.songs[id],p.lib.songs[id].bookmark)
+    if saved > 0 { jump(mut p,saved.to_f32()) }
+}
+
+priv fn adopt(mut p: Player, at: u64) needs { Desk, std.sys.Fs } {
+    p.scrub = .None
+    p.drag = .None
+    let id = p.lib.queue[at]
+    p.handoff = Handoff {}
+    p.loaded = true
+    p.listened_ms = 0
+    p.listens.began = 0
+    p.listens.heard = false
+    p.server_heard = false
+    p.tick_ms = 0
+    p.counted = false
+    p.playing = true
+    p.lib.cursor = at
+    p.lib.resume = 0
+    p.length = Desk.time(1)
+    p.elapsed = Desk.time(0)
+    p.playhead = Playhead {}
+    p.lib.songs[id].duration = std.num.clamp(p.length, 0.0, 864000.0).to_u64()
+    select_lyrics(mut p,id)
+    p.dirty = true
+    p.side_scroll = 0
+}
+
+/// The final 50 ms stay reserved to keep a seek from triggering EOF.
+priv fn seek_target(seconds: f32, length: f32) -> f32 {
+    std.num.clamp(seconds,0.0,std.num.max(0.0,length - 0.05))
+}
+
+priv fn jump(mut p: Player, seconds: f32) needs { Desk } {
+    if !p.loaded { return }
+    let target = seek_target(seconds,p.length)
+    Desk.seek(target)
+    p.seeks += 1
+    p.elapsed = target
+    bookmark(mut p.lib,target.to_u64(),false)
+    p.playhead = Playhead {}
+    p.handoff = Handoff {}
+}
+
+priv fn toggle(mut p: Player) needs { Desk, std.sys.Fs } {
+    if p.loaded {
+        p.playing = !p.playing
+        p.playhead = Playhead {}
+        Desk.pause(if p.playing { 0 } else { 1 })
+    } else {
+        if p.lib.queue.is_empty() {
+            if p.visible.is_empty() {
+                if p.lib.history.is_empty() {
+                    p.lib.queue = rows(p.lib,.Liked,"","",0,0)
+                    if p.lib.queue.is_empty() { p.lib.queue = rows(p.lib,.Discover,"","",0,0) }
+                } else { p.lib.queue = rows(p.lib,.History,"","",0,0) }
+            } else { p.lib.queue = p.visible.clone() }
+            p.lib.cursor = 0
+        }
+        let resume = p.lib.resume
+        let pos = p.lib.cursor
+        start(mut p,pos)
+        if resume > 0 && resume.to_f32() < p.length && p.elapsed.to_u64() != resume { jump(mut p, resume.to_f32()) }
+    }
+}
+
+priv fn skip(mut p: Player, automatic: bool, back: bool) needs { Desk, std.sys.Fs } {
+    let dest = destination(p.lib, automatic, back, Desk.rng(0, 1000000000).to_u64())
+    if dest is .Some(pos) {
+        start(mut p,pos)
+    } else {
+        halt(mut p)
+        p.lib.cursor = 0
+        p.lyrics.clear()
+        p.length = 0.0
+    }
+}
+
+priv fn pump(mut p: Player) needs { Desk, std.sys.Fs, std.sys.Clock } {
+    Desk.equalizer(if p.lib.eq.active != p.eq_compare { eq_word(p.lib.eq.gains) } else { 0 })
+    if p.loaded && Desk.output_status() < 0 {
+        output_lost(mut p)
+        return
+    }
+    if p.sleep_end > 0.0 && Desk.now() >= p.sleep_end {
+        p.sleep_end = 0.0
+        p.server_ticket += 1
+        if p.playing { toggle(mut p) }
+        announce(mut p,IC_TIMER,"Sleep timer finished")
+    }
+    if !p.playing {
+        p.tick_ms = 0
+        p.peak = 0.0
+        return
+    }
+    // Integrate monotonic wall time, independent of seeks and playback speed.
+    let now = (Desk.now() * 1000.0).to_u64()
+    let delta = heard_interval(p.tick_ms,now)
+    p.tick_ms = now
+    p.listened_ms += delta
+    if delta > 0 || !p.counted {
+        p.today = Desk.day()
+        accumulate(mut p.lib.days,p.today,delta,!p.counted)
+        if p.listened_ms % 30000 < delta { p.dirty = true }
+    }
+    // A seek can prepare a paused deck. Count only its first playback pump.
+    if !p.counted && current(p.lib) is .Some(id) {
+        p.counted = true
+        p.lib.songs[id].heard = p.today
+        remember(mut p.lib,id)
+        p.dirty = true
+        if p.page == .History || p.page == .Top || p.page == .Unplayed || p.page == .Playlist { refresh(mut p) }
+    }
+    plan_handoff(mut p)
+    let gain = if p.lib.muted { 0.0 } else { p.lib.volume.to_f32() / 100.0 }
+    let db: i32 = 0
+    if p.lib.level && current(p.lib) is .Some(id) {
+        let t = p.lib.songs[id]
+        db = if t.gain_tag || t.gain_db != 0 { t.gain_db.to_i32() } else { analyzed(p,id).gain_db.to_i32() }
+    }
+    apply_calibration(p.lib)
+    Desk.pitch(p.lib.pitch.to_i32())
+    Desk.tone(p.lib.bass.to_i32(),p.lib.treble.to_i32(),p.lib.space.to_i32(),db)
+    let alive = Desk.pump(gain, p.lib.speed.to_f32() / 100.0, p.lib.effect.to_i32(), 1.0)
+    p.elapsed = std.num.max(0.0, Desk.time(0))
+    bookmark(mut p.lib,p.elapsed.to_u64(),alive == 0 || alive == 2)
+    p.peak = 0.87 * p.peak + 0.13 * Desk.time(2)
+    follow_listen(mut p)
+    follow_server_listen(mut p)
+    if alive == 2 && p.handoff.pos is .Some(pos) {
+        adopt(mut p,pos)
+    } else if alive == 0 { skip(mut p,true,false) }
+}
+
+priv fn state_path() -> str needs { std.sys.Env } {
+    let home = std.sys.Env.var("EARGASM_HOME") ?? std.path.join(std.sys.Env.var("HOME") ?? std.sys.Env.var("USERPROFILE") ?? ".", ".eargasm")
+    std.path.join(home, "library.json")
+}
+
+priv fn sync_video(mut p: Player, hidden: bool) needs { Desk, std.sys.Fs } {
+    let desired: Option<u64> = if !hidden && !p.mini && p.page == .Playing && p.lib.stage == 5 { current(p.lib) } else { .None }
+    if desired == p.video_for { return }
+    Desk.video_stop()
+    p.video_for = desired
+    p.video_deadline = Desk.now() + 4.0
+    p.video_file = if desired is .Some(id) { video_sidecar(p.lib.songs[id].path) } else { "" }
+}

@@ -1,0 +1,174 @@
+namespace eargasm
+
+/// Stable, offline fixtures for the smallest supported window. No requests
+/// are enqueued, and capture mode never saves this profile.
+priv fn capture_controls(mut p: Player, index: u64) {
+    p.editing = false
+    p.cider_enabled = false
+    p.query = "Studio"
+    p.server_query = "Studio"
+    let show = Remote { server: .Podcast, title: "Studio sessions", artist: "The studio", album: "", id: "1" }
+    if index == 8 {
+        p.provider = .Podcast
+        p.remote.push(move show)
+        p.remote.push(Remote { server: .Podcast, title: "Field recordings", artist: "Live", album: "", id: "2" })
+        p.lib.subscriptions.push(Podcast { id: 2, title: "Field recordings", artist: "Live" })
+    } else if index == 9 {
+        p.provider = .Episode
+        p.shows.push(move show)
+        p.remote.push(Remote { server: .Episode, title: "Episode 1", artist: "2026-01-01   ·   8:30", album: "", id: "3" })
+        p.remote.push(Remote { server: .Episode, title: "In the studio", artist: "2026-01-08   ·   12:45", album: "", id: "4", enclosure: "https://example.org/studio.mp3" })
+        p.remote.push(Remote { server: .Episode, title: "Live session", artist: "2026-01-15   ·   9:15", album: "", id: "5" })
+        p.local_hits.insert(2,0)
+    } else if index == 10 {
+        p.settings_tab = 0
+        p.outputs.push(Sink { key: "", name: "System default", index: -1 })
+        p.outputs.push(Sink { key: "sample", name: "Headphones", index: 0 })
+        p.outputs.push(Sink { key: "second", name: "هدفون استودیو", index: 1 })
+        p.outputs.push(Sink { key: "third", name: "External USB Audio Interface with individually configurable monitor and headphone channels", index: 2 })
+    } else {
+        p.provider = .Releases
+        p.lib.followed = ["One","Studio","Three"]
+        p.artist_index = 1
+        p.remote.push(Remote { server: .Releases, title: "First Light", artist: "Studio", album: "2026-01-01", id: "4" })
+    }
+}
+
+priv fn scroll_fixture(mut p: Player) {
+    for i in p.lib.songs.len()..10000 {
+        p.lib.songs.push(Track { path: "fixture-$i", title: "Track $i", artist: "Artist ${i % 317}", album: "Album ${i % 498}", duration: 180 + i % 120, liked: i % 5 == 0 })
+    }
+    go(mut p,.Library)
+}
+
+/// Only synthesize view state. These fixtures never submit service requests.
+priv fn capture_loading(mut p: Player, i: u64) {
+    p.notice = Notice {}
+    p.panel = 1
+    p.lib.motion = true
+    p.lib.palette = 0
+    p.editing = true
+    p.query = "Studio"
+    p.server_query = "Studio"
+    p.provider = .Playlist
+    p.lookup.state = .Pending
+    p.phase = if i == 25 { 1.18 } else { 0.72 }
+    if i == 26 { p.lib.motion = false }
+    if i == 27 { p.provider = .Podcast }
+    if i == 28 { capture_controls(mut p,9)
+        p.remote.clear() }
+    if i == 29 { p.provider = .Jellyfin }
+    if i == 30 { p.lookup.state = .Unavailable }
+    if i == 31 { p.lookup.state = .Empty }
+    if i == 32 {
+        p.lib.palette = 1
+        p.panel = 2
+        p.lyric_request = lyric_key(p.lib.songs[0])
+        p.lyrics.clear()
+    }
+    if i == 33 { p.market_picker = true }
+    if i == 34 {
+        p.market_picker = false
+        p.lookup.state = .Idle
+        p.scanning = true
+        p.category = 1
+        p.tiles.clear()
+        p.editing = false
+    }
+}
+
+priv fn capture_tracks(mut p: Player) {
+    p.scanning = false
+    p.query = "First Light"
+    p.parent = CatalogParent { term: p.query.clone(), rows: [
+        Remote { server: .Album, id: "album", title: "First Light", artist: "Eargasm Originals", album: "" }
+    ] }
+    p.server_query = "album"
+    p.provider = .TrackList
+    p.lookup.state = .Ready
+    for id in 0..3 {
+        p.remote.push(Remote { server: .Catalog, id: "song-$id", title: p.lib.songs[id].title.clone(), artist: "Eargasm Originals", album: "" })
+    }
+    p.local_hits = local_matches(p.lib,p.remote)
+}
+
+/// Captures never read a profile, contact a server or prompt the keychain.
+priv fn capture_services(mut p: Player, index: u64) {
+    p.settings_tab = 3
+    if index == 38 {
+        for i in 0..4 { p.accounts.status.push(AccountStatus {}) }
+        account_action(mut p,0)
+    }
+    if index == 39 {
+        p.server_lists = ServerLists { open: true, prefix: "fixture", status: "", id: "1", title: "First Light" }
+        for i in 0..3 {
+            let t = p.lib.songs[i]
+            p.server_lists.rows.push(Remote { server: .Jellyfin, id: "$i", title: t.title.clone(), artist: t.artist.clone(), album: t.album.clone() })
+        }
+    }
+}
+
+/// Sample 16 successive frames of a 28-second track at 120 Hz, with
+/// 30 Hz audio updates. Stack rows so pixel checks require one readback.
+priv fn capture_progress() needs { Desk } {
+    Desk.theme(0,0)
+    Desk.begin(header_center())
+    Desk.box(0,0,Desk.width(),Desk.height(),0,0x000000ff)
+    let clock = Playhead {}
+    for i in 0..16 {
+        let now = i.to_f64() / 120.0
+        clock = follow_playhead(clock,14.0 + (i / 4).to_f64() / 30.0,now,100)
+        let head = played_width(clock.at,28.0,336)
+        for mode in 0..3 {
+            let x = 68 + 384 * mode.to_i32()
+            for hot in 0..2 {
+                let y = 64 + 20 * i.to_i32() + 352 * hot.to_i32()
+                Desk.progress(x,y,336,head,0.0,4.4,hot.to_i32(),mode.to_i32(),0xffffff42,WHITE)
+            }
+        }
+    }
+    Desk.end()
+}
+
+/// Sample live atlas and surface paths at fixed times, independent of input.
+priv fn capture_feedback() needs { Desk } {
+    let demo = Player { lib: initial() }
+    Desk.theme(0,0)
+    Desk.begin(header_center())
+    Desk.box(0,0,Desk.width(),Desk.height(),0,0x000000ff)
+    for row in 0..4 {
+        demo.lib.songs[0].liked = row == 1
+        demo.lib.motion = row != 2
+        toggle_like(mut demo,0,0.0)
+        Desk.feedback_frame(0.0,false,false)
+        for i in 0..12 {
+            let time = i.to_f64() * 0.04
+            demo.frame_time = time
+            Desk.feedback_frame(time,demo.lib.motion,false)
+            let x = 70 + 92 * i.to_i32()
+            let y = 90 + 128 * row.to_i32()
+            if row == 3 {
+                // Start each sample from the same press on a fresh rectangle.
+                Desk.feedback_frame(0.0,false,false)
+                Desk.feedback_frame(0.0,true,true)
+                let _ = icon_response(x,y,40,true)
+                Desk.feedback_frame(time,true,false)
+                let scale = icon_response(x,y,40,true)
+                Desk.symbol(IC_PLAY,x,y,40,WHITE,scale)
+            } else { heart(demo,0,x,y,40,false,DIM) }
+        }
+    }
+    Desk.feedback_frame(0.0,false,false)
+    close_symbol(90,580,true)
+    Desk.end()
+}
+
+priv fn capture_releases(mut p: Player) {
+    let albums = ["Tidal Memory","Prism","Night Signals","Bloom","Orbit"]
+    let artists = ["Eargasm Originals","River Static","Neon Coast","Eargasm Originals","North Sea"]
+    let genres = ["Ambient","Downtempo","Electronic","Synthwave","Instrumental"]
+    for i in 0..5 {
+        p.lib.songs.push(Track { title:albums[i].clone(),album:albums[i].clone(),artist:artists[i].clone(),
+            genre:genres[i].clone(),path:"fixture-$i",year:"2026",duration:172 + i * 7 })
+    }
+}

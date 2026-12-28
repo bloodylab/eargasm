@@ -1,0 +1,75 @@
+namespace eargasm
+
+priv struct SmartKey {
+    id: u64
+    rank: u64
+    title: str
+}
+
+/// Cache folded titles and daily shuffle keys once per matching track.
+priv fn arrange_smart(l: Library, mut ids: Vec<u64>, order: str, today: u64) {
+    let keys: Vec<SmartKey> = []
+    for id in ids {
+        let t = l.songs[id]
+        let rank = match order {
+            "added" => t.added,
+            "plays" => t.plays,
+            "heard" => t.heard,
+            "unheard" => std.u64.MAX - t.heard,
+            "stars" => t.stars,
+            "newest" => smart_year(t),
+            _ => 0,
+        }
+        let title = if order == "random" { std.enc.hex_32(std.hash.blake3("$today:${t.path}")) } else { smart_fold(t.title) }
+        keys.push(SmartKey { id: id, rank: rank, title: move title })
+    }
+    keys.sort_by { a,b =>
+        if a.rank > b.rank { .Less } else if a.rank < b.rank { .Greater }
+        else if a.title != b.title { std.text.cmp(a.title,b.title) }
+        else if order == "title" { if a.id < b.id { .Less } else if a.id > b.id { .Greater } else { .Equal } }
+        else { std.text.cmp(l.songs[a.id].path,l.songs[b.id].path) }
+    }
+    ids.clear()
+    for key in keys { ids.push(key.id) }
+}
+
+priv fn smart_words(text: str, words: Vec<str>) -> bool {
+    let folded = smart_fold(text)
+    for word in words { if !folded.contains(word) { return false } }
+    true
+}
+
+priv fn smart_fold(text: str) -> str {
+    let out = std.text.Builder.new()
+    for c in std.text.chars(std.text.lower(text)) {
+        if c >= 0x300 && c <= 0x36f { continue }
+        match c {
+            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' | 'ă' | 'ą' | 'ǎ' => out.push_str("a"),
+            'æ' => out.push_str("ae"),
+            'ç' | 'ć' | 'ĉ' | 'ċ' | 'č' => out.push_str("c"),
+            'ď' | 'đ' | 'ð' => out.push_str("d"),
+            'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' => out.push_str("e"),
+            'ĝ' | 'ğ' | 'ġ' | 'ģ' => out.push_str("g"),
+            'ĥ' | 'ħ' => out.push_str("h"),
+            'ì' | 'í' | 'î' | 'ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' | 'ı' => out.push_str("i"),
+            'ĵ' => out.push_str("j"),
+            'ķ' => out.push_str("k"),
+            'ĺ' | 'ļ' | 'ľ' | 'ŀ' | 'ł' => out.push_str("l"),
+            'ñ' | 'ń' | 'ņ' | 'ň' => out.push_str("n"),
+            'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' | 'ō' | 'ŏ' | 'ő' => out.push_str("o"),
+            'œ' => out.push_str("oe"),
+            'ŕ' | 'ŗ' | 'ř' => out.push_str("r"),
+            'ś' | 'ŝ' | 'ş' | 'š' | 'ș' => out.push_str("s"),
+            'ß' => out.push_str("ss"),
+            'ţ' | 'ť' | 'ŧ' | 'ț' => out.push_str("t"),
+            'þ' => out.push_str("th"),
+            'ù' | 'ú' | 'û' | 'ü' | 'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' => out.push_str("u"),
+            'ŵ' => out.push_str("w"),
+            'ý' | 'ÿ' | 'ŷ' => out.push_str("y"),
+            'ź' | 'ż' | 'ž' => out.push_str("z"),
+            '’' => out.push_str("'"),
+            _ => out.push_char(c),
+        }
+    }
+    out.finish()
+}

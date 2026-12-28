@@ -1,0 +1,450 @@
+namespace eargasm
+
+priv const WHITE: u32 = 0xfff3ecff
+priv const ON_ACCENT: u32 = 0xfffffeff
+priv const DIM: u32 = 0xb5a9aeff
+priv const MUTED: u32 = 0x91868eff
+priv const RED: u32 = 0xff4057ff
+priv const PINK: u32 = 0xff93aeff
+priv const PANEL: u32 = 0x141215ff
+priv const HOVER: u32 = 0x282328ff
+priv const LINE: u32 = 0x2a252aff
+
+@derive(Copy)
+pub enum Action {
+    Theme(u64), Tint(AccentDraft,Option<AccentDrag>), ApplyAccent,
+    StagePicker, Compose(u64), Atmosphere(u64), Sensitivity(u64), Drift(u64),
+    Visualizer(u64), ProgressStyle(u64), VisualSettings, PreviewStage,
+    Account(u64), ServerLists(ServerListAction), Episode(u64,bool),
+    RuleChoice(u64,u64), ApplyRule, ClearRule,
+    Tracks(u64), OpenParent, PlayMatches,
+    Matched(u64), ServerTrack(u64,bool), News, MoreTracks, RetryLookup, Markets, Market(u64), Releases(u64), Subscriptions, Subscribe(u64), Episodes(u64), Shows, OpenShow,
+    Span(u64), Calendar(u64), Columns(u64), ColumnDrag(u64), MoveColumn(u64,u64), FindLyrics,
+    Eq(EqAction), Pitch(i64), Correction(u64,i64), Compare(bool), ResetCalibration,
+    Outputs, OutputPage(u64), ChooseOutput(u64),
+    Proxy(u64), Alerts, StopAt, Explore(u64),
+    Idle, DismissNotice, Watch, Bind(u64), KeysPage(u64), Defaults, Quick, Favorite, Shelf(u64), Expand(u64), Background, Awake, Native(i32), Find(Server), Cider(bool), More(bool), OpenMusic, Tab(u64), Palette, Backdrop, Strength(u64), Season, Wallpaper, Hide, Shape, Level, Room, Bass, Treble, Battery, Duration, Edit(u64), Folder(u64), Explicit(u64), Follow(u64), Source(u64), Insert(u64,u64), Column, Order(u64), Browse, Download(u64), Go(Page), Back, Search, NewList, List(u64), Import, Play(u64), Select(u64), Toggle, Next, Prev, Shuffle, Repeat,
+    Like(u64), Pin(u64), Block(u64), Rate(u64, u64), Album(u64), Artist(u64), Genre(u64), Menu(u64), Add(u64, bool),
+    Include(u64, u64), Remove(u64), Drag(u64,bool), Drop(u64), Clear, Panel(u64), Sort, Volume(u64), Mute, Scrub(f32), Seek(f32),
+    Glass, GlassLevels(u64,u64), Motion, Speed, Fade, Effect, Timer, Stage, Mini, Full, Copy(u64), MusicSources, ToggleDemos, Mix, Dismiss
+}
+
+priv fn hover(x: i32, y: i32, w: i32, h: i32) -> bool needs { Desk } {
+    let mx = Desk.x()
+    let my = Desk.y()
+    mx >= x && mx < x + w && my >= y && my < y + h
+}
+
+priv fn link_hit(x: i32, y: i32, w: i32, h: i32) -> bool needs { Desk } {
+    let hot = hover(x,y,w,h)
+    surface(x,y,w,h,9,0,0xffffff14,0,hot)
+    hot && Desk.click(0)
+}
+
+priv fn hit(x: i32, y: i32, w: i32, h: i32) -> bool needs { Desk } {
+    Desk.click(0) && hover(x,y,w,h)
+}
+
+priv fn text(s: str, x: i32, y: i32, px: i32, color: u32, w: i32) needs { Desk } {
+    Desk.label(s, x,y,px,0,color,w)
+}
+
+priv fn title(s: str, x: i32, y: i32, px: i32, color: u32, w: i32) needs { Desk } {
+    Desk.label(s, x,y,px,1,color,w)
+}
+
+priv fn icon_btn(id: i32, x: i32, y: i32, size: i32, color: u32) -> bool needs { Desk } {
+    let hot = hover(x - 6, y - 6, size + 12, size + 12)
+    let scale = icon_response(x,y,size,hot)
+    Desk.symbol(id,x,y,size,if hot { WHITE } else { color },scale)
+    hot && Desk.click(0)
+}
+
+priv fn button(s: str, id: i32, x: i32, y: i32, w: i32, primary: bool) -> bool needs { Desk } {
+    let hot = hover(x,y,w,40)
+    surface(x,y,w,40,20,if primary { RED } else { 0x2b2429ff },if primary { 0xff6174ff } else { 0x41343aff },if primary { TINTED } else { BUTTON },hot)
+    Desk.caption(s,id,x,y,w,40,14,1,1,if primary { ON_ACCENT } else { WHITE })
+    hot && Desk.click(0)
+}
+
+/// Compact controls share the same ink alignment as full-size buttons.
+priv fn tab(s: str, x: i32, y: i32, w: i32, h: i32, px: i32, active: bool) -> bool needs { Desk } {
+    let hot = hover(x,y,w,h)
+    surface(x,y,w,h,h / 2,if active { 0x37151eff } else { PANEL },if active { 0x37151eff } else { HOVER },if active { SELECTED } else { BUTTON },hot)
+    Desk.caption(s,-1,x,y,w,h,px,1,1,if active { RED } else if hot { WHITE } else { DIM })
+    hot && Desk.click(0)
+}
+
+priv fn time_phase(p: Player) -> f32 { if p.lib.motion { p.phase } else { 0.1 } }
+
+priv fn cover(l: Library, id: u64, x: i32, y: i32, size: i32) needs { Desk } {
+    if id >= l.songs.len() { return }
+    let file = l.songs[id].art
+    if !file.is_empty() && Desk.cover(file,x,y,size) != 0 { return }
+    Desk.art(x,y,size,size,(id % 6).to_i32(),(id % 13).to_f32() * 0.82,0.0,if size > 90 { 14.0 } else { 7.0 })
+}
+
+priv fn bars(x: i32, y: i32, h: i32, phase: f32, level: f32, color: u32) needs { Desk } {
+    for i in 0..5 {
+        let v = 0.52 + 0.26 * std.f32.sin(phase * 5.0 + i.to_f32() * 1.7) + level * 0.3
+        let height = (h.to_f32() * v).to_i32()
+        Desk.box(x + 4 * i.to_i32(), y + (h - height) / 2, 3, height, 2, color)
+    }
+}
+
+priv const COMPACT_RAIL: i32 = 78
+priv const RAIL_LIST_TOP: i32 = 375
+priv fn rail_limit(count: u64, bottom: i32) -> i32 {
+    let capacity = std.num.max(1,(bottom - 65 - RAIL_LIST_TOP + 2) / 36)
+    std.num.max(0,count.to_i32() - capacity)
+}
+priv fn rail_size(width: i32) -> i32 { if width < 1050 { COMPACT_RAIL } else { 196 } }
+priv fn rail_width() -> i32 needs { Desk } { rail_size(Desk.width()) }
+priv fn rail_icon(width: i32, size: i32) -> i32 {
+    if width == COMPACT_RAIL { (width - size) / 2 } else { 24 } + CHROME_GAP / 2
+}
+priv fn side_width(p: Player) -> i32 needs { Desk } {
+    if p.page == .Playing { if p.lib.stage == 0 { stage_width(Desk.width()) } else { 0 } }
+    else if p.panel == 0 || p.page == .Settings || p.page == .Keys { 0 }
+    else if Desk.width() < 1140 { 236 } else { 280 }
+}
+
+priv fn nav(p: Player, mut a: Action, y: i32, symbol: i32, label: str, page: Page) needs { Desk } {
+    let w = rail_width()
+    let active = p.page == page
+    let inset: i32 = if w == COMPACT_RAIL { 17 } else { 12 }
+    let left = inset + CHROME_GAP / 2
+    let hot = hover(left,y,w - inset * 2,40)
+    selection(left,y,w - inset * 2,40,11,active,hot)
+    let c = if active || hot { RED } else { PINK }
+    Desk.icon(symbol,rail_icon(w,20),y + 10,20,c)
+    if w != COMPACT_RAIL { Desk.system_text(label,56,y + 20,14,if active { 1 } else { 0 },WHITE,w - 69) }
+    if hot && Desk.click(0) { a = .Go(page) }
+}
+
+priv fn rail(p: Player, mut a: Action, bottom: i32) needs { Desk } {
+    let w = rail_width()
+    Desk.material(CHROME_GAP,header_top(),w - CHROME_GAP,bottom - header_top() - CHROME_GAP,CHROME_RADIUS,PANEL,PANE)
+    let first = header_top() + 40
+    nav(p,mut a,first,IC_HOME_OUTLINE,"Home",.Home)
+    nav(p,mut a,first + 40,IC_DISCOVER_OUTLINE,"Discover",.Discover)
+    nav(p,mut a,first + 80,IC_LIBRARY_OUTLINE,"Library",.Library)
+    Desk.system_text("Collection",28,198,12,1,MUTED,if w == COMPACT_RAIL { 0 } else { 130 })
+    if w == COMPACT_RAIL { Desk.box(25,198,w - 42,1,0,LINE) }
+    nav(p,mut a,214,IC_HEART_OUTLINE,"Liked songs",.Liked)
+    nav(p,mut a,254,IC_HISTORY,"History",.History)
+    nav(p,mut a,294,IC_PIN_OUTLINE,"Pinned",.Pinned)
+    if w != COMPACT_RAIL { Desk.system_text("Playlists",28,354,12,1,MUTED,116) }
+    if icon_btn(IC_PLUS,if w == COMPACT_RAIL { rail_icon(w,18) } else { w - 39 },345,18,DIM) { a = .NewList }
+    if w != COMPACT_RAIL && p.lib.lists.is_empty() {
+        if link_hit(20,375,158,34) { a = .NewList }
+        Desk.system_text("Create a playlist",28,392,14,0,DIM,152)
+    }
+    let entries = rail_entries(p)
+    let offset = std.num.min(p.rail_scroll.to_u64(),rail_limit(entries.len(),bottom).to_u64())
+    for j in 0..entries.len() {
+        if j < offset { continue }
+        let i = entries[j]
+        let y = RAIL_LIST_TOP + (j - offset).to_i32() * 36
+        if y + 34 > bottom - 65 { break }
+        let hot = hover(16,y,w - 24,34)
+        highlight(16,y,w - 24,34,8,hot || (p.page == .Playlist && p.list == i))
+        if i >= p.lib.lists.len() {
+            Desk.icon(IC_BACK,rail_icon(w,19),y + 7,19,PINK)
+            if w != COMPACT_RAIL { Desk.system_text(p.section,56,y + 17,14,1,WHITE,w - 69) }
+            if hot && Desk.click(0) { a = .Folder(i) }
+            continue
+        }
+        let list = p.lib.lists[i]
+        let group = folder_name(list.name)
+        let nested = group != p.section
+        Desk.icon(if nested { IC_CHEVRON } else if list.rule.is_empty() { IC_QUEUE } else { IC_TUNE },rail_icon(w,19),y + 7,19,PINK)
+        if w != COMPACT_RAIL { Desk.system_text(if nested { group.clone() } else { leaf(list.name) },56,y + 17,14,0,WHITE,w - 69) }
+        if hot && Desk.click(0) { a = if nested { .Folder(i) } else { .List(i) } }
+        if hot && !nested && Desk.up(0) && p.source is .Some(src) && src < p.visible.len() {
+            let id = p.visible[src]
+            if !list.songs.contains(id) { a = .Include(i,id) }
+        }
+    }
+    nav(p,mut a,bottom - 56,IC_SETTINGS,"Settings",.Settings)
+}
+
+priv fn toolbar(p: Player, mut a: Action, x: i32, w: i32) needs { Desk } {
+    let width = std.num.min(w - 148, 460)
+    let cy = header_center()
+    let focus = p.editing || (p.naming && !editing_rule(p))
+    if focus {
+        Desk.box(x,header_top(),width,40,20,RED)
+        Desk.material(x + 1,header_top() + 1,width - 2,38,19,0x1e1b1fff,BUTTON)
+    } else { surface(x,header_top(),width,40,20,0x1e1b1fff,HOVER,BUTTON,hover(x,header_top(),width,40)) }
+    Desk.icon(if p.naming && focus { IC_QUEUE } else { IC_SEARCH },x + 15,cy - 10,20,DIM)
+    if focus {
+        let hint = if p.naming { ["Name or Folder/Name","Rename or move","stars:4 genre:jazz","Type DELETE to confirm","Stop at HH:MM","socks5h://host:port","Preset name · Enter to save"][p.edit_mode].clone() } else { "Type to search" }
+        if p.query.is_empty() { Desk.system_text(hint,x + 44,cy,15,0,MUTED,width - 85) }
+        else { Desk.system_text("${p.query}|",x + 44,cy,15,0,WHITE,width - 85) }
+        if close_button(x + width,header_top(),20) { a = .Dismiss }
+    } else {
+        Desk.system_text("Search your library",x + 44,cy,15,0,DIM,width - 103)
+        if width > 260 {
+            Desk.material(x + width - 64,cy - 12,52,24,6,0x332e34ff,BUTTON)
+            Desk.caption("Ctrl K",-1,x + width - 64,cy - 12,52,24,11,1,1,DIM)
+        }
+        if hit(x,header_top(),width,40) { a = .Search }
+    }
+    if p.connected && p.editing {
+        if button("Servers",IC_DISC,x + w - 134,header_top(),134,false) { a = .Browse }
+    } else if button("Add music",IC_PLUS,x + w - 134,header_top(),134,false) { a = .Import }
+}
+
+priv fn hero(p: Player, mut a: Action, x: i32, w: i32, h: i32) needs { Desk } {
+    let id = current(p.lib) ?? 0
+    if id >= p.lib.songs.len() {
+        if scan_view(p) {
+            Desk.shimmer(x,78,w,h,20)
+        } else {
+            Desk.material(x,78,w,h,20,PANEL,PANE)
+            Desk.caption("Your music lives here",-1,x,78 + h / 2 - 65,w,40,26,1,1,WHITE)
+            Desk.caption("Drop a folder here or choose Add music.",-1,x,78 + h / 2 - 21,w,30,15,0,1,DIM)
+            if button("Music sources",IC_LIBRARY_OUTLINE,x + w / 2 - 86,78 + h / 2 + 25,172,false) { a = .MusicSources }
+        }
+        return
+    }
+    let t = p.lib.songs[id]
+    let phase = time_phase(p)
+    let y: i32 = 78
+    let left = x + 28
+    Desk.art(x,y,w,h,(id % 3).to_i32(),phase,p.peak,20.0)
+    particles(p,x,y,w,h)
+    Desk.snapshot()
+    bars(left,y + 23,23,phase,p.peak,RED)
+    title(if p.playing { "NOW PLAYING" } else if p.loaded { "PAUSED" } else { "IN ROTATION" },left + 28,y + 28,11,0xff9aaaff,w - 75)
+    title(t.title,left,y + h / 2 - 46,if w < 590 || h < 230 { 39 } else { 54 },0xffffffff,w - 55)
+    text("${t.artist}  •  ${t.album}",left,y + h / 2 + if h < 230 { 5 } else { 19 },16,0xffffffff,w - 60)
+    if button(if p.playing { "Pause" } else { "Play" },if p.playing { IC_PAUSE } else { IC_PLAY },left,y + h - 65,105,true) { a = .Toggle }
+    if button("Shuffle",IC_SHUFFLE,left + 116,y + h - 65,114,false) { a = .Mix }
+    if icon_btn(IC_EXPAND,x + w - 46,y + h - 46,22,0xffffffff) { a = .Go(.Playing) }
+}
+
+priv fn heading(p: Player) -> str {
+    match p.page {
+        .Home => "Your music",
+        .Library => "Library",
+        .Search => "Search results",
+        .Discover => "All songs",
+        .History => "Recently played",
+        .Liked => "Liked songs",
+        .Pinned => "Pinned",
+        .Stats => "Listening statistics",
+        .Followed => "Followed artists",
+        .Top => "Most played",
+        .Unplayed => "Unplayed",
+        .Rated => "Top rated",
+        .Blocked => "Not for me",
+        .Playlist => if p.list < p.lib.lists.len() { p.lib.lists[p.list].name.clone() } else { "Playlist" },
+        .Album | .Artist | .Genre => p.filter.clone(),
+        _ => "",
+    }
+}
+
+priv fn table_top(p: Player) -> i32 needs { Desk } {
+    if p.page == .Home { if Desk.height() < 700 { 315 } else { 366 } }
+    else if p.page == .Library { 154 } else if p.page == .Search { 171 } else if p.page == .Stats { 273 } else if p.page == .Playlist { 155 } else { 126 }
+}
+
+priv fn page_scroll_limit(p: Player, bottom: i32) -> i32 needs { Desk } {
+    if p.page == .Library && p.category != 0 {
+        let layout = shelf_layout(p)
+        return std.num.max(0,layout.total - (bottom - 152))
+    }
+    if p.page == .Discover || p.page == .Artist {
+        let w = Desk.width() - rail_width() - side_width(p) - 52
+        let layout = showcase_layout(p,w)
+        let rows = std.num.max(1,p.visible.len().to_i32())
+        return std.num.max(0,layout.end + 74 + rows * 62 - bottom)
+    }
+    let remote = remote_view(p)
+    let size = (if remote { p.remote.len() } else { p.visible.len() }).to_i32() * 62
+    let top = if remote { 208 } else { table_top(p) + 74 }
+    std.num.max(0,size - std.num.max(0,bottom - top))
+}
+
+priv fn library_table(p: Player, mut a: Action, x: i32, w: i32, bottom: i32) needs { Desk } {
+    let top = table_top(p)
+    if p.page == .Library {
+        shelf_tabs(p,mut a,x,w)
+        if p.category != 0 { shelves(p,mut a,x,w,bottom)
+            return }
+    }
+    if p.page == .Home {
+        hero(p,mut a,x,w,top - 108)
+        if p.lib.songs.is_empty() && !scan_view(p) { return }
+    }
+    let offset = p.scroll
+    if p.page == .Discover || p.page == .Artist {
+        let layout = showcase_layout(p,w)
+        if p.page == .Discover { explore(mut a,x,w) }
+        if p.scroll < layout.end - layout.start {
+            showcase_feed(p,layout,mut a,x,w,bottom)
+        }
+        top = std.num.max(layout.start,layout.end - p.scroll)
+        offset = std.num.max(0,p.scroll - (layout.end - layout.start))
+        if top >= bottom { return }
+    }
+    let saved = a
+    collection_header(p,mut a,x,w)
+    let name = if p.page == .Artist && !p.visible.is_empty() { "Tracks" } else { heading(p) }
+    let table = library_song_table(w,p.lib)
+    let picker = if w >= WIDE_SONGS { PICKER_WIDTH } else { 0 }
+    let album = p.page == .Album && !p.visible.is_empty()
+    if album && Desk.motion_album() == 0 {
+        let id = p.album_art ?? p.visible[0]
+        let valid = id < p.lib.songs.len() && p.lib.songs[id].album == p.filter
+        cover(p.lib,if valid { id } else { p.visible[0] },x,ALBUM_TOP,ALBUM_SIDE)
+    }
+    let indent = if album { ALBUM_SIDE + 12 } else { 0 }
+    title(name,x + indent,top,24,WHITE,w - 160 - picker - indent)
+    if picker > 0 { column_picker(p.lib.columns,table.mask,mut a,x + w - 148 - picker,top) }
+    let sorts = ["Default", "Title", "Artist", "Album", "Plays", "Time", "Rating", "Recent", "Genre", "Year"]
+    if icon_btn(IC_SORT,x + w - 92,top + 4,19,DIM) || link_hit(x + w - 66,top,66,30) { a = .Sort }
+    text(sorts[p.order],x + w - 64,top + 6,14,DIM,64)
+    if icon_btn(IC_PLAY,x + w - 133,top + 3,22,RED) && !p.visible.is_empty() { a = .Play(0) }
+    let y0 = top + 74
+    song_headings(p,table,mut a,x,top + 35,w)
+    Desk.box(x,y0 - 5,w,1,0,LINE)
+    if Desk.y() >= bottom { a = saved }
+    if bottom <= y0 { return }
+    if p.visible.is_empty() {
+        if scan_view(p) {
+            skeleton_rows(x,y0,w,bottom,true,.Catalog)
+            return
+        }
+        text(if p.page == .Search { "No matches in your library." } else { "No tracks here yet." },x + 12,y0 + 26,16,DIM,w - 30)
+        return
+    }
+    let first = (offset / 62).to_u64()
+    // Continue scrolling artwork under the translucent player. Hit testing
+    // and scroll limits still use only the unobstructed viewport.
+    let paint_end = if p.lib.glass { Desk.height() } else { bottom }
+    let end = std.num.min(p.visible.len(),first + 2 + (std.num.max(0,paint_end - y0) / 62).to_u64())
+    if first >= end { return }
+    if scan_view(p) {
+        skeleton_rows(x,y0 + p.visible.len().to_i32() * 62 - offset,w,bottom,true,.Catalog)
+    }
+    Desk.clip(x,y0,w,paint_end - y0)
+    defer Desk.unclamp()
+    for i in first..end {
+        let id = p.visible[i]
+        let t = p.lib.songs[id]
+        let y = y0 + i.to_i32() * 62 - offset
+        let active = current(p.lib) == .Some(id)
+        let hot = Desk.y() >= y0 && Desk.y() < bottom && hover(x,y,w,60)
+        surface(x,y,w,60,11,if active { 0x241318ff } else { 0 },HOVER,SELECTED,hot)
+        cover(p.lib,id,x + 10,y + 8,44)
+        if t.pinned {
+            Desk.box(x + 38,y + 34,20,20,10,PANEL)
+            Desk.icon(IC_PIN,x + 41,y + 37,14,PINK)
+        }
+        song_cells(t,table,p.today,active,x,y)
+        if t.missing { text("Missing",x + w - 144,y + 21,13,PINK,62) }
+        else { text(if t.duration > 0 { clock_text(t.duration) } else { "–:––" },x + w - 133,y + 21,14,DIM,52) }
+        heart(p,id,x + w - 78,y + 20,19,hot && Desk.x() >= x + w - 90 && Desk.x() < x + w - 49,DIM)
+        let more = icon_response(x + w - 37,y + 19,21,hot && Desk.x() >= x + w - 49)
+        Desk.symbol(IC_MORE,x + w - 37,y + 19,21,DIM,more)
+        if hot { a = row_pointer(i,id,x + w - Desk.x(),Desk.click(0),Desk.up(0),Desk.click(1),p.source) }
+    }
+}
+
+priv fn server_table(p: Player, mut a: Action, x: i32, w: i32, bottom: i32) needs { Desk } {
+    if p.provider == .Episode || p.provider == .Podcast {
+        podcast_table(p,mut a,x,w,bottom)
+        return
+    }
+    let local = p.provider == .Jellyfin
+    let label = if local { "Play & save offline" } else if p.provider == .Cider { "Play in Cider" } else { "Open in YouTube Music" }
+    let news = p.provider == .Releases
+    let detail = in_tracks(p)
+    let play = can_play_matches(p)
+    if play {
+        let right: i32 = if detail { 80 } else { 4 }
+        if tab("Play matches",x + w - right - 128,163,128,32,13,true) { a = .PlayMatches }
+    }
+    if detail {
+        let parent = p.parent.rows[p.parent.selected]
+        let reserve: i32 = if play { 260 } else { 126 }
+        let more = !p.parent.next.is_empty()
+        Desk.system_text(parent.title,x,179,18,1,WHITE,w - reserve - (if more { 82 } else { 0 }))
+        if more {
+            let left = x + w - reserve - 36
+            let failed = p.lookup.state == .Unavailable || p.lookup.state == .Busy
+            if fetching(p) { Desk.shimmer(left,163,76,32,16) }
+            else if tab(if failed { "Retry" } else { "More" },left,163,76,32,13,false) { a = .MoreTracks }
+        }
+        if tab("Open",x + w - 74,163,70,32,13,false) { a = .OpenParent }
+    } else if news {
+        if news_page(p) {
+            let label = if fetching(p) { "New releases" } else if p.news.failures > 0 { "New releases · ${p.news.failures} unavailable" } else { "New releases · ${p.news.next} artists" }
+            Desk.system_text(label,x,179,17,1,WHITE,w - 178)
+            if fetching(p) { Desk.shimmer(x + w - 112,174,96,10,5) }
+            if p.news.next == p.news.stop && p.news.next < p.lib.followed.len() &&
+                tab("Load more",x + w - 126,163,120,32,13,false) { a = .News }
+        } else {
+            Desk.system_text("Releases · ${p.server_query}",x,179,18,1,WHITE,w - 210)
+            if p.artist_index > 0 && tab("Prev",x + w - 152,163,70,32,13,false) { a = .Releases(p.artist_index - 1) }
+            if p.artist_index + 1 < p.lib.followed.len() && tab("Next",x + w - 76,163,70,32,13,false) { a = .Releases(p.artist_index + 1) }
+        }
+    } else {
+        let heading = if p.provider == .Chart { "Top 50 · ${market_name(p.market)}" }
+            else if has_tracks(p.provider) { source_name(p.provider) } else if !p.local_hits.is_empty() { "Songs" } else { label.clone() }
+        Desk.system_text(heading,x,179,18,1,WHITE,w - 145)
+    }
+    if local && !p.remote.is_empty() && (p.lookup.state == .Unavailable || p.lookup.state == .Busy) {
+        if tab("Retry page",x + w - 118,163,114,32,13,false) { a = .RetryLookup }
+    } else if local {
+        if p.offset > 0 && icon_btn(IC_BACK,x + w - 122,170,18,DIM) { a = .More(true) }
+        Desk.caption("Page ${p.offset / 25 + 1}",-1,x + w - 98,163,66,32,13,0,1,DIM)
+        if p.lookup.state != .End && p.remote.len() >= 25 && icon_btn(IC_CHEVRON,x + w - 26,170,18,DIM) { a = .More(false) }
+    }
+    if result_status(p,mut a,x,w,bottom) { return }
+    Desk.clip(x,208,w,bottom - 208)
+    defer Desk.unclamp()
+    for i in 0..p.remote.len() {
+        let t = p.remote[i]
+        let y = 208 + 62 * i.to_i32() - p.scroll
+        if y >= bottom { break }
+        if y + 60 <= 208 { continue }
+        let hot = hover(x,y,w,60) && hover(x,208,w,bottom - 208)
+        highlight(x,y,w,60,10,hot)
+        if local {
+            Desk.icon(IC_PLAY,x + 12,y + 19,21,RED)
+            title(t.title,x + 46,y + 9,16,WHITE,w - 196)
+            text("${source_name(t.server)}   ·   ${t.artist}",x + 46,y + 33,14,DIM,w - 196)
+            if !p.saving.is_empty() && p.saving.contains(remote_key(t)) {
+                Desk.shimmer(x + w - 136,y + 14,132,32,16)
+                continue
+            }
+            if hot && hit(x,y,w - 141,60) { a = .ServerTrack(i,true) }
+            if tab("Queue",x + w - 136,y + 14,67,32,13,false) && hot { a = .ServerTrack(i,false) }
+            if tab("Save",x + w - 64,y + 14,60,32,13,false) && hot { a = .Download(i) }
+            continue
+        }
+        if p.local_hits.lookup(i) is .Some(id) {
+            cover(p.lib,id,x + 6,y + 9,42)
+            title(t.title,x + 54,y + 9,16,WHITE,w - 238)
+            text(t.artist,x + 54,y + 33,14,DIM,w - 238)
+            if hot && Desk.click(0) { a = .Matched(i) }
+            if tab("Play local",x + w - 174,y + 14,94,32,13,true) && hot { a = .Matched(i) }
+            if tab("Open",x + w - 74,y + 14,70,32,13,false) && hot { a = .Download(i) }
+            continue
+        }
+        Desk.icon(IC_CHEVRON,x + 12,y + 18,22,RED)
+        title(t.title,x + 54,y + 9,16,WHITE,w - 180)
+        text(t.artist,x + 54,y + 33,14,DIM,w - 180)
+        if has_tracks(t.server) {
+            if hot && Desk.click(0) { a = .Tracks(i) }
+            if tab("Open",x + w - 74,y + 14,70,32,13,false) && hot { a = .Download(i) }
+            continue
+        }
+        text(if news { t.album.clone() } else { source_name(t.server) },x + w - 103,y + 20,14,PINK,96)
+        if hot && Desk.click(0) { a = .Download(i) }
+    }
+}

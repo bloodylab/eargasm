@@ -1,0 +1,55 @@
+namespace eargasm
+
+test "calibration survives bypass and switching outputs independently" {
+    let l = initial()
+    for i in 0..6 { correct_band(mut l.calibration,i,i.to_i64() - 3) }
+    assert l.calibration.active
+    l.calibration.active = false
+    let key = std.enc.hex_32(std.hash.blake3("headphones"))
+    activate_profile(mut l,key,"Headphones")
+    assert !l.calibration.active && l.calibration.balance == 0
+    correct_band(mut l.calibration,5,12)
+    let saved = std.json.decode<Library>(std.json.encode(l))?
+    assert valid(saved) && saved.calibration.active && saved.calibration.air == 6
+    activate_profile(mut saved,"","System default")
+    assert !saved.calibration.active
+    for i in 0..6 { assert band_value(saved.calibration,i) == i.to_i64() - 3 }
+    saved.calibration = Calibration {}
+    activate_profile(mut saved,key,"Headphones")
+    assert saved.calibration.air == 6 && saved.calibration.active
+    saved.profiles[0].calibration.middle = -7
+    assert !valid(saved)
+}
+
+test "calibration accepts legacy profiles and bounds active controls" {
+    let old = std.json.decode<SoundProfile>("{\"key\":\"\"}")?
+    assert !old.calibration.active && valid_calibration(old.calibration)
+    let l = initial()
+    for i in 0..6 {
+        correct_band(mut l.calibration,i,-99)
+        assert band_value(l.calibration,i) == -6 && valid(l)
+        correct_band(mut l.calibration,i,99)
+        assert band_value(l.calibration,i) == 6 && valid(l)
+    }
+    l.calibration.balance = 7
+    assert !valid(l)
+}
+
+test "calibration actions compare without losing edits and reset only correction" {
+    provide { Desk, std.sys.Host } {
+        let p = Player { lib: initial() }
+        dispatch(mut p,.Pitch(-13))
+        assert p.lib.pitch == -12
+        dispatch(mut p,.Pitch(13))
+        assert p.lib.pitch == 12
+        dispatch(mut p,.Correction(0,-4))
+        dispatch(mut p,.Correction(3,2))
+        dispatch(mut p,.Compare(false))
+        assert !p.lib.calibration.active && p.lib.calibration.balance == -4
+        dispatch(mut p,.Compare(true))
+        assert p.lib.calibration.active && p.lib.calibration.middle == 2
+        dispatch(mut p,.ResetCalibration)
+        assert !p.lib.calibration.active && p.lib.pitch == 12
+        for i in 0..6 { assert band_value(p.lib.calibration,i) == 0 }
+    }
+}

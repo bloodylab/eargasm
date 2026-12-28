@@ -1,0 +1,47 @@
+#!/bin/sh
+# A false theorem, inconsistent premise or missing answer must break the gate.
+set -eu
+cd "$(dirname "$0")/.."
+mkdir -p target
+root=$(mktemp -d "$PWD/target/prover-test.XXXXXX")
+trap 'rm -rf "$root"' EXIT
+mkdir -p "$root/src/verify" "$root/scripts" "$root/bin"
+cp scripts/prove "$root/scripts/"
+cd "$root"
+printf 'sample 1 0\n' >src/verify/proofs.txt
+model() {
+    cat >src/verify/sample.smt2 <<MODEL
+(set-logic QF_LIA)
+(declare-const x Int)
+(assert $1)
+(check-sat) ; assumptions
+(assert $2)
+(check-sat)
+MODEL
+}
+reject() {
+    if scripts/prove >test.log 2>&1; then
+        echo "Gate accepted $1" >&2
+        exit 1
+    fi
+}
+model '(> x 0)' '(< x 1)'
+scripts/prove >/dev/null
+model '(> x 0)' '(< x 2)'
+reject counterexample
+model '(and (> x 0) (< x 0))' '(< x 1)'
+reject contradiction
+model '(> x 0)' '(< x 1)'
+cp src/verify/sample.smt2 src/verify/extra.smt2
+reject unregistered
+rm src/verify/extra.smt2
+printf 'sample 2 0\n' >src/verify/proofs.txt
+reject missing
+printf 'sample 1 0\n' >src/verify/proofs.txt
+export PATH="$root/bin:$PATH"
+for verdict in unknown timeout sat; do
+    printf '#!/bin/sh\necho sat\necho %s\n' "$verdict" >bin/z3
+    chmod +x bin/z3
+    reject "$verdict"
+done
+echo 'Proof runner rejected all seven invalid cases'

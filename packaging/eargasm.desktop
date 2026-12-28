@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Eargasm
+Icon=eargasm
+Exec=eargasm %F
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+MimeType=audio/mpeg;audio/flac;audio/ogg;audio/x-wav;audio/mp4;

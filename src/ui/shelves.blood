@@ -1,0 +1,113 @@
+namespace eargasm
+
+@derive(Copy)
+priv struct ShelfLayout {
+    columns: i32
+    pitch: i32
+    step: i32
+    extra: i32
+    total: i32
+}
+
+priv fn shelf_layout(p: Player) -> ShelfLayout needs { Desk } {
+    let width = Desk.width() - rail_width() - 52 - side_width(p)
+    let columns = std.num.max(2,width / 158)
+    let pitch = width / columns
+    let step = pitch + 30
+    let extra = if p.expanded.is_some() { 64 + 48 * p.visible.len().to_i32() } else { 0 }
+    let total = ((p.tiles.len().to_i32() + columns - 1) / columns) * step + extra
+    ShelfLayout { columns,pitch,step,extra,total }
+}
+
+priv fn shelf_tabs(p: Player, mut a: Action, x: i32, w: i32) needs { Desk } {
+    let names = ["Songs","Albums","Artists","Genres","Playlists"]
+    let strip = std.num.min(596,w)
+    Desk.material(x,80,strip,46,23,PANEL,PANE)
+    for i in 0..5 {
+        let (left,width) = segment_bounds(x,strip,i.to_i32(),5)
+        if segment(names[i],-1,left,83,width,40,14,p.category == i) { a = .Shelf(i) }
+    }
+}
+
+/// Within an inline track list, keep rendering its owner row. Rows after
+/// the expanded collection are shifted down by exactly the list height.
+priv fn shelf_row(d: ShelfLayout, expanded: i32, y: i32) -> i32 {
+    if expanded < 0 || y < (expanded + 1) * d.step { return y / d.step }
+    std.num.max(expanded,(y - d.extra) / d.step)
+}
+
+priv fn shelves(p: Player, mut a: Action, x: i32, w: i32, bottom: i32) needs { Desk } {
+    let d = shelf_layout(p)
+    let side = d.pitch - 16
+    let expanded = if p.expanded is .Some(k) { k.to_i32() / d.columns } else { -1 }
+    if p.tiles.is_empty() {
+        if scan_view(p) && p.category != 4 {
+            for i in 0..d.columns.to_u64() {
+                let left = x + d.pitch * i.to_i32() + 6
+                Desk.shimmer(left,156,side,side,12)
+                Desk.shimmer(left,167 + side,skeleton_width(side,i),12,6)
+            }
+        } else { text("No collections yet",x,165,16,DIM,w) }
+        return }
+    Desk.clip(x,152,w,bottom - 152)
+    defer Desk.unclamp()
+    let mouse = hover(x,152,w,bottom - 152)
+    let start = shelf_row(d,expanded,p.scroll)
+    for i in (start * d.columns).to_u64()..p.tiles.len() {
+        let row = i.to_i32() / d.columns
+        let y = 152 + row * d.step - p.scroll + if row > expanded { d.extra } else { 0 }
+        if y >= bottom { break }
+        if y + d.step <= 152 {
+            if row == expanded && i.to_i32() % d.columns == 0 { shelf_tracks(p,mut a,x,y + d.step,w,bottom,mouse) }
+            continue
+        }
+        let left = x + (i.to_i32() % d.columns) * d.pitch + 6
+        let index = p.tiles[i]
+        let active = p.expanded == .Some(i)
+        let hot = mouse && hover(left,y,side,side + 34)
+        surface(left - 4,y,side + 8,side + 8,14,if active { RED } else { 0 },if active { RED } else { DIM },0,hot)
+        if p.category == 4 {
+            if p.lib.lists[index].songs.get_cloned(0) is .Some(id) { cover(p.lib,id,left,y + 4,side) }
+            else { Desk.art(left,y + 4,side,side,(i % 6).to_i32(),0.3,0.0,12.0) }
+        } else { cover(p.lib,index,left,y + 4,side) }
+        title(group_title(p.lib,p.category,index),left,y + side + 15,15,if active { RED } else { WHITE },side)
+        if hot && Desk.click(0) { a = .Expand(i) }
+        if row == expanded && i.to_i32() % d.columns == 0 { shelf_tracks(p,mut a,x,y + d.step,w,bottom,mouse) }
+    }
+}
+
+priv fn shelf_tracks(p: Player, mut a: Action, x: i32, y: i32, w: i32, bottom: i32, mouse: bool) needs { Desk } {
+    let .Some(active) = p.expanded else { return }
+    let id = p.tiles[active]
+    if y > bottom { return }
+    let n = p.visible.len()
+    Desk.material(x,y,w,54 + n.to_i32() * 48,12,PANEL,PANE)
+    title("$n tracks",x + 16,y + 15,15,PINK,104)
+    if p.category == 4 {
+        text("Manage playlist",x + 127,y + 15,14,DIM,w - 180)
+        if mouse && link_hit(x + 115,y,140,44) { a = .List(id) }
+    }
+    if p.category == 2 {
+        text(if p.lib.followed.contains(p.lib.songs[id].artist) { "Unfollow" } else { "Follow" },x + 127,y + 15,14,DIM,118)
+        if mouse && link_hit(x + 115,y,140,44) { a = .Follow(id) }
+        if discover_link("View artist",IC_CHEVRON,x + 255,y + 5,126,true) && mouse { a = .Artist(id) }
+    }
+    if close_button(x + w,y,23) && mouse { a = .Expand(active) }
+    let first = (std.num.max(0,152 - y - 46) / 48).to_u64()
+    if first >= n { return }
+    for i in first..n {
+        let py = y + 46 + i.to_i32() * 48
+        if py >= bottom { break }
+        let track = p.lib.songs[p.visible[i]]
+        let hot = mouse && hover(x + 5,py,w - 10,46)
+        highlight(x + 5,py,w - 10,46,9,hot)
+        text("${i + 1}",x + 17,py + 13,14,MUTED,43)
+        title(track.title,x + 61,py + 12,15,WHITE,w / 2 - 61)
+        text(track.artist,x + w / 2 + 5,py + 13,14,DIM,w / 2 - 74)
+        Desk.icon(IC_MORE,x + w - 38,py + 12,20,DIM)
+        if hot {
+            let action = track_pointer(i,p.visible[i],Desk.x() >= x + w - 51,Desk.click(0),Desk.up(0),Desk.click(1),p.source)
+            if !(action is .Idle) { a = action }
+        }
+    }
+}

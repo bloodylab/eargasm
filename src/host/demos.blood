@@ -1,0 +1,38 @@
+namespace eargasm
+
+priv fn toggle_demos(mut p: Player) needs { Desk, std.sys.Fs } {
+    let before = current(p.lib)
+    let removed = p.lib.demos && (before ?? 3) < 3
+    if p.lib.demos {
+        for i in 0..3 {
+            if i >= p.lib.songs.len() || bundled_id(p.lib.songs[i].path) != .Some(i) {
+                notify(mut p,"Couldn’t identify the bundled songs. Library unchanged.")
+                return
+            }
+        }
+        if removed {
+            halt(mut p)
+            p.length = 0.0
+            p.playhead = Playhead {}
+            p.peak = 0.0
+            p.marked = .None
+            p.lyrics.clear()
+            p.lyric_request = ""
+        }
+        hide_demos(mut p.lib)
+    } else if !show_demos(mut p.lib) {
+        notify(mut p,"Library full. Make room for three demo songs.")
+        return
+    }
+    if (removed || before.is_none()) && current(p.lib) is .Some(id) { select_lyrics(mut p,id) }
+    p.paths = path_index(p.lib)
+    p.analysis = Map.new()
+    p.heart_track = .None
+    p.source = .None
+    p.seed = .None
+    p.expanded = .None
+    p.tiles.clear()
+    p.side_scroll = 0
+    p.local_hits = if browsing_episodes(p) { episode_matches(p) } else { local_matches(p.lib,p.remote) }
+    refresh(mut p)
+}

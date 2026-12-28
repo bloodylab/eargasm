@@ -1,0 +1,49 @@
+namespace eargasm
+
+/// Persist only the provider, a fingerprint of its exact base URL and the
+/// opaque media ID. Never reuse an ID after switching hosts or base paths.
+priv fn server_origin(server: Server, base: str, id: str) -> str {
+    let kind = if server == .Jellyfin { "j" } else if server == .Subsonic { "s" } else { return "" }
+    let key = std.enc.hex_32(std.hash.blake3("$kind:$base"))
+    "$kind:$key:$id"
+}
+
+priv fn server_listen_request(server: Server, base: str, origin: str) -> Option<std.sys.Command> {
+    if !valid_server(base) { return .None }
+    let prefix = server_origin(server,base,"")
+    if prefix.is_empty() || !origin.starts_with(prefix) { return .None }
+    let id = origin[prefix.len()..origin.len()]
+    if !valid_remote_id(id) { return .None }
+    let part = encode_part(id)
+    let jelly = server == .Jellyfin
+    let suffix = if jelly { "UserPlayedItems/$part" } else { "scrobble.view?f=json&submission=true&id=$part" }
+    let cmd = request(server,base,suffix,"")
+    if jelly {
+        cmd.args.push("--request")
+        cmd.args.push("POST")
+    }
+    .Some(move cmd)
+}
+
+priv fn server_listens_enabled(setting: str, args: Vec<str>) -> bool {
+    setting == "1" && !args.contains("--capture") && !args.contains("--pictures") && !args.contains("--frames")
+}
+
+priv fn submit_server_listen(origin: str) needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let setting = std.sys.Env.var("EARGASM_SERVER_SCROBBLE") ?? return
+    if !server_listens_enabled(setting,std.os.args()) { return }
+    let server = if origin.starts_with("j:") { Server.Jellyfin } else if origin.starts_with("s:") { Server.Subsonic } else { return }
+    let base = server_base(server) ?? return
+    let cmd = server_listen_request(server,base,origin) ?? return
+    let signed = authenticated(move cmd,server,base) ?? return
+    let _ = std.sys.Process.run(routed(move signed,base)) ?? return
+}
+
+priv fn follow_server_listen(mut p: Player) {
+    if p.server_heard { return }
+    let id = current(p.lib) ?? return
+    let t = p.lib.songs[id]
+    if !(t.server_origin.starts_with("j:") || t.server_origin.starts_with("s:")) || !listened_enough(t.duration,p.listened_ms) { return }
+    p.server_heard = true
+    p.pending.push(.ServerListen(t.server_origin.clone()))
+}

@@ -1,0 +1,48 @@
+namespace eargasm
+
+priv fn quick_names() -> Vec<str> {
+    ["Play or pause","Next track","Previous track","Search","Add music","Create playlist","Library","Liked songs","History","Listening statistics","Followed artists","Open queue","Show lyrics","Shuffle","Repeat","Mute","Now playing","Mini player","Fullscreen","Change theme","Change backdrop","Sleep timer","Settings","Keyboard shortcuts","Home","Discover","Forward 10 seconds","Back 10 seconds","Forward 0.1 seconds","Back 0.1 seconds","Volume up","Volume down","Like current song","Next stage","Quick actions","Pinned songs"]
+}
+
+priv fn command_at(p: Player, i: u64) -> Action {
+    let actions: Vec<Action> = [.Toggle,.Next,.Prev,.Search,.Import,.NewList,.Go(.Library),.Go(.Liked),.Go(.History),.Go(.Stats),.Go(.Followed),.Panel(1),.Panel(2),.Shuffle,.Repeat,.Mute,.Go(.Playing),.Mini,.Full,.Palette,.Backdrop,.Timer,.Go(.Settings),.Go(.Keys),
+        .Go(.Home),.Go(.Discover),.Seek(p.elapsed + 10.0),.Seek(p.elapsed - 10.0),
+        .Seek(p.elapsed + 0.1),.Seek(p.elapsed - 0.1),.Volume(std.num.min(100,p.lib.volume + 5)),
+        .Volume(std.num.max(p.lib.volume,5) - 5),.Favorite,.Stage,.Quick,.Go(.Pinned)]
+    if i == 16 && p.page == .Playing { return .Back }
+    actions[i]
+}
+
+priv fn quick_action(p: Player, rank: u64) -> Action {
+    let names = quick_names()
+    let found: u64 = 0
+    for i in 0..names.len() {
+        if std.text.lower(names[i]).contains(std.text.lower(p.query)) {
+            if found == rank { return command_at(p,i) }
+            found += 1
+        }
+    }
+    .Idle
+}
+
+priv fn commands(p: Player, mut a: Action) needs { Desk } {
+    let x = Desk.width() / 2 - 210
+    let y = Desk.height() / 2 - 198
+    Desk.box(0,0,Desk.width(),Desk.height(),0,0x000000aa)
+    Desk.material(x,y,420,396,18,PANEL,SHEET)
+    a = if close_button(x + 420,y,34) || (Desk.click(0) && !hover(x,y,420,396)) { .Dismiss } else { .Idle }
+    Desk.icon(IC_SEARCH,x + 22,y + 23,23,RED)
+    title(if p.query.is_empty() { "Find an action" } else { "${p.query}|" },x + 60,y + 23,18,WHITE,302)
+    let count: u64 = 0
+    for name in quick_names() {
+        if !std.text.lower(name).contains(std.text.lower(p.query)) { continue }
+        let top = y + 66 + count.to_i32() * 39
+        let hot = hover(x + 10,top,400,38)
+        highlight(x + 10,top,400,38,10,hot || count == 0)
+        text(name,x + 23,top + 9,16,if count == 0 { PINK } else { WHITE },340)
+        if hot && Desk.click(0) { a = quick_action(p,count) }
+        count += 1
+        if count == 8 { break }
+    }
+    if count == 0 { text("No matching action",x + 23,y + 76,16,DIM,360) }
+}

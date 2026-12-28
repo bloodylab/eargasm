@@ -1,0 +1,171 @@
+namespace eargasm
+
+/// Only user-triggered requests enter the worker. A local path is represented
+/// by an opaque cache key and never forms part of the network request.
+priv struct LyricQuery {
+    key: str
+    title: str
+    artist: str
+    duration: u64
+}
+
+priv struct Words {
+    lines: Vec<Line> = []
+    plain: bool = false
+}
+
+priv enum LyricReply {
+    Found(Words,bool), Missing, Unavailable
+}
+
+priv fn lyric_key(t: Track) -> str {
+    let identity: Vec<str> = [t.path.clone(),t.title.clone(),t.artist.clone(),t.album.clone(),"${t.duration}"]
+    std.enc.hex_32(std.hash.blake3(std.json.encode(identity)))
+}
+
+priv fn lyric_query(t: Track) -> Option<LyricQuery> {
+    let title = t.title.trim()
+    let artist = t.artist.trim()
+    if title.is_empty() || artist.is_empty() || artist == "Local files" || t.duration == 0 ||
+       title.len() > 512 || artist.len() > 512 || t.duration > 864000 { return .None }
+    .Some(LyricQuery { key: lyric_key(t),title: move title,artist: move artist,duration: t.duration })
+}
+
+priv fn lyric_name(input: str, artist: bool) -> str {
+    let value = std.text.lower(input.trim())
+    let end = value.len()
+    let markers = if artist { [", "," & "," feat. "," ft. "] } else { [" (feat."," (ft."," [feat."," [ft."] }
+    for marker in markers {
+        let start = value.find(marker) ?? continue
+        if start > 0 { end = std.num.min(start,end) }
+    }
+    value[0..end].trim().replace("’","'")
+}
+
+priv fn lyric_url(q: LyricQuery) -> str {
+    "https://lrclib.net/api/search?track_name=${encode_part(lyric_name(q.title,false))}&artist_name=${encode_part(lyric_name(q.artist,true))}"
+}
+
+priv fn distance(q: LyricQuery, item: std.json.Cursor) -> Option<f64> {
+    let title = item.str_or("trackName","") ?? return .None
+    let artist = item.str_or("artistName","") ?? return .None
+    if lyric_name(title,false) != lyric_name(q.title,false) || lyric_name(artist,true) != lyric_name(q.artist,true) { return .None }
+    let duration = item.f64_or("duration",0.0) ?? return .None
+    let difference = duration - q.duration.to_f64()
+    if duration <= 0.0 || difference < -2.0 || difference > 2.0 { return .None }
+    if item.bool_or("instrumental",false) ?? return .None { return .None }
+    .Some(if difference < 0.0 { -difference } else { difference })
+}
+
+priv fn parse_words(item: std.json.Cursor, duration: u64) -> Words {
+    let synced = item.opt_str("syncedLyrics") ?? .None
+    if synced is .Some(body) && body.len() <= 262144 && !body.contains("\0") {
+        let lines = parse_lrc(body)
+        lines.retain { line => line.at < (duration + 2) * 1000 }
+        for line in lines {
+            if !line.text.is_empty() { return Words { lines: move lines } }
+        }
+    }
+    let plain = item.opt_str("plainLyrics") ?? .None
+    let out = Words { plain: true }
+    if plain is .Some(body) && body.len() <= 262144 && !body.contains("\0") {
+        for row in body.lines() {
+            if row.len() > 8192 || out.lines.len() >= 5000 { return Words {} }
+            if !row.trim().is_empty() { out.lines.push(Line { at: 0,text: row.trim() }) }
+        }
+    }
+    out
+}
+
+/// Prefer timed lyrics, then closest recording length. A single corrupt
+/// entry must not disqualify an otherwise usable search result.
+priv fn find_words(q: LyricQuery, data: str) -> Option<str> {
+    if data.len() > 1048576 { return .None }
+    let items = std.json.Cursor.new(data)
+    let choice: Option<str> = .None
+    let score: f64 = 10.0
+    for _ in 0..30 {
+        let .Some(item) = items.next_elem() ?? return .None else { break }
+        let diff = distance(q,item) ?? continue
+        let words = parse_words(item,q.duration)
+        if words.lines.is_empty() { continue }
+        let weight = diff + if words.plain { 3.0 } else { 0.0 }
+        if weight < score {
+            score = weight
+            choice = .Some(std.text.from_utf8_slice(item.raw() ?? continue) ?? continue)
+        }
+    }
+    choice
+}
+
+priv fn cache_words(dir: str, key: str, data: str) -> bool needs { std.sys.Fs } {
+    if dir.is_empty() { return false }
+    if !(std.sys.Fs.exists(dir) ?? return false) { std.sys.Fs.create_dir_mode(dir,448) ?? return false }
+    std.sys.write_text(std.path.join(dir,"$key.json"),data) ?? return false
+    true
+}
+
+priv fn cached_words(dir: str, q: LyricQuery) -> Words needs { std.sys.Fs } {
+    if dir.is_empty() { return Words {} }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(std.path.join(dir,"${q.key}.json"),1048576) ?? return Words {}
+    let item = std.json.Cursor.new(bytes)
+    if distance(q,item).is_none() { return Words {} }
+    parse_words(item,q.duration)
+}
+
+priv fn fetch_words(q: LyricQuery) -> LyricReply needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let cmd = std.sys.argv_command(["curl","--disable","--proto","=https","-fsS","--max-filesize","1048576","--max-time","8","--user-agent","Eargasm/0.1.0",lyric_url(q)])
+    cmd.timeout_ns = 10000000000
+    cmd.stdout = .Capture
+    let reply = service_reply(routed(move cmd,"")) ?? return .Unavailable
+    let data = find_words(q,reply) ?? return .Missing
+    let words = parse_words(std.json.Cursor.new(data),q.duration)
+    let base = std.path.parent(state_path()) ?? return .Found(move words,false)
+    let saved = cache_words(std.path.join(base,"lyrics"),q.key,data)
+    .Found(move words,saved)
+}
+
+priv fn select_lyrics(mut p: Player, id: u64) needs { std.sys.Fs } {
+    let t = p.lib.songs[id]
+    let words = Words { lines: read_lyrics(t.path) }
+    if words.lines.is_empty() && !p.lyric_dir.is_empty() && lyric_query(t) is .Some(q) {
+        words = cached_words(p.lyric_dir,q)
+    }
+    p.lyrics = move words.lines
+    annotate_lyrics(mut p.lyrics)
+    p.plain_lyrics = words.plain
+    p.lyric_scroll = 0
+    p.marked = .None
+}
+
+priv fn request_lyrics(mut p: Player) needs { Desk } {
+    let .Some(id) = current(p.lib) else { return }
+    if p.lib.demos && id < 3 { return }
+    let .Some(q) = lyric_query(p.lib.songs[id]) else {
+        notify(mut p,"Play a song with an artist and title first")
+        return
+    }
+    if p.lyric_request == q.key { return }
+    p.lyric_request = q.key.clone()
+    p.pending.push(.Lyrics(move q))
+}
+
+priv fn receive_lyrics(mut p: Player, key: str, move reply: LyricReply) needs { Desk, std.sys.Fs } {
+    if key != p.lyric_request { return }
+    p.lyric_request = ""
+    let .Some(id) = current(p.lib) else { return }
+    if key != lyric_key(p.lib.songs[id]) || !p.lyrics.is_empty() { return }
+    match move reply {
+        .Missing => notify(mut p,"No matching lyrics for this recording"),
+        .Unavailable => notify(mut p,"Could not reach LRCLIB"),
+        .Found(words,saved) => {
+            let local = read_lyrics(p.lib.songs[id].path)
+            p.plain_lyrics = local.is_empty() && words.plain
+            p.lyrics = if local.is_empty() { move words.lines } else { move local }
+            annotate_lyrics(mut p.lyrics)
+            p.lyric_scroll = 0
+            p.marked = .None
+            if !saved { notify(mut p,"Lyrics loaded but the cache is unavailable") }
+        },
+    }
+}

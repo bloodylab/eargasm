@@ -1,0 +1,7 @@
+namespace eargasm
+
+priv fn apply_calibration(l: Library) needs { Desk } {
+    let c = l.calibration
+    Desk.calibration(if c.active { 1 } else { 0 },c.balance.to_i32(),c.low.to_i32(),
+        c.warmth.to_i32(),c.middle.to_i32(),c.presence.to_i32(),c.air.to_i32())
+}

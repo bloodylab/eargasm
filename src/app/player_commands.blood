@@ -1,0 +1,213 @@
+namespace eargasm
+
+priv fn player_page(value: str) -> Option<Page> {
+    match value {
+        "home" => .Some(.Home),
+        "search" => .Some(.Search),
+        "library" => .Some(.Library),
+        "discover" => .Some(.Discover),
+        "liked" => .Some(.Liked),
+        "history" => .Some(.History),
+        "pinned" => .Some(.Pinned),
+        "settings" => .Some(.Settings),
+        "playing" => .Some(.Playing),
+        "keys" => .Some(.Keys),
+        "top" => .Some(.Top),
+        "unplayed" => .Some(.Unplayed),
+        "rated" => .Some(.Rated),
+        "blocked" => .Some(.Blocked),
+        "stats" => .Some(.Stats),
+        "followed" => .Some(.Followed),
+        _ => .None,
+    }
+}
+
+priv fn player_words(args: Vec<str>, start: u64) -> str {
+    if start >= args.len() { return "" }
+    std.text.join(args.slice(start,args.len())," ").trim()
+}
+
+priv fn player_matches(l: Library, args: Vec<str>, today: u64) -> Vec<u64> {
+    let op = args[0]
+    if op == "--play-id" || op == "--queue-id" {
+        let id = query_index(args.get_cloned(1) ?? "",l.songs.len()) ?? return []
+        return if l.songs[id].missing { [] } else { [id] }
+    }
+    let scoped = op == "--play-search" && args.get_cloned(1) == .Some("--kind")
+    let kind = if scoped { args.get_cloned(2) ?? return [] } else { "" }
+    let term = std.text.lower(player_words(args,if scoped { 3 } else { 1 }))
+    if term.is_empty() { return [] }
+    let ids: Vec<u64> = []
+    if kind == "playlist" {
+        for i in 0..l.lists.len() {
+            if !std.text.lower(l.lists[i].name).contains(term) { continue }
+            for id in list_rows(l,i,today) {
+                if !l.songs[id].missing { ids.push(id) }
+                if ids.len() == LIMIT { return ids }
+            }
+        }
+    } else {
+        for i in 0..l.songs.len() {
+            let t = l.songs[i]
+            if t.missing { continue }
+            let found = match kind {
+                "" => matches(t,term),
+                "song" => std.text.lower(t.title).contains(term),
+                "album" => std.text.lower(t.album).contains(term),
+                "artist" => std.text.lower(t.artist).contains(term),
+                _ => return [],
+            }
+            if found {
+                ids.push(i)
+                if op != "--play-search" { break }
+            }
+        }
+    }
+    ids
+}
+
+priv fn player_selection(mut p: Player, args: Vec<str>) -> bool needs { Desk, std.sys.Fs } {
+    let ids = player_matches(p.lib,args,p.today)
+    if ids.is_empty() { return false }
+    let op = args[0]
+    if op == "--queue" || op == "--queue-id" || op == "--queue-next" {
+        if p.lib.queue.len() >= LIMIT { return false }
+        dispatch(mut p,.Add(ids[0],op == "--queue-next"))
+        return true
+    }
+    cancel_handoff(mut p)
+    // Keep the previous queue until the decoder has accepted the first song.
+    let old = std.mem.replace(mut p.lib.queue,move ids)
+    let cursor = p.lib.cursor
+    p.lib.cursor = 0
+    dispatch(mut p,.Select(0))
+    if !p.playing {
+        p.lib.queue = move old
+        p.lib.cursor = cursor
+        return false
+    }
+    p.queue_ticket += 1
+    true
+}
+
+priv fn player_queue(mut p: Player, args: Vec<str>) -> bool needs { Desk, std.sys.Fs } {
+    let op = args[0]
+    let n = p.lib.queue.len()
+    let pos = query_index(args.get_cloned(1) ?? "",n) ?? return false
+    if op == "--queue-jump" {
+        if p.lib.songs[p.lib.queue[pos]].missing { return false }
+        dispatch(mut p,.Select(pos))
+        return p.playing && p.lib.cursor == pos
+    }
+    if op == "--queue-remove" {
+        cancel_handoff(mut p)
+        if pos == p.lib.cursor { return false }
+        dispatch(mut p,.Remove(pos))
+    } else {
+        let to = query_index(args.get_cloned(2) ?? "",n) ?? return false
+        if pos == to { return true }
+        p.drag = .Some(pos)
+        dispatch(mut p,.Drop(to))
+    }
+    true
+}
+
+priv fn player_switch(mut p: Player, op: str, value: str) -> bool needs { Desk, std.sys.Fs } {
+    if !value.is_empty() && value != "on" && value != "off" { return false }
+    let action: Action = .Idle
+    let enabled = false
+    if op == "--mute" {
+        action = .Mute
+        enabled = p.lib.muted
+    } else if op == "--mini" {
+        action = .Mini
+        enabled = p.mini
+    } else if op == "--shuffle" {
+        action = .Shuffle
+        enabled = p.lib.shuffle
+    } else {
+        let id = current(p.lib) ?? return false
+        action = if op == "--like" { .Like(id) } else { .Pin(id) }
+        enabled = if op == "--like" { p.lib.songs[id].liked } else { p.lib.songs[id].pinned }
+    }
+    if value.is_empty() || enabled != (value == "on") { dispatch(mut p,action) }
+    true
+}
+
+priv fn player_seek(value: str, elapsed: f32, relative: bool) -> Option<f32> {
+    let signed = value.starts_with("-") || value.starts_with("+")
+    if !relative {
+        if signed { return .None }
+        let seconds = number(value,0) ?? return .None
+        return .Some(seconds.to_f32())
+    }
+    let at: u64 = if signed { 1 } else { 0 }
+    let seconds = std.num.parse_u64(value[at..value.len()]) ?? return .None
+    if seconds > 864000 { return .None }
+    if value.starts_with("-") { .Some(std.num.max(0.0,elapsed - seconds.to_f32())) }
+    else { .Some(elapsed + seconds.to_f32()) }
+}
+
+priv fn player_command(mut p: Player, args: Vec<str>) -> bool needs { Desk, std.sys.Fs } {
+    let op = args[0]
+    let value = args.get_cloned(1) ?? ""
+    match op {
+        "--play" | "--queue" | "--play-id" | "--queue-id" | "--play-search" | "--queue-next" =>
+            return player_selection(mut p,args),
+        "--queue-jump" | "--queue-remove" | "--queue-move" => return player_queue(mut p,args),
+        "--queue-clear" => dispatch(mut p,.Clear),
+        "--mute" | "--mini" | "--like" | "--pin" | "--shuffle" => return player_switch(mut p,op,value),
+        "--stop" => {
+            p.scrub = .None
+            dispatch(mut p,.Native(33))
+        },
+        "--rate" => {
+            let stars = std.num.parse_u64(value) ?? return false
+            let id = current(p.lib) ?? return false
+            if stars > 5 { return false }
+            if p.lib.songs[id].stars != stars { dispatch(mut p,.Rate(id,stars)) }
+        },
+        "--volume-up" | "--volume-down" => {
+            let step: u64 = if args.len() == 1 { 5 } else { std.num.parse_u64(value) ?? return false }
+            if step > 100 { return false }
+            let volume = p.lib.volume
+            let next = if op == "--volume-up" { volume + step } else { std.num.max(volume,step) - step }
+            if step > 0 { dispatch(mut p,.Volume(next)) }
+        },
+        "--seek-by" | "--seek-to" => {
+            if current(p.lib).is_none() { return false }
+            cancel_handoff(mut p)
+            let seconds = player_seek(value,p.elapsed,op == "--seek-by") ?? return false
+            p.scrub = .None
+            dispatch(mut p,.Seek(seconds))
+            return p.loaded
+        },
+        "--speed" => {
+            let speed = std.num.parse_u64(value) ?? return false
+            if speed < 50 || speed > 200 { return false }
+            cancel_handoff(mut p)
+            p.lib.speed = speed
+            p.dirty = true
+        },
+        "--page" | "--search" => {
+            let page: Page = if op == "--search" { .Search } else { player_page(value) ?? return false }
+            let query = if op == "--search" { player_words(args,1) } else { "" }
+            if op == "--search" && query.is_empty() { return false }
+            Desk.show()
+            if p.mini { dispatch(mut p,.Mini) }
+            p.quick = false
+            if page == .Search { p.query = move query }
+            dispatch(mut p,.Go(page))
+        },
+        "--output" => {
+            let choices = list_outputs()
+            let index = query_index(value,choices.len()) ?? return false
+            let key = choices[index].key.clone()
+            p.outputs = move choices
+            dispatch(mut p,.ChooseOutput(index))
+            return p.lib.output == key
+        },
+        _ => return false,
+    }
+    true
+}

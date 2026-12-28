@@ -1,0 +1,43 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+base=${XDG_DATA_HOME:-"$HOME/.local/share"}
+dest=$base/eargasm
+desktop=$base/applications/eargasm.desktop
+icon=$base/icons/hicolor/256x256/apps/eargasm.png
+link=$HOME/.local/bin/eargasm
+conflict() {
+    echo "Refusing to overwrite an existing installation or unrelated file at $1" >&2
+    exit 1
+}
+# Check every existing destination before writing, including dangling links.
+if [ -L "$link" ]; then
+    [ "$(readlink "$link")" = "$dest/eargasm" ] || conflict "$link"
+elif [ -e "$link" ]; then
+    conflict "$link"
+fi
+for item in "$dest" "$desktop" "$icon"; do
+    if [ -L "$item" ]; then conflict "$item"; fi
+done
+if [ -e "$dest" ]; then
+    [ -f "$dest/.eargasm-install" ] || conflict "$dest"
+    if [ -e "$desktop" ]; then cmp -s "$desktop" "$dest/eargasm.desktop" || conflict "$desktop"; fi
+    if [ -e "$icon" ]; then cmp -s "$icon" "$dest/assets/eargasm.png" || conflict "$icon"; fi
+else
+    if [ -e "$desktop" ]; then conflict "$desktop"; fi
+    if [ -e "$icon" ]; then conflict "$icon"; fi
+fi
+mkdir -p "$(dirname "$desktop")" "$(dirname "$icon")" "$(dirname "$link")"
+scratch=$(mktemp -d "$base/.eargasm.XXXXXX")
+trap 'rm -rf "$scratch"' EXIT
+mkdir "$scratch/new"
+cp -R assets eargasm eargasm.desktop "$scratch/new/"
+touch "$scratch/new/.eargasm-install"
+if [ -d "$dest" ]; then mv "$dest" "$scratch/old"; fi
+if ! mv "$scratch/new" "$dest"; then
+    if [ -d "$scratch/old" ]; then mv "$scratch/old" "$dest"; fi
+    exit 1
+fi
+cp assets/eargasm.png "$icon"
+cp eargasm.desktop "$desktop"
+if [ ! -L "$link" ]; then ln -s "$dest/eargasm" "$link"; fi

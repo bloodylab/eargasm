@@ -1,0 +1,83 @@
+namespace eargasm
+
+@derive(Copy, Eq)
+priv enum AfterSave { Library, Play, Queue }
+
+/// Queue requests survive unrelated playback commands until the queue
+/// is cleared. Play requests expire on the next transport command.
+priv fn save_ticket(p: Player, intent: AfterSave) -> u64 {
+    if intent == .Queue { p.queue_ticket } else { p.server_ticket }
+}
+
+/// A slow server must not steal playback from a newer play or pause request.
+priv fn saved_track(mut p: Player, move t: Track, intent: AfterSave, ticket: u64) needs { Desk, std.sys.Fs } {
+    let path = t.path.clone()
+    // Re-saving a legacy download can skip the metadata merge.
+    let origin = t.server_origin.clone()
+    let _ = merge_track(mut p,"",move t)
+    let id = p.paths.get_cloned(path) ?? {
+        notify(mut p,"Library full. Remove tracks and try again.")
+        return
+    }
+    if !origin.is_empty() { p.lib.songs[id].server_origin = move origin }
+    p.dirty = true
+    if intent == .Library || ticket != save_ticket(p,intent) {
+        announce(mut p,IC_CHECK,"Saved to your library")
+        return
+    }
+    apply_library_action(mut p,id,intent)
+}
+
+priv fn apply_library_action(mut p: Player, id: u64, intent: AfterSave) needs { Desk, std.sys.Fs } {
+    if intent == .Play {
+        cancel_handoff(mut p)
+        for pos in 0..p.lib.queue.len() {
+            if p.lib.queue[pos] == id {
+                p.notice = Notice {}
+                start(mut p,pos)
+                return
+            }
+        }
+    }
+    if p.lib.queue.len() >= LIMIT {
+        notify(mut p,"The queue is full.")
+        return
+    }
+    p.dirty = true
+    if intent == .Queue {
+        cancel_handoff(mut p)
+        p.lib.queue.push(id)
+        announce(mut p,IC_CHECK,"Added to queue")
+    } else {
+        let pos = std.num.min(p.lib.queue.len(),p.lib.cursor + 1)
+        p.lib.queue.insert(pos,id) ?? return
+        p.notice = Notice {}
+        start(mut p,pos)
+    }
+}
+
+priv fn remote_key(t: Remote) -> str {
+    if !t.origin.is_empty() { return t.origin.clone() }
+    if t.server == .Jellyfin { "j:${t.id}" } else { "s:${t.id}" }
+}
+
+priv fn choose_server(mut p: Player, i: u64, intent: AfterSave) needs { Desk, std.sys.Fs } {
+    if i >= p.remote.len() { return }
+    let t = p.remote[i]
+    if t.server != .Jellyfin && t.server != .Subsonic { return }
+    // A refresh may still be running. The last complete copy remains playable.
+    if intent != .Library && !t.origin.is_empty() {
+        for id in 0..p.lib.songs.len() {
+            let song = p.lib.songs[id]
+            if song.server_origin != t.origin || song.missing || !valid_download(song.path) { continue }
+            if intent == .Play { p.server_ticket += 1 }
+            apply_library_action(mut p,id,intent)
+            return
+        }
+    }
+    if !p.saving.is_empty() && p.saving.contains(remote_key(t)) { return }
+    if intent == .Play { p.server_ticket += 1 }
+    let ticket = save_ticket(p,intent)
+    p.pending.push(.Keep(Remote { server:t.server,id:t.id.clone(),title:t.title.clone(),
+        artist:t.artist.clone(),album:t.album.clone(),origin:t.origin.clone() },intent,ticket))
+}

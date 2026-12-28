@@ -1,0 +1,33 @@
+namespace eargasm
+
+/// Each exact artist name is sent after an explicit request for individual
+/// releases or a batch in the release feed.
+priv fn release_rows(artist: str, data: str) -> Vec<Remote> fails { std.json.Bad } {
+    let source = std.json.Cursor.new(data).field("results")?
+    let rows: Vec<Remote> = []
+    let seen: Set<u64> = Set.new()
+    let wanted = std.text.lower(artist.trim())
+    while rows.len() < 100 {
+        let .Some(item) = source.next_elem()? else { break }
+        let name = item.str_or("artistName","")?
+        if wanted.is_empty() || std.text.lower(name.trim()) != wanted { continue }
+        let title = item.str_or("collectionName","")?
+        let date = item.str_or("releaseDate","")?
+        if title.is_empty() || date.len() < 10 || date.floor_char_boundary(10) != 10 { continue }
+        let id = (item.field("collectionId") ?? continue).as_u64() ?? continue
+        if id == 0 || !seen.insert(id) { continue }
+        rows.push(Remote { server: .Releases, id: "$id", title: move title, artist: move name, album: date[0..10].clone() })
+    }
+    rows.sort_by { a,b => std.text.cmp(b.album,a.album) }
+    rows
+}
+
+priv fn releases(artist: str, market: str) -> Option<Vec<Remote>> needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    if !market_ok(market) || artist.is_empty() || artist.len() > 1024 { return .None }
+    let url = "https://itunes.apple.com/search?term=${encode_part(artist)}&country=$market&entity=album&attribute=artistTerm&limit=100"
+    let cmd = std.sys.argv_command(["curl","--disable","--proto","=https","-fsS","--max-filesize","4194304","--max-time","12",move url])
+    cmd.timeout_ns = 14000000000
+    cmd.stdout = .Capture
+    let reply = service_reply(routed(move cmd,"")) ?? return .None
+    .Some(release_rows(artist,reply) ?? return .None)
+}

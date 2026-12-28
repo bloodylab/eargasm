@@ -1,0 +1,87 @@
+namespace eargasm
+
+test "showcase ranks albums by release, retains art and respects exclusions" {
+    let l = initial()
+    l.songs[0].liked = true
+    l.songs[1].art = "sleeve"
+    l.songs[1].plays = 4
+    l.songs.push(Track { path:"other",title:"Song",artist:"Other",album:"First Light",year:"2024",genre:"Synthwave" })
+    l.songs.push(Track { path:"older",title:"Single",artist:"Other",album:"North",year:"2021",plays:8 })
+    l.songs.push(Track { path:"hidden",title:"Hidden",artist:"Hidden",album:"Hidden",year:"2026",genre:"Synthwave",plays:13,blocked:true })
+    l.history = [4,1,0,5]
+    let p = Player { lib:move l }
+    go(mut p,.Discover)
+    assert p.showcase.albums == [3,4,1]
+    assert p.showcase.recent == [0,4]
+    assert p.showcase.favorites == [4,1]
+    assert p.showcase.picks == [3]
+    assert p.showcase.artists.len() == 2 && p.visible.len() == 5
+    p.scroll = 218
+    open_detail(mut p,.Artist,1)
+    assert p.showcase.albums == [1] && p.showcase.artists == [3]
+    open_detail(mut p,.Artist,3)
+    assert p.showcase.albums == [3,4] && p.showcase.artists == [0]
+    return_page(mut p)
+    assert p.filter == "Eargasm Originals"
+    return_page(mut p)
+    assert p.page == .Discover && p.scroll == 218 && p.showcase.albums == [3,4,1]
+}
+
+test "showcase fits narrow rails, loading and large artist grids" {
+    let p = Player { lib:Library {},page:.Discover,scanning:true }
+    let pending = showcase_layout(p,474)
+    assert pending.charts == pending.start + pending.lead + 62
+    assert pending.genres > 0 && pending.artists > pending.genres
+    p.scanning = false
+    for i in 0..103 {
+        p.lib.songs.push(Track { path:"$i",artist:"One",album:"Album $i",title:"Track $i" })
+    }
+    open_detail(mut p,.Artist,0)
+    for width in 474..1601 {
+        let d = showcase_layout(p,width.to_i32())
+        assert d.side > 0 && d.columns * (d.side + 12) - 12 <= width.to_i32()
+        assert d.end == d.albums + 40 + (102 / d.columns + 1) * (d.side + 54)
+    }
+}
+
+test "worldwide charts use explicit playlist lookup without changing the saved country" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { lib:initial(),market:"gb" }
+        go(mut p,.Discover)
+        assert p.pending.is_empty()
+        dispatch(mut p,.Explore(7))
+        assert p.provider == .Playlist && p.query.contains("Global") && p.market == "gb"
+    }
+}
+
+test "showcase scrolling preserves wheel distance and honors motion preferences" {
+    let p = Player { lib:initial(),page:.Discover }
+    scroll_showcase(mut p,-38,130,0.016)
+    assert p.scroll > 0 && p.scroll < 38 && p.scroll + p.scroll_pending == 38
+    scroll_showcase(mut p,-38,130,0.016)
+    for _ in 0..50 { scroll_showcase(mut p,0,130,0.016) }
+    assert p.scroll == 76 && p.scroll_pending == 0
+    p.lib.motion = false
+    scroll_showcase(mut p,-100,130,0.016)
+    assert p.scroll == 130 && p.scroll_pending == 0
+    p.lib.motion = true
+    p.lib.battery = true
+    scroll_showcase(mut p,200,130,0.016)
+    assert p.scroll == 0 && p.scroll_pending == 0
+}
+
+test "revisit ranking stays bounded and sorting never jumps above the shelves" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { lib:Library {} }
+        for i in 0..100 {
+            p.lib.songs.push(Track { path:"$i",title:"$i",album:"$i",artist:"Artist",plays:i })
+        }
+        go(mut p,.Discover)
+        p.scroll = 800
+        dispatch(mut p,.Order(4))
+        assert p.scroll == 800 && p.visible[0] == 99
+        assert p.showcase.albums.len() == 5 && p.showcase.favorites == [99,98,97,96,95,94,93,92]
+        dispatch(mut p,.Order(4))
+        assert p.scroll == 800 && p.visible[0] == 0 && p.showcase.favorites[0] == 99
+    }
+}

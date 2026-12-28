@@ -1,0 +1,38 @@
+#!/bin/sh
+# Each negated goal must be preceded by a satisfiable assumption check.
+# Positive examples are additional witnesses, never counted as proofs.
+set -eu
+cd "$(dirname "$0")/.."
+models=src/verify
+mkdir -p target
+work=$(mktemp -d "$PWD/target/proofs.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+export LC_ALL=C
+: >"$work/results"
+for file in "$models"/*.smt2; do basename "$file" .smt2; done >"$work/files"
+awk '{print $1}' "$models/proofs.txt" >"$work/manifest"
+diff -u "$work/files" "$work/manifest"
+while read -r name goals examples; do
+    file="$models/$name.smt2"
+    awk -v goals="$goals" -v examples="$examples" '
+        /^\(check-sat\) ; example$/ { if (pending) exit 1; witnesses++; print "sat"; next }
+        /^\(check-sat\) ; assumptions$/ { if (pending) exit 1; pending=1; print "sat"; next }
+        pending && /^\(assert / { assertions++ }
+        /^\(check-sat\)$/ {
+            if (!pending || assertions != 1) exit 1
+            pending=0; assertions=0; proved++; print "unsat"; next
+        }
+        END { if (!proved || pending || proved != goals || witnesses+0 != examples) exit 1 }
+    ' "$file" >"$work/expected" || { echo "Invalid proof structure or count in $file" >&2; exit 1; }
+    if ! z3 -T:60 -t:15000 "$file" >"$work/actual" 2>&1 ||
+        ! diff -u "$work/expected" "$work/actual"; then
+        echo "Verification failed in $file" >&2
+        cat "$work/actual" >&2
+        exit 1
+    fi
+    cp "$work/actual" "target/$name.proofs"
+    cat "$work/actual" >>"$work/results"
+    printf '  %-16s %2d proofs   %2d satisfiable cases\n' "$name" "$goals" "$((goals + examples))"
+done <"$models/proofs.txt"
+mv "$work/results" target/proofs.txt
+echo "$(grep -c '^unsat$' target/proofs.txt) symbolic checks passed, $(grep -c '^sat$' target/proofs.txt) satisfiable cases"

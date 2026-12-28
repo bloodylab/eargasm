@@ -1,0 +1,136 @@
+namespace eargasm
+
+priv fn begin_queue_drag(mut p: Player, i: u64, handle: bool, y: i32, now: f64) {
+    if i >= p.lib.queue.len() { return }
+    p.drag = .Some(i)
+    p.drag_gap = i.to_f32()
+    p.drag_count = p.lib.queue.len()
+    p.drag_y = y
+    p.drag_offset = y - queue_origin(p) + p.side_scroll - i.to_i32() * 64
+    p.drag_tick = now
+    p.drag_moved = false
+    p.drag_handle = handle
+}
+
+priv fn update_queue_drag(mut p: Player, x: i32, y: i32, now: f64) needs { Desk } {
+    let w = side_width(p)
+    let left = side_left(p)
+    if w == 0 || !queue_visible(p) || p.mini {
+        p.drag = .None
+        return
+    }
+    queue_motion(mut p,x >= left && x < left + w,y,side_bottom(p) - 20 - queue_origin(p),now)
+}
+
+priv fn queue_motion(mut p: Player, inside: bool, y: i32, h: i32, now: f64) {
+    let .Some(i) = p.drag else { return }
+    if p.drag_count != p.lib.queue.len() || i >= p.lib.queue.len() {
+        p.drag = .None
+        return
+    }
+    let dt = std.num.clamp(now - p.drag_tick,0.0,0.05)
+    p.drag_tick = now
+    if y < p.drag_y - 3 || y > p.drag_y + 3 { p.drag_moved = true }
+    let dy = y - queue_origin(p)
+    if !p.drag_moved || !inside || dy < 0 || dy >= h {
+        p.drag_gap = i.to_f32()
+        return
+    }
+    if dy < 28 || dy >= h - 28 {
+        let step = (dt * 420.0).to_i32()
+        // Keep the fraction between ticks even when the pointer reports at 1 kHz.
+        p.drag_tick = now - (dt - step.to_f64() / 420.0)
+        let limit = std.num.max(0,p.lib.queue.len().to_i32() * 64 - h)
+        if dy < 28 { p.side_scroll = std.num.max(0,p.side_scroll - step) }
+        else { p.side_scroll = std.num.min(limit,p.side_scroll + step) }
+    }
+    let goal = queue_slot(p,dy).to_f32()
+    // Limit lag to a single row even when crossing several slots in a frame.
+    let delta = std.num.clamp(goal - p.drag_gap,-1.0,1.0)
+    let step_rows = (dt * 9.0).to_f32()
+    p.drag_gap = if !p.lib.motion || p.lib.battery { goal }
+        else { goal - delta + std.num.clamp(delta,-step_rows,step_rows) }
+}
+
+/// The two-point gutters and empty space below the queue are valid targets.
+priv fn queue_slot(p: Player, local: i32) -> u64 {
+    let n = p.lib.queue.len()
+    if n == 0 { return 0 }
+    std.num.min(n - 1,(std.num.max(0,local + p.side_scroll) / 64).to_u64())
+}
+
+priv fn queue_release(p: Player, local: i32, inside: bool) -> Action {
+    let .Some(src) = p.drag else { return .Idle }
+    if !inside || p.drag_count != p.lib.queue.len() || src >= p.lib.queue.len() { return .Idle }
+    let dst = queue_slot(p,local)
+    if src != dst && p.drag_moved { return .Drop(dst) }
+    if src == dst && !p.drag_handle && !p.drag_moved { return .Select(src) }
+    .Idle
+}
+
+priv fn queue_item(p: Player, i: u64, x: i32, y: i32, w: i32, hot: bool, lifted: bool) needs { Desk } {
+    let id = p.lib.queue[i]
+    let t = p.lib.songs[id]
+    let active = i == p.lib.cursor
+    if lifted {
+        Desk.box(x + 7,y + 5,w - 14,62,13,0x00000040)
+        Desk.box(x + 5,y + 2,w - 10,62,13,0x00000022)
+        Desk.material(x + 6,y,w - 12,62,12,PANEL,SHEET)
+        Desk.box(x + 9,y + 20,3,22,1,RED)
+    } else {
+        surface(x + 7,y,w - 14,62,11,if active { 0x30161eff } else { 0 },HOVER,SELECTED,hot)
+    }
+    cover(p.lib,id,x + 16,y + 10,42)
+    if active && p.playing {
+        Desk.box(x + 16,y + 10,42,42,7,0x00000080)
+        bars(x + 28,y + 16,30,time_phase(p),p.peak,WHITE)
+    }
+    let remove = hot && !active
+    let room = w - (if remove { 146 } else { 119 })
+    title(t.title,x + 69,y + 11,15,if active { RED } else { WHITE },room)
+    text(t.artist,x + 69,y + 34,13,DIM,room)
+    if remove { Desk.icon(IC_CLOSE,x + w - 66,y + 23,16,if Desk.x() >= x + w - 74 && Desk.x() < x + w - 42 { RED } else { DIM }) }
+    Desk.icon(IC_GRIP,x + w - 36,y + 22,18,if lifted || hot && Desk.x() >= x + w - 42 { PINK } else { MUTED })
+}
+
+// Remove the lifted occurrence, then open a fractional gap between neighbors.
+// The target slot and the committed permutation never depend on animation.
+priv fn queue_row_y(i: u64, src: u64, gap: f32) -> i32 {
+    let packed = if i > src { i - 1 } else { i }
+    let offset = ease(std.num.clamp(packed.to_f32() + 1.0 - gap,0.0,1.0))
+    packed.to_i32() * 64 + (offset * 64.0 + 0.5).to_i32()
+}
+
+priv fn queue_rows(p: Player, mut a: Action, x: i32, top: i32, w: i32, height: i32, bottom: i32) needs { Desk } {
+    let n = p.lib.queue.len()
+    let first = std.num.max(0,p.side_scroll / 64 - 1).to_u64()
+    let end = std.num.min(n,first + (bottom / 64).to_u64() + 3)
+    if first >= end { return }
+    Desk.clip(x,top,w,height)
+    defer Desk.unclamp()
+    let local = Desk.y() - top
+    let src = p.drag ?? n
+    let moving_row = src < n && p.drag_moved && hover(x,top,w,height)
+    let dst = queue_slot(p,local)
+    if moving_row {
+        let y = top + dst.to_i32() * 64 - p.side_scroll
+        Desk.box(x + 8,y,w - 16,62,11,0xffffff0c)
+        Desk.box(x + 12,y + (if dst > src { 60 } else { 0 }),w - 24,2,1,RED)
+    }
+    for i in first..end {
+        if moving_row && i == src { continue }
+        let offset = if moving_row { queue_row_y(i,src,p.drag_gap) } else { i.to_i32() * 64 }
+        let y = top + offset - p.side_scroll
+        if y + 62 <= top || y >= top + height { continue }
+        let hot = p.drag.is_none() && hover(x + 6,y,w - 12,62) && local >= 0 && local < height
+        queue_item(p,i,x,y,w,hot,false)
+        if hot {
+            let action = queue_pointer(i,p.lib.queue[i],x + w - Desk.x(),i == p.lib.cursor,Desk.click(0),Desk.up(0),Desk.click(1))
+            if !(action is .Idle) { a = action }
+        }
+    }
+    if moving_row {
+        let y = top + std.num.clamp(local - p.drag_offset,0,height - 62)
+        queue_item(p,src,x,y,w,false,true)
+    }
+}

@@ -1,0 +1,80 @@
+namespace eargasm
+
+priv fn explore_terms() -> Vec<str> {
+    ["","New music releases","Focus music","Chill music","Workout music","Party music","Sleep music","Global Top 100 songs chart"]
+}
+
+/// Destinations sit next to the page heading. Only the item under the
+/// pointer gains a surface. The artwork and track list stay prominent.
+priv fn discover_link(label: str, icon: i32, x: i32, y: i32, w: i32, small: bool) -> bool needs { Desk } {
+    let hot = hover(x,y,w,34)
+    highlight(x,y,w,34,12,hot)
+    Desk.caption(label,icon,x,y,w,34,if small { 12 } else { 14 },0,1,if hot { WHITE } else { PINK })
+    hot && Desk.click(0)
+}
+
+priv fn explore(mut a: Action, x: i32, w: i32) needs { Desk } {
+    let small = w < 590
+    let size: i32 = if small { 20 } else { 26 }
+    Desk.caption("Discover",-1,x,76,122,36,size,1,0,WHITE)
+    let stats: i32 = if small { 89 } else { 111 }
+    let follows: i32 = if small { 99 } else { 118 }
+    let charts: i32 = if small { 144 } else { 174 }
+    let start = x + w - stats - follows - charts
+    if discover_link("Statistics",IC_BARS,start,77,stats,small) { a = .Go(.Stats) }
+    if discover_link("Following",IC_PIN_OUTLINE,start + stats,77,follows,small) { a = .Go(.Followed) }
+    if discover_link("Charts & podcasts",IC_DISCOVER_OUTLINE,x + w - charts,77,charts,small) { a = .Search }
+    let names = ["Top 50","New","Focus","Chill","Workout","Party","Sleep"]
+    let strip = std.num.min(w,620)
+    let left = x + (w - strip) / 2
+    Desk.material(left,120,strip,40,20,PANEL,PANE)
+    let colors: [u32; 7] = [0x86364aff,0x704984ff,0x374b89ff,0x226960ff,0x965133ff,0x8c375aff,0x4c427bff]
+    for i in 0..names.len() {
+        let start_x = left + 5 + (strip - 10) * i.to_i32() / 7
+        let end_x = left + 5 + (strip - 10) * (i.to_i32() + 1) / 7
+        let hot = hover(start_x,123,end_x - start_x,34)
+        surface(start_x + 1,123,end_x - start_x - 2,34,17,colors[i],0x383036ff,0,hot)
+        Desk.caption(names[i],-1,start_x,123,end_x - start_x,34,if small { 12 } else { 14 },0,1,0xffffffff)
+        if hot && Desk.click(0) { a = .Explore(i) }
+    }
+}
+
+priv fn source_name(provider: Server) -> str {
+    match provider {
+        .TrackList => "Tracks", .Releases => "Album", .Cider => "Cider", .Jellyfin => "Jellyfin", .Subsonic => "Subsonic", .Chart => "Top 50",
+        .Playlist => "Playlists", .Video => "Videos", .Catalog => "Songs", .Artist => "Artists", .Album => "Albums", .Podcast => "Podcasts", .Episode => "Episodes",
+    }
+}
+
+priv fn sources(p: Player, mut a: Action, x: i32, w: i32) needs { Desk } {
+    let source = if in_tracks(p) { p.parent.rows[p.parent.selected].server } else { p.provider }
+    let choices: Vec<Server> = [.Catalog,.Album,.Artist,.Playlist,.Video]
+    Desk.material(x,73,w,40,20,PANEL,PANE)
+    for i in 0..choices.len() {
+        let (left,width) = segment_bounds(x,w,i.to_i32(),5)
+        let active = remote_view(p) && source == choices[i]
+        if segment(source_name(choices[i]),-1,left,76,width,34,13,active) { a = .Find(choices[i]) }
+    }
+    let active = remote_view(p)
+    let row = 73 + 40 + CHROME_GAP
+    let center = row + 16
+    Desk.system_text("YouTube Music",x + 4,center,13,1,PINK,104)
+    if link_hit(x,row,108,32) { a = .OpenMusic }
+    Desk.system_text("Podcasts",x + 116,center,13,1,if active && (p.provider == .Podcast || p.provider == .Episode) { PINK } else { DIM },70)
+    if link_hit(x + 110,row,76,32) { a = .Find(.Podcast) }
+    Desk.system_text("Top 50",x + 194,center,13,1,if active && p.provider == .Chart { PINK } else { DIM },46)
+    if link_hit(x + 188,row,54,32) { a = .Find(.Chart) }
+    if market_button(p.market,x + 246,row) { a = .Markets }
+    if p.cider_enabled {
+        Desk.system_text("Cider",x + 302,center,13,1,if active && p.provider == .Cider { PINK } else { DIM },48)
+        if link_hit(x + 294,row,54,32) { a = .Find(.Cider) }
+        if p.cider_pending > 0 { Desk.shimmer(x + 350,center - 10,64,20,10) }
+        else if icon_btn(IC_PLAY,x + 356,center - 8,16,DIM) { a = .Cider(true) }
+        if p.cider_pending == 0 && icon_btn(IC_PAUSE,x + 390,center - 8,16,DIM) { a = .Cider(false) }
+    }
+    let offset: i32 = if p.cider_enabled { 418 } else { 302 }
+    if w >= offset + 116 {
+        if tab("Subscriptions",x + w - 112,row,108,32,12,active && p.provider == .Podcast && p.server_query.is_empty()) { a = .Subscriptions }
+        if w - offset > 290 { Desk.system_text("Choose a chart country",x + offset,center,13,0,MUTED,w - offset - 120) }
+    }
+}

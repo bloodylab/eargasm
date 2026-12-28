@@ -1,0 +1,117 @@
+namespace eargasm
+
+priv fn choose_episode(mut p: Player, i: u64, intent: AfterSave) needs { Desk, std.sys.Fs } {
+    if !browsing_episodes(p) || i >= p.remote.len() { return }
+    let row = p.remote[i]
+    let show = p.shows[p.show_index]
+    if row.server != .Episode || show.server != .Podcast || row.show_id == 0 ||
+        show.id != p.server_query || show.id != "${row.show_id}" { return }
+    if p.local_hits.lookup(i) is .Some(id) {
+        if id >= p.lib.songs.len() || p.lib.songs[id].missing { return }
+        if intent == .Play { p.server_ticket += 1 }
+        apply_library_action(mut p,id,intent)
+        return
+    }
+    if row.enclosure.is_empty() || p.saving.contains(row.origin) { return }
+    for job in p.pending {
+        if job is .Keep(other,_,_) && other.origin == row.origin { return }
+    }
+    if intent == .Play { p.server_ticket += 1 }
+    let ticket = save_ticket(p,intent)
+    p.pending.push(.Keep(Remote { server: .Episode, id: row.id.clone(), show_id: row.show_id,
+        origin: row.origin.clone(), enclosure: row.enclosure.clone(), title: row.title.clone(),
+        artist: show.title.clone(), album: show.title.clone() },intent,ticket))
+}
+
+/// Validate every hop. The integration harness cannot follow redirects off
+/// its one loopback origin, and public metadata cannot opt into the harness.
+priv fn enclosure_allowed(value: str, fixture: bool) -> bool {
+    if value.is_empty() || value.len() > 8192 || value.contains("\\") || value.contains("#") { return false }
+    for c in value.chars() { if c <= 32 || c >= 127 { return false } }
+    if fixture { return value.starts_with("http://127.0.0.1:19882/episode/") }
+    if !value.starts_with("https://") { return false }
+    let url = std.url.parse(value) ?? return false
+    if !url.userinfo.is_empty() || url.port.is_some() || !url.host.contains(".") ||
+        url.host.ends_with(".localhost") || url.host.ends_with(".local") || url.host.ends_with(".internal") ||
+        (try std.sys.Ipv4Addr.parse(url.host)).is_ok() { return false }
+    let authority = value[8..value.len()].clone().split("/")[0].lower()
+    if authority != url.host && authority != "${url.host}:443" { return false }
+    for label in url.host.split(".") {
+        if label.is_empty() || label.len() > 63 || label.starts_with("-") || label.ends_with("-") { return false }
+        for c in label.chars() {
+            if !(c == 45 || (c >= 48 && c <= 57) || (c >= 97 && c <= 122)) { return false }
+        }
+    }
+    true
+}
+
+// The signed link goes in the child environment, outside argv and the library.
+// Never forward a server API key or let curl follow a redirect on its own.
+priv fn enclosure_transfer(first: str, temp: str, fixture: bool) -> bool needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let url = first.clone()
+    for _ in 0..6 {
+        if !enclosure_allowed(url,fixture) { return false }
+        let cmd = std.sys.argv_command(["curl","--disable","--globoff","--silent","--fail","--proto",
+            if fixture { "=http" } else { "=https" },"--connect-timeout","5","--max-time","60",
+            "--max-filesize","104857600","--output",temp.clone(),"--write-out","%{http_code}:%{redirect_url}",
+            "--variable","%EARGASM_MEDIA_URL","--expand-url","{{EARGASM_MEDIA_URL}}"])
+        let env: Vec<str> = ["EARGASM_MEDIA_URL=$url"]
+        for key in ["PATH","SystemRoot","HTTPS_PROXY","https_proxy","ALL_PROXY","all_proxy","NO_PROXY","no_proxy","SSL_CERT_FILE","CURL_CA_BUNDLE"] {
+            if std.sys.Env.var(key) is .Some(v) { env.push("$key=$v") }
+        }
+        cmd.env = .Some(move env)
+        cmd.timeout_ns = 62000000000
+        cmd.stdout = .Capture
+        let status = service_reply(routed(move cmd,url)) ?? return false
+        if status == "200:" { return valid_download(temp) }
+        if !status.starts_with("301:") && !status.starts_with("302:") && !status.starts_with("303:") &&
+            !status.starts_with("307:") && !status.starts_with("308:") { return false }
+        url = status[4..status.len()].clone()
+    }
+    false
+}
+
+priv fn episode_format(path: str) -> Option<str> needs { std.sys.Process, std.sys.Fs } {
+    let cmd = std.sys.argv_command([media_tool("ffprobe"),"-v","error","-protocol_whitelist","file",
+        "-format_whitelist","mp3,wav,flac,mov,aac,ogg","-select_streams","a:0","-show_entries",
+        "stream=codec_name:format=format_name","-of","json","-i",path.clone()])
+    cmd.timeout_ns = 8000000000
+    cmd.stdout = .Capture
+    let data = service_reply(move cmd) ?? return .None
+    let root = std.json.Cursor.new(data)
+    let streams = root.field("streams") ?? return .None
+    let audio = streams.next_elem() ?? return .None
+    let .Some(stream) = audio else { return .None }
+    let codec = stream.str_or("codec_name","") ?? return .None
+    let format = root.field("format") ?? return .None
+    let kind = format.str_or("format_name","") ?? return .None
+    if kind == "mp3" && codec == "mp3" { return .Some("mp3") }
+    if kind == "wav" && codec.starts_with("pcm_") { return .Some("wav") }
+    if kind == "flac" && codec == "flac" { return .Some("flac") }
+    if kind == "ogg" && codec == "vorbis" { return .Some("ogg") }
+    if kind == "ogg" && codec == "opus" { return .Some("opus") }
+    if kind.starts_with("mov,") && (codec == "aac" || codec == "alac") { return .Some("m4a") }
+    if kind == "aac" && codec == "aac" { return .Some("aac") }
+    .None
+}
+
+priv fn fetch_episode(remote: Remote) -> Option<Track> needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let id = std.num.parse_u64(remote.id) ?? return .None
+    if remote.server != .Episode || remote.show_id == 0 || id == 0 || remote.origin != "episode:${remote.show_id}:$id" { return .None }
+    let fixture = std.sys.Env.var("EARGASM_FIXTURE") == .Some("1")
+    let directory = std.path.join(std.path.parent(state_path()) ?? return .None,"offline")
+    std.sys.Fs.make_dir_all(directory) ?? return .None
+    let name = std.enc.hex_32(std.hash.blake3(remote.origin))
+    let base = std.path.join(directory,name)
+    let temp = "$base.${std.sys.Process.pid()}.part"
+    defer { let _ = try std.sys.Fs.remove(temp) }
+    if !enclosure_transfer(remote.enclosure,temp,fixture) { return .None }
+    let ext = episode_format(temp) ?? return .None
+    let path = "$base.$ext"
+    std.sys.Fs.rename(temp,path) ?? return .None
+    let revision = source_revision(std.sys.Fs.stat(path) ?? return .None)
+    let song = Track { path: move path, revision: move revision, title: remote.title.clone(),
+        artist: remote.artist.clone(), album: remote.album.clone(), genre: "Podcast", server_origin: remote.origin.clone() }
+    if needs_decode(song.path) { song.decoded = convert(song.path,false) ?? return .None }
+    .Some(move song)
+}

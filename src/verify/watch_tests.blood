@@ -1,0 +1,136 @@
+namespace eargasm
+
+test "watch keeps album edits and moves in their existing playlist and queue slots" {
+    let p = Player { today: 70, lib: Library { demos: false } }
+    let track = Track { path: "/music/a.wav", title: "Test", album: "Old", artist: "Host",
+        server_origin: "j:test:42", liked: true, pinned: true, plays: 8, heard: 90, stars: 4, explicit_override: true, blocked: true }
+    assert merge_track(mut p,"",move track)
+    p.today = 100
+    p.lib.lists.push(Playlist { name: "Mix", songs: [0,0] })
+    p.lib.queue = [0,0]
+    p.lib.history = [0]
+    assert mark_missing(mut p,"/music/a.wav")
+    assert !mark_missing(mut p,"/music/a.wav")
+    let fresh = local_track("/music/a.wav")
+    fresh.revision = "2"
+    fresh.album = "New"
+    fresh.explicit = true
+    assert merge_track(mut p,"",move fresh)
+    assert p.lib.songs[0].album == "New" && !p.lib.songs[0].missing
+    let moved = local_track("/music/b.wav")
+    moved.revision = "2"
+    assert merge_track(mut p,"/music/a.wav",move moved)
+    assert !p.paths.contains("/music/a.wav") && p.paths.get_cloned("/music/b.wav") == .Some(0)
+    assert p.lib.songs.len() == 1 && valid(p.lib)
+    let t = p.lib.songs[0]
+    assert t.liked && t.pinned && t.blocked && t.plays == 8 && t.heard == 90 && t.added == 70 && t.stars == 4
+    assert t.server_origin == "j:test:42"
+    assert t.explicit_override && !t.explicit
+    assert p.lib.lists[0].songs == [0,0] && p.lib.queue == [0,0] && p.lib.history == [0]
+}
+
+test "watch skips missing songs and stops when the whole queue is missing" {
+    let l = initial()
+    l.songs[1].missing = true
+    assert destination(l,true,false,0) == .Some(2)
+    assert destination(l,false,false,0) == .Some(2)
+    l.shuffle = true
+    assert destination(l,true,false,0) == .Some(2)
+    l.mode = 1
+    l.songs[0].missing = true
+    l.songs[2].missing = true
+    assert destination(l,true,false,0).is_none()
+    l.shuffle = false
+    assert destination(l,true,false,0).is_none()
+}
+
+test "watch scopes absence to a scanned root and ignores unvisited files that still exist" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/music")?
+        std.sys.write_text("/music/real.wav","a")?
+        let l = Library { demos: false }
+        for path in ["/music/real.wav","/music/deleted.wav","/music2/outside.wav"] { l.songs.push(local_track(path)) }
+        let known = watch_index(l)
+        assert absent_files(known,["/music"],Set.new()) == ["/music/deleted.wav"]
+        let before = source_revision(std.sys.Fs.stat("/music/real.wav")?)
+        std.sys.write_text("/music/real.wav","changed")?
+        assert before != source_revision(std.sys.Fs.stat("/music/real.wav")?)
+    }
+}
+
+@tag("device")
+test "watch probes changes, coalesces renames and reuses tags on reconnect" {
+    provide { std.sys.Host } {
+        let root = "target/watch-${std.sys.Process.pid()}"
+        std.sys.Fs.make_dir_all(root)?
+        let path = std.path.join(root,"a.flac")
+        let renamed = std.path.join(root,"b.flac")
+        let results = std.sync.Channel.new<Import>(8)
+        defer std.sync.Channel.release(move results)
+        let known: Map<str,WatchFile> = Map.new()
+        for title in ["Before","Longer title"] {
+            let cmd = std.sys.argv_command([media_tool("ffmpeg"),"-v","error","-nostdin","-y","-f","lavfi","-i","anullsrc","-t","0.1","-metadata","title=$title",path.clone()])
+            let _ = std.sys.Process.run(cmd)?
+            rescan(mut known,[root.clone()],results,false)
+            let .Ok(.Replaced(old,song)) = results.try_recv() else { assert false
+                return }
+            assert old.is_empty() && song.title == title && song.path == path
+            rescan(mut known,[root.clone()],results,false)
+            assert results.len() == 0
+        }
+        std.sys.Fs.rename(path,renamed)?
+        rescan(mut known,[root.clone()],results,false)
+        let .Ok(.Replaced(old,song)) = results.try_recv() else { assert false
+            return }
+        assert old == path && song.path == renamed && results.len() == 0
+        std.sys.Fs.rename(renamed,"$renamed.hidden")?
+        rescan(mut known,[root.clone()],results,false)
+        assert results.try_recv() is .Ok(.Missing(_))
+        rescan(mut known,[root.clone()],results,false)
+        assert results.len() == 0
+        std.sys.Fs.rename("$renamed.hidden",renamed)?
+        rescan(mut known,[root.clone()],results,false)
+        assert results.try_recv() is .Ok(.Restored(_))
+        rescan(mut known,[root.clone()],results,false)
+        assert results.len() == 0
+        std.sys.Fs.remove(renamed)?
+        std.sys.Fs.remove(root)?
+    }
+}
+
+@tag("device")
+test "opening, cancelling and selecting a music folder stay quiet without hiding errors" {
+    provide { Desk, std.sys.Host } {
+        let p = Player { lib: Library { demos: false } }
+        p.lib.watch = false
+        p.listens.checked = true
+        let requests = std.sync.Channel.new<Job>(4)
+        defer std.sync.Channel.release(move requests)
+        let results = std.sync.Channel.new<Import>(8)
+        defer std.sync.Channel.release(move results)
+        let known: Map<str,WatchFile> = Map.new()
+        dispatch(mut p,.Import)
+        let _ = drain(mut p,requests,requests,results)
+        assert requests.try_recv() is .Ok(.Path(""))
+        assert p.notice.message.is_empty() && p.notice.until == 0.0
+        import_local(mut known,"",results)
+        assert results.len() == 0
+        let root = "target/pick-${std.sys.Process.pid()}"
+        std.sys.Fs.make_dir_all(root)?
+        let path = std.path.join(root,"silence.wav")
+        let cmd = std.sys.argv_command([media_tool("ffmpeg"),"-v","error","-nostdin","-y","-f","lavfi","-i","anullsrc","-t","0.1",path.clone()])
+        let _ = std.sys.Process.run(cmd)?
+        import_local(mut known,root,results)
+        let _ = drain(mut p,requests,requests,results)
+        assert p.lib.folders.len() == 1 && p.lib.songs.len() == 1 && p.visible.len() == 1
+        assert p.notice.message.is_empty() && p.notice.until == 0.0
+        std.sys.Fs.remove(path)?
+        std.sys.Fs.remove(root)?
+        import_local(mut known,root,results)
+        let _ = drain(mut p,requests,requests,results)
+        assert !p.notice.message.is_empty() && p.notice.until > 0.0
+        p.dirty = false
+        dispatch(mut p,.DismissNotice)
+        assert p.notice.until == 0.0 && !p.dirty && !p.playing
+    }
+}

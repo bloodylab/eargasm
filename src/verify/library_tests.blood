@@ -1,0 +1,85 @@
+namespace eargasm
+
+test "state and metadata" {
+    let l = initial()
+    assert valid(l)
+    assert valid(std.json.decode<Library>(std.json.encode(l))?)
+    assert current(l) == .Some(0)
+    assert local_track("/Music/Album/Band - One - Two.MP3").title == "One - Two"
+    assert clock_text(63) == "1:03"
+    remember(mut l, 1)
+    reorder(mut l, 0, 2)
+    assert current(l) == .Some(0)
+    assert destination(l, true, false, 1) == .None
+}
+test "lyrics" {
+    let lines = parse_lrc("[00:02.03][00:01.2]test\n[ar:unknown]\n[00:20]end")
+    assert lines.len() == 3
+    assert line_index(lines, 1199) == .None
+    assert line_index(lines, 2030) == .Some(1)
+}
+test "folder" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/music")?
+        std.sys.write_text("/music/a.wav", "test")?
+        let paths: Set<str> = Set.new()
+        let l = initial()
+        scan(mut l, mut paths, "/music", 0)
+        assert l.songs.len() == 4
+    }
+}
+
+test "views" {
+    let p = Player { lib: initial() }
+    go(mut p, .Search)
+    p.query = "BLoom"
+    refresh(mut p)
+    assert p.visible == [1]
+    go(mut p, .History)
+    assert p.visible.is_empty()
+    provide { std.sys.MemFs } {
+        let revision = Revision {}
+        assert save("/test/library", p.lib,mut revision)
+        assert restore("/test/library",mut revision).is_some()
+    }
+}
+
+test "metadata overrides file fallback" {
+    let song = local_track("a.mp3")
+    tag(mut song,"{\"format\":{\"duration\":\"45.2\",\"tags\":{\"artist\":\"Two\",\"title\":\"One\"}}}")
+    assert song.title == "One" && song.artist == "Two" && song.duration == 45
+}
+
+test "relative transport values and minutes" {
+    assert number("1:30",4) == .Some(90)
+    assert number("-500",10) == .Some(0)
+    assert number("+10",10) == .Some(20)
+    assert number("9:71",9).is_none()
+    assert number("18446744073709551615",0).is_none()
+}
+
+test "metadata command captures standard output" {
+    let cmd = request(.Jellyfin,"https://library.test","Items?Limit=25","")
+    assert cmd.stdout == .Capture
+    assert cmd.args.contains("--expand-header")
+    assert !cmd.args.contains("--location")
+}
+
+@tag("device")
+test "real FLAC metadata, decoder and position" {
+    provide { Desk, std.sys.Host } {
+        std.sys.Fs.make_dir_all("target")?
+        let path = "target/test.flac"
+        let cmd = std.sys.argv_command(["ffmpeg","-v","error","-y","-i","assets/0.mp3","-metadata","title=Device fixture","-t","6",path.clone()])
+        let _ = std.sys.Process.run(cmd)?
+        let t = local_track(path)
+        inspect(mut t)
+        assert t.title == "Device fixture" && t.duration == 6
+        let _ = Desk.probe(1)
+        defer Desk.close_audio()
+        assert Desk.load(path,0) == 1
+        Desk.seek(3.0)
+        assert Desk.pump(0.0,1.0,0,1.0) == 1
+        assert Desk.time(0) >= 2.9 && Desk.time(0) < 3.2
+    }
+}

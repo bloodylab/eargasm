@@ -1,0 +1,435 @@
+namespace eargasm
+
+/// The host clock enters the view here. Capture mode advances a fixed clock
+/// instead, so artwork QA exercises the same shader on every run.
+priv fn window(args: Vec<str>, dir: str, requests: std.sync.Channel<Job>, lookups: std.sync.Channel<Job>, results: std.sync.Channel<Import>) -> u8 needs { Desk, Vault, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock } {
+    let begin = std.perf.now_ns()
+    let path = state_path()
+    let dev = args.get_cloned(0) == .Some("--dev-window")
+    let capture = args.get_cloned(0) == .Some("--capture")
+    let controls = capture && args.contains("--controls")
+    let pictures = args.get_cloned(0) == .Some("--pictures")
+    let measure = args.get_cloned(0) == .Some("--frames")
+    let scrolling = measure && args.contains("--scroll")
+    let tide = (pictures || measure) && args.contains("--tide")
+    let halo = tide || ((pictures || measure) && args.contains("--halo"))
+    let checking = capture || pictures || measure
+    let revision = Revision {}
+    let state: Option<Library> = if checking { .Some(initial()) } else { restore(path,mut revision) }
+    let .Some(lib) = state else {
+        std.sys.Stdio.eprintln("Could not read $path. Your file was left intact.")
+        return 2
+    }
+    let p = Player { lib: move lib, today: Desk.day() }
+    if market_ok(p.lib.chart_country) { p.market = p.lib.chart_country.clone() }
+    if scrolling { scroll_fixture(mut p) }
+    if halo { p.page = .Playing; p.lib.stage = 1 }
+    if tide { p.lib.visualizer = 4 }
+    if !checking { p.lyric_dir = std.path.join(std.path.parent(path) ?? ".","lyrics") }
+    if p.lib.demos {
+        for i in 0..3 { p.lib.songs[i].duration = demo_length(i) }
+    }
+    if !checking { p.proxy = load_proxy() }
+    if !checking { load_accounts(mut p) }
+    refresh(mut p)
+    p.paths = path_index(p.lib)
+    if !checking && !p.paths.is_empty() {
+        let _ = requests.try_send(.Known(watch_index(p.lib)))
+    }
+    let frames_dir = if tide { "target/tide-frames" } else if halo { "target/halo-frames" } else { "target/frames" }
+    if pictures { std.sys.Fs.make_dir_all(frames_dir) ?? return 3 }
+    if capture { std.sys.Fs.make_dir_all("target") ?? return 3 }
+    if Desk.open() == 0 { return 1 }
+    if !checking {
+        Desk.connect()
+        Desk.geometry(p.lib.left,p.lib.top,p.lib.width,p.lib.height)
+    }
+    let opened = std.perf.now_ns()
+    if Desk.assets() == 0 { return 1 }
+    defer Desk.close()
+    if controls {
+        // Warm both display buffers before reading the presented image.
+        for _ in 0..3 { capture_progress() }
+        Desk.shot("target/progress.png")
+        for _ in 0..3 { capture_feedback() }
+        Desk.shot("target/feedback.png")
+    }
+    let times: Vec<u64> = []
+    let last = std.perf.now_ns()
+    let frame: u64 = 0
+    let check_at: f64 = 0.0
+    let persist_at: f64 = 0.0
+    let paint_at: f64 = 0.0
+    let previous_draw: f64 = 0.0
+    let invalid = true
+    let toast = false
+    let first: u64 = 0
+    if current(p.lib) is .Some(id) {
+        select_lyrics(mut p,id)
+        p.elapsed = p.lib.resume.to_f32()
+    }
+    if !checking && !dev && !args.is_empty() && !control(mut p,args) {
+        std.sys.Stdio.eprintln(command_error(args))
+        return 2
+    }
+    let accent = AlbumAccent {}
+    let session = Session {}
+    defer Desk.policy(0,0)
+    while !p.quitting {
+        if Desk.quit() {
+            if checking || !p.lib.background { break }
+            Desk.window(32)
+        }
+        let native = Desk.command()
+        if !checking && native > 0 {
+            if native == 1 || native == 2 || native == 5 || native == 6 || native == 28 || (native >= 14 && native <= 20) {
+                Desk.show()
+                if p.mini { dispatch(mut p,.Mini) }
+            }
+            dispatch(mut p,menu_action(native))
+            invalid = true
+        }
+        let now = Desk.now()
+        if !checking && now >= check_at {
+            if accept(mut p,dir) { invalid = true }
+            if dev && (!p.playing || (std.sys.Fs.exists("target/stop") ?? false)) && (std.sys.Fs.exists("target/restart") ?? false) { break }
+            check_at = now + 0.10
+        }
+        let playing = p.playing
+        let before = p.lib.cursor
+        if (p.eq_drag || p.eq_compare) && (!Desk.down(0) || !Desk.focused() || p.mini || p.page != .Settings || p.settings_tab != 15) {
+            p.eq_drag = false
+            p.eq_compare = false
+            invalid = true
+        }
+        pump(mut p)
+        if !checking {
+            if update_accent(mut accent,p.lib) { invalid = true }
+            publish(mut session,p)
+            if !p.mini && Desk.hidden() == 0 && Desk.width() >= 840 && Desk.height() >= 590 {
+                p.lib.left = Desk.coordinate(0)
+                p.lib.top = Desk.coordinate(1)
+                p.lib.width = Desk.width()
+                p.lib.height = Desk.height()
+            }
+        }
+        if before != p.lib.cursor || playing != p.playing || !p.pending.is_empty() { invalid = true }
+        if drain(mut p,requests,lookups,results) { invalid = true }
+        if toast != (p.notice.until > now) {
+            toast = p.notice.until > now
+            invalid = true
+        }
+        if p.dirty && now >= persist_at && !checking {
+            p.lib.resume = p.elapsed.to_u64()
+            p.dirty = !save(path,p.lib,mut revision)
+            if p.dirty { notify(mut p,"Could not save your library") }
+            persist_at = now + 3.0
+        }
+        let hidden = !checking && frame > 2 && Desk.hidden() != 0
+        sync_video(mut p,hidden)
+        if hidden {
+            invalid = true
+            Desk.poll()
+            Desk.idle(if p.playing { 0.012 } else { 0.25 })
+            continue
+        }
+        let activity = Desk.activity() != 0
+        if activity { p.last_input = now }
+        if (invalid || checking || frame == 0) && p.page == .Playing && p.lib.stage == 0 {
+            p.upcoming = queue_seconds(p.lib)
+        }
+        let animated = (p.playing && p.lib.motion) || (!p.video_file.is_empty() && (p.playing || now - p.last_input < 1.0)) || moving(p.lib.motion,p.playing,now,p.last_input) && (if p.mini { p.lib.shape != 0 } else { p.lib.wallpaper || p.page == .Home || p.page == .Playing || p.page == .Discover })
+        if !checking && !animated && frame > 2 && !invalid && !activity && now < paint_at {
+            // Continue feeding the decoder independently from the progress
+            // indicator. An OS input event wakes this wait immediately.
+            Desk.idle(std.num.min(paint_at - now,if p.playing { 0.020 } else { 0.20 }))
+            continue
+        }
+        // Even with decorative motion disabled the elapsed rail needs regular updates.
+        paint_at = now + if p.playing { 1.0 / 30.0 } else if p.page == .Playing && p.lib.hide { 0.125 } else { 10.0 }
+        if scrolling { p.scroll = (frame * 38).to_i32() } else { scroll(mut p) }
+        // Keep visual phase independent of the transport, timers and UI
+        // notifications. Drop elapsed time while paused or occluded.
+        let dt = std.num.clamp(now - previous_draw,0.0,0.05)
+        previous_draw = now
+        advance_pulse(mut p,dt.to_f32())
+        if halo || (controls && frame >= 212 && frame < 244) { Desk.visual_sample(frame.to_i32()) }
+        else { Desk.visual_frame(if !p.lib.motion || !p.loaded { 0 } else if p.playing { 1 } else { 2 },dt.to_f32()) }
+        if pictures { p.phase = frame.to_f32() / 60.0 }
+        else if !capture && (animated || measure || p.playing) { p.phase += dt.to_f32() }
+        if p.drag.is_some() {
+            update_queue_drag(mut p,Desk.x(),Desk.y(),now)
+            if p.drag_moved { paint_at = now + 0.016 }
+        }
+        let key = keys(mut p)
+        let released = Desk.up(0)
+        let down = Desk.down(0)
+        if !down {
+            if p.scrub is .Some(seconds) {
+                p.scrub = .None
+                dispatch(mut p,.Seek(seconds))
+            }
+        }
+        if p.loaded && p.playing {
+            p.playhead = follow_playhead(p.playhead,p.elapsed.to_f64(),Desk.now(),p.lib.speed)
+        }
+        Desk.art_motion(if p.playing && p.lib.motion { 1 } else { 0 })
+        Desk.shimmer_frame(if !p.lib.motion || p.lib.battery { -1.0 } else if checking { p.phase } else { (now % 180.0).to_f32() })
+        p.frame_time = now
+        if update_dock(mut p,dt.to_f32(),checking) { paint_at = now }
+        if p.scroll_pending != 0 { paint_at = now }
+        Desk.feedback_frame(now,!checking && p.lib.motion && !p.lib.battery,Desk.click(0))
+        let a = draw(p,key)
+        if Desk.shimmer_moving() != 0 || Desk.feedback_moving() != 0 || Desk.motion_moving() != 0 { paint_at = now }
+        if !p.mini && p.lib.motion && notice_lift(p.notice,now) > 0 { paint_at = now }
+        let due = Desk.art_next()
+        if due > 0.0 { paint_at = std.num.min(paint_at,now + due) }
+        invalid = !(a is .Idle) || !(key is .Idle) || released
+        if !checking && native == 0 { dispatch(mut p,if key is .Idle { a } else { key }) }
+        if p.accounts.pending != 0 && !checking {
+            apply_account(mut p)
+            invalid = true
+        }
+        if !p.pending_proxy.is_empty() && !checking {
+            if save_proxy(p.pending_proxy) {
+                p.proxy = p.pending_proxy.clone()
+                announce(mut p,IC_CHECK,"Network preferences saved")
+            } else { notify(mut p,"Could not save proxy settings") }
+            p.pending_proxy = ""
+            invalid = true
+        }
+        if !down { p.column_drag = .None }
+        if released || !down { p.drag = .None; p.source = .None }
+        if frame == 0 { first = std.perf.now_ns() }
+        if controls && frame % 4 == 3 {
+            let index = frame / 4
+            let names = ["home","settings","keys","discover","library","search","compact","playlist","stats","podcasts","episodes","outputs","releases","stage","menu","calendar","calibration","sound","wide","liked","discover-small","appearance","daylight","notice-light","notice","shimmer","shimmer-late","shimmer-still","shimmer-podcast","shimmer-episodes","shimmer-server","lookup-failed","lookup-empty","shimmer-light","markets","shimmer-albums","tracks","smart","connections","accounts","server-lists","colors","record","record-queue","record-lyrics","visual-settings","halo","silk","artwork","themes","sources","sources-off","empty","tide","aurora","stream","eclipse","resonance","poster","scene-picker","eq","adaptive","artist","mini"]
+            Desk.shot("target/${names[index]}.png")
+            if index + 1 == names.len() { return 0 }
+            if index == 7 {
+                for i in 0..7 { p.lib.days.push(Daily { day: p.today - 6 + i,starts: i + 1,ms: (i * 13 + 19) % 31 * 60000 }) }
+            }
+            if index == 5 { Desk.geometry(40,70,840,590) }
+            if index == 6 { p.lib.lists.push(Playlist { name: "Favorites" }) }
+            let views: Vec<Page> = [.Settings,.Keys,.Discover,.Library,.Search,.Settings,.Playlist,.Stats,.Search,.Search,.Settings,.Search,.Playing,.Home,.Stats,.Settings,.Settings,.Home,.Liked,.Discover,.Settings,.Home,.Home,.Home,.Search,.Search,.Search,.Search,.Search,.Search,.Search,.Search,.Search,.Search,.Library,.Search,.Playlist,.Settings,.Settings,.Settings,.Settings,.Playing,.Playing,.Playing,.Settings,.Playing,.Playing,.Playing,.Settings,.Settings,.Settings,.Home,.Playing,.Playing,.Playing,.Playing,.Playing,.Playing,.Playing,.Settings,.Settings,.Discover,.Home]
+            p.settings_tab = 2
+            if index == 2 || index == 19 || index == 61 { capture_releases(mut p) }
+            if index == 3 || index == 20 || index == 62 {
+                while p.lib.songs.len() > 3 { let _ = p.lib.songs.pop() ?? break }
+            }
+            go(mut p,views[index])
+            if index >= 8 && index < 12 { capture_controls(mut p,index) }
+            if index == 12 { p.lib.stage = 6 }
+            if index == 13 {
+                p.lib.songs[0].plays = 10
+                p.menu = .Some(0)
+            }
+            if index == 14 { p.span = 365 }
+            if index == 15 { p.settings_tab = 4 }
+            if index == 16 { p.settings_tab = 0 }
+            if index == 17 { Desk.geometry(40,70,1480,820) }
+            if index == 19 { Desk.geometry(40,70,840,590) }
+            if index == 20 { p.settings_tab = 1 }
+            if index == 21 { p.lib.palette = 1 }
+            if index == 22 {
+                p.lib.motion = false
+                notify(mut p,"Can’t open this path. Check its location and permissions.")
+            }
+            if index == 23 {
+                p.panel = 2
+                p.lib.palette = 0
+                announce(mut p,IC_CHECK,"Added to queue")
+            }
+            if index >= 24 && index <= 34 { capture_loading(mut p,index) }
+            if index == 35 { capture_tracks(mut p) }
+            if index == 36 {
+                p.scanning = false
+                p.list = 0
+                dispatch(mut p,.Edit(2))
+                p.query = "liked stars:4 unheard:30 order:random limit:25"
+            }
+            if index >= 37 && index <= 39 { capture_services(mut p,index) }
+            if index == 40 {
+                p.settings_tab = 11
+                p.lib.accent_rgb = 0xff627e
+                p.lib.custom_accent = true
+            }
+            if index == 41 {
+                p.lib.visualizer = 2
+                p.lib.custom_accent = false
+                p.lib.stage = 1
+                p.elapsed = 15.0
+                Desk.geometry(40,70,1240,792)
+            }
+            if index == 42 {
+                p.lib.visualizer = 0
+                p.lib.stage = 0
+                // Advance the same clock by half a second without starting audio.
+                p.playing = true
+                for _ in 0..30 { advance_pulse(mut p,1.0 / 60.0) }
+                p.playing = false
+            }
+            if index == 43 {
+                p.lib.stage = 2
+                p.lib.motion = false
+            }
+            if index == 44 {
+                p.lib.motion = true
+                p.settings_tab = 12
+                Desk.geometry(40,70,840,590)
+            }
+            if index == 45 {
+                p.lib.stage = 1
+                Desk.geometry(40,70,1240,792)
+            }
+            if index == 46 { p.lib.visualizer = 1 }
+            if index == 47 { p.lib.visualizer = 3 }
+            if index == 48 {
+                p.settings_tab = 14
+                Desk.geometry(40,70,840,590)
+            }
+            if index == 49 || index == 50 {
+                p.settings_tab = 13
+                if index == 50 { dispatch(mut p,.ToggleDemos) }
+            }
+            if index == 52 {
+                if !p.lib.demos { dispatch(mut p,.ToggleDemos) }
+                p.lib.motion = true
+                p.elapsed = 0.0
+                p.lib.custom_accent = false
+                p.scanning = false
+                p.notice = Notice {}
+                Desk.geometry(40,70,1240,792)
+                p.lib.stage = 1
+            }
+            if index >= 52 && index <= 57 { p.lib.visualizer = index - 48 }
+            if index == 57 { p.lyrics = parse_lrc("[00:00.00]A city in motion\n[00:03.00]The skyline changes color") }
+            if index == 58 { p.lib.visualizer = 4; p.stage_picker = true }
+            if index == 59 {
+                p.settings_tab = 15
+                p.elapsed = 15.0
+                p.lib.eq = Equalizer { active:true,gains:[8,6,3,-2,-4,-1,3,6,8,7] }
+            }
+            if index == 60 { p.settings_tab = 16 }
+            if index == 61 { open_detail(mut p,.Artist,0) }
+            if index == 62 {
+                p.lib.visualizer = 0
+                p.mini = true
+                p.lib.shape = 3
+                Desk.compact(4)
+            }
+        } else if capture && frame == 3 {
+            Desk.shot("target/home.png")
+            return 0
+        }
+        if pictures {
+            if frame >= 2 { Desk.frame("$frames_dir/${1000 + frame}.png",if halo { 1 } else { 0 }) }
+            if frame == 121 { return 0 }
+        }
+        if measure {
+            let at = std.perf.now_ns()
+            if frame >= 45 { times.push((at - last) / 1000) }
+            last = at
+            if times.len() == 240 {
+                let report = Report { window_us: (opened - begin) / 1000, home_us: (first - begin) / 1000, frames_us: move times }
+                std.sys.Stdio.write_out(std.json.encode(report)) ?? return 3
+                return 0
+            }
+        }
+        frame += 1
+    }
+    p.lib.resume = p.elapsed.to_u64()
+    let saved_listens = checking || checkpoint_listens(mut p.listens,Desk.now())
+    if !checking && !save(path,p.lib,mut revision) {
+        std.sys.Stdio.eprintln("Could not save $path")
+        return 3
+    }
+    if !saved_listens {
+        std.sys.Stdio.eprintln("Could not save pending ListenBrainz listens")
+        return 3
+    }
+    0
+}
+
+@derive(std.Json)
+priv struct Report {
+    window_us: u64
+    home_us: u64
+    frames_us: Vec<u64>
+}
+
+pub fn main() -> u8 {
+    provide { Desk, Vault, std.sys.Host, std.tasks.PoolTasks } {
+        let args = cli_args(std.os.args()) ?? {
+            std.sys.Stdio.eprintln("Invalid command, arguments or path. Run eargasm help for usage.")
+            return 2
+        }
+        let op = args.get_cloned(0) ?? ""
+        if op == "--help" || op == "--commands" || op == "--version" || op == "--completion" {
+            let info = cli_info(args) ?? {
+                std.sys.Stdio.eprintln("No matching help or shell. Run eargasm help for usage.")
+                return 2
+            }
+            std.sys.Stdio.write_out(info) ?? return 3
+            return 0
+        }
+        let requests = std.sync.Channel.new<Job>(256)
+        let lookups = std.sync.Channel.new<Job>(8)
+        let results = std.sync.Channel.new<Import>(128)
+        let status: u8 = 0
+        scope {
+            let job = fork { provide { std.sys.Env.Snapshot, Vault, AccountEnv } { worker(requests,results) } }
+            let search = fork { provide { std.sys.Env.Snapshot, Vault, AccountEnv } { lookup_worker(lookups,results) } }
+            status = instance(args,requests,lookups,results)
+            lookups.close()
+            requests.close()
+            results.close()
+            std.tasks.Task.join_ok(move job)
+            std.tasks.Task.join_ok(move search)
+        }
+        std.sync.Channel.release(move requests)
+        std.sync.Channel.release(move lookups)
+        std.sync.Channel.release(move results)
+        status
+    }
+}
+
+priv fn instance(args: Vec<str>, requests: std.sync.Channel<Job>, lookups: std.sync.Channel<Job>, results: std.sync.Channel<Import>) -> u8 needs { Desk, Vault, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let op = args.get_cloned(0) ?? ""
+    if op == "--capture" || op == "--pictures" || op == "--frames" {
+        return window(args,"",requests,lookups,results)
+    }
+    let home = std.path.parent(state_path()) ?? return 3
+    let dir = std.path.join(home,"control")
+    std.sys.Fs.make_dir_all(dir) ?? return 3
+    if op == "--follow" { return follow(home,dir) }
+    let lock = std.path.join(home,"window.lock")
+    if op == "--status" || cli_query(args) {
+        // Only probe the window lock. Saved profiles are replaced atomically.
+        // Reading/formatting a large library must never hold up a window.
+        let probe = try std.sys.Fs.with_lock(lock,.SharedNonBlocking) { true }
+        return match move probe {
+            .Ok(_) => offline_query(args),
+            .Err(e) => if e.kind is .WouldBlock { send(dir,args) } else { 3 },
+        }
+    }
+    // A concurrent reader may be in the short probe above. Retry election
+    // before publishing anything. Never retry a published command.
+    for attempt in 0..3 {
+        let result = try std.sys.Fs.with_lock(lock,.ExclusiveNonBlocking) {
+            if playlist_operation(args) { return transfer_playlist(args,state_path()) }
+            if op == "--import-library" { return migrate(args.get_cloned(1) ?? return 2,state_path()) }
+            provide { AccountEnv } { window(args,dir,requests,lookups,results) }
+        }
+        match move result {
+            .Ok(code) => return code,
+            .Err(e) => if !(e.kind is .WouldBlock) { return 3 },
+        }
+        if attempt < 2 { Desk.wait(4) }
+    }
+    if playlist_operation(args) || op == "--import-library" {
+        std.sys.Stdio.eprintln("Close Eargasm before importing or exporting a library or playlist.")
+        return 3
+    }
+    send(dir,args)
+}

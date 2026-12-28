@@ -1,0 +1,215 @@
+name: Native checks
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  desktop:
+    name: Build and test ${{ matrix.platform }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            platform: macos-arm64
+            sha: d480f13c805a11a829297fd5dcc9cb0cef71fbcbbacae87725dd3edaabdbe566
+          - os: ubuntu-24.04
+            platform: linux-x86_64
+            sha: 0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84
+          - os: ubuntu-24.04-arm
+            platform: linux-arm64
+            sha: 68a0dd09f4386ee8a39c4120857e015fc94afa1830ca98341bb7a0fb294b2249
+          - os: windows-2025
+            platform: windows-x86_64
+            sha: 5a1b0c39c73243f5371d05e60f9f9880255f1d8e3b5069a86c4c77f4bf81b914
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch verified Blood toolchain
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLATFORM: ${{ matrix.platform }}
+          SHA: ${{ matrix.sha }}
+        run: |
+          set -eu
+          ext=tar.gz
+          if [[ "$RUNNER_OS" == Windows ]]; then ext=zip; fi
+          archive="blood-0.0.25-$PLATFORM.$ext"
+          gh release download v0.0.25 -R anomalyco/blood -p "$archive" -D "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP"
+          if command -v sha256sum >/dev/null; then echo "$SHA  $archive" | sha256sum -c -; else echo "$SHA  $archive" | shasum -a 256 -c -; fi
+          mkdir compiler
+          if [[ "$ext" == zip ]]; then
+            unzip -q "$archive" -d compiler
+            cygpath -aw "$(dirname "$(find compiler -name blood.exe -print -quit)")" >> "$GITHUB_PATH"
+          else
+            tar -xzf "$archive" -C compiler
+            echo "$RUNNER_TEMP/compiler" >> "$GITHUB_PATH"
+          fi
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y clang libglib2.0-dev pkg-config dbus-daemon libglib2.0-bin libasound2t64 libgl-dev libx11-dev libxrandr2 libxinerama1 libxcursor1 libxi6 libgl1-mesa-dri xvfb xauth z3 ffmpeg
+      - if: runner.os == 'macOS'
+        run: brew install z3
+      - if: runner.os != 'Windows'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          scripts/setup
+          scripts/check
+          scripts/check-pcm-sanitizers
+      - if: runner.os == 'Linux'
+        run: |
+          xvfb-run -a node scripts/check-cli.cjs --live
+          scripts/loopback
+          xvfb-run -a target/eargasm --capture --controls
+          test -s target/accounts.png
+          test -s target/colors.png
+          test -s target/home.png
+          timeout 60 scripts/check-mpris
+          timeout 60 scripts/check-linux-session
+      - if: runner.os == 'macOS'
+        run: node scripts/check-cli.cjs
+      - if: runner.os != 'Windows'
+        run: scripts/package
+      - if: runner.os == 'Linux'
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          export HOME="$RUNNER_TEMP/installer test"
+          export XDG_DATA_HOME="$HOME/.local/share"
+          mkdir -p "$HOME/.local/bin"
+          echo reserved > "$HOME/.local/bin/eargasm"
+          installer="dist/Eargasm-$PLATFORM/install"
+          if "$installer"; then exit 1; fi
+          grep -qx reserved "$HOME/.local/bin/eargasm"
+          rm "$HOME/.local/bin/eargasm"
+          "$installer"
+          "$installer"
+          test -x "$HOME/.local/bin/eargasm"
+          test -s "$XDG_DATA_HOME/eargasm/assets/liquid.fs"
+      - if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ./scripts/setup.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          blood check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          blood lint --dead --entry eargasm.main
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          blood test --skip-tag device,loopback,catalog
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          blood build -o target/eargasm.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node scripts/check-cli.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $exe = Get-Item target/eargasm.exe
+          if ($exe.VersionInfo.ProductName -ne 'Eargasm') { throw 'Missing Windows version resource' }
+          $pe = [System.Reflection.PortableExecutable.PEReader]::new($exe.OpenRead())
+          try {
+            if ($pe.PEHeaders.PEHeader.Subsystem -ne 'WindowsGui') { throw 'Expected a GUI application' }
+          } finally { $pe.Dispose() }
+          Add-Type -MemberDefinition @'
+          [DllImport("kernel32.dll", CharSet=CharSet.Unicode)]
+          public static extern IntPtr LoadLibraryEx(string file, IntPtr reserved, uint flags);
+          [DllImport("kernel32.dll", CharSet=CharSet.Unicode)]
+          public static extern IntPtr FindResource(IntPtr module, IntPtr id, IntPtr kind);
+          [DllImport("kernel32.dll")]
+          public static extern bool FreeLibrary(IntPtr module);
+          '@ -Name Resources -Namespace Eargasm
+          $module = [Eargasm.Resources]::LoadLibraryEx($exe.FullName, [IntPtr]::Zero, 2)
+          if ($module -eq [IntPtr]::Zero) { throw 'Cannot read PE resources' }
+          try {
+            if ([Eargasm.Resources]::FindResource($module, [IntPtr]1, [IntPtr]14) -eq [IntPtr]::Zero) { throw 'Missing app icon' }
+          } finally { [void][Eargasm.Resources]::FreeLibrary($module) }
+          $name = 'Eargasm-windows-x86_64'
+          New-Item -ItemType Directory -Force "dist/$name" | Out-Null
+          Copy-Item $exe.FullName "dist/$name/Eargasm.exe"
+          Copy-Item -Recurse assets "dist/$name/"
+          Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip" -Force
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: eargasm-${{ matrix.platform }}
+          if-no-files-found: error
+          compression-level: 0
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+      - if: runner.os == 'Linux'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: capture-${{ matrix.platform }}
+          path: target/*.png
+          retention-days: 7
+
+  archives:
+    name: Validate packages
+    needs: desktop
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: eargasm-*
+          merge-multiple: true
+          path: dist
+      - name: Verify version, executables, resources and checksums
+        run: |
+          version=$(awk -F'"' '/^    version:/ {print $2}' package.blood)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          grep -Fq "<key>CFBundleShortVersionString</key><string>$version</string>" packaging/Info.plist
+          for source in src/host/{listens,lrclib}.blood; do
+            grep -Fq "Eargasm/$version" "$source"
+          done
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            [[ "$GITHUB_REF_NAME" == "v$version" ]]
+          fi
+          scripts/check-release
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: checksums
+          path: dist/SHA256SUMS
+          if-no-files-found: error
+
+  publish:
+    name: Publish tagged release
+    needs: archives
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: eargasm-*
+          merge-multiple: true
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: checksums
+          path: dist
+      - name: Publish only verified files
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum -c SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --generate-notes --title "Eargasm $GITHUB_REF_NAME" \
+            Eargasm-macos-arm64.zip Eargasm-windows-x86_64.zip \
+            Eargasm-linux-arm64.tar.gz Eargasm-linux-x86_64.tar.gz SHA256SUMS

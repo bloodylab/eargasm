@@ -1,0 +1,55 @@
+namespace eargasm
+
+/// Local integration harness. Both endpoints must be explicit loopback fixtures.
+@tag("loopback")
+test "catalog and offline copy through local HTTP fixtures" {
+    provide { std.sys.Host } {
+        let live = std.sys.Env.var("EARGASM_FIXTURE") == .Some("1")
+        assert valid_server("http://127.0.0.1:19882")
+        if !live { return }
+        for server in [Server.Jellyfin,Server.Subsonic] {
+            let base = server_base(server) ?? ""
+            assert base.starts_with("http://127.0.0.1:")
+            if !base.starts_with("http://127.0.0.1:") { return }
+            let found = search_offset(server,"Fixture & Co",0) ?? []
+            assert found.len() == 1
+            if !found.is_empty() {
+                assert found[0].origin == server_origin(server,base,"id")
+                let t = fetch(found[0])
+                assert t.is_some()
+                if t is .Some(song) {
+                    assert !song.revision.is_empty()
+                    let original = std.sys.Fs.read("assets/0.mp3")?
+                    assert std.sys.Fs.read(song.path)? == original && song.server_origin == found[0].origin
+                    let marker = std.path.join(std.path.parent(state_path())?,"partial")
+                    std.sys.write_text(marker,"1")?
+                    assert fetch(found[0]).is_none()
+                    std.sys.Fs.remove(marker)?
+                    let login = std.path.join(std.path.parent(state_path())?,"login")
+                    std.sys.write_text(login,"1")?
+                    assert fetch(found[0]).is_none()
+                    std.sys.Fs.remove(login)?
+                    assert std.sys.Fs.read(song.path)? == original
+                }
+            }
+        }
+    }
+}
+
+@tag("loopback")
+test "combined search retains both distinct offline origins across the worker channel" {
+    provide { std.sys.Host } {
+        if std.sys.Env.var("EARGASM_FIXTURE") != .Some("1") { return }
+        let jelly = server_base(.Jellyfin) ?? ""
+        let sub = server_base(.Subsonic) ?? ""
+        if !jelly.starts_with("http://127.0.0.1:") || !sub.starts_with("http://127.0.0.1:") { return }
+        let results = std.sync.Channel.new<Import>(1)
+        defer std.sync.Channel.release(move results)
+        remote_job(.Lookup(42,.Jellyfin,"Fixture & Co","us",0),results)
+        let .Ok(.Results(42,.Some(rows))) = results.try_recv() else { assert false
+            return }
+        assert rows.len() == 2
+        assert rows[0].origin == server_origin(.Jellyfin,jelly,"id")
+        assert rows[1].origin == server_origin(.Subsonic,sub,"id")
+    }
+}

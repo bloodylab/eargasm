@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<defs>
+  <linearGradient id="rim" x2=".28" y2="1">
+    <stop stop-color="#795460"/><stop offset=".45" stop-color="#3b1a2a"/><stop offset="1" stop-color="#130c13"/>
+  </linearGradient>
+  <radialGradient id="case" cx=".49" cy=".24" r=".79">
+    <stop stop-color="#481020"/><stop offset=".45" stop-color="#260911"/><stop offset=".81" stop-color="#14090f"/><stop offset="1" stop-color="#09080d"/>
+  </radialGradient>
+  <linearGradient id="ruby" x1=".2" y1="0" x2=".76" y2="1">
+    <stop stop-color="#ffd4c3"/><stop offset=".18" stop-color="#ff7566"/><stop offset=".44" stop-color="#ff243e"/><stop offset=".76" stop-color="#df002d"/><stop offset="1" stop-color="#8f002d"/>
+  </linearGradient>
+  <linearGradient id="glass" x2=".72" y2=".84">
+    <stop stop-color="#fff3cd"/><stop offset=".62" stop-color="#ffa09b" stop-opacity=".12"/><stop offset="1" stop-color="#ffd0b6" stop-opacity="0"/>
+  </linearGradient>
+  <linearGradient id="wine" x1=".25" y1=".1" x2=".7" y2=".96">
+    <stop stop-color="#c80026" stop-opacity=".1"/><stop offset=".75" stop-color="#820023"/><stop offset="1" stop-color="#fc2150"/>
+  </linearGradient>
+  <linearGradient id="edge" x2=".05" y2="1">
+    <stop stop-color="#ffe4c7"/><stop offset=".6" stop-color="#ff3046"/><stop offset="1" stop-color="#f50448"/>
+  </linearGradient>
+  <filter id="blur" x="-60%" y="-50%" width="220%" height="210%"><feGaussianBlur stdDeviation="51"/></filter>
+  <path id="tile" d="M512 100C680 100 761 94 827 145Q877 182 900 252C927 326 924 394 924 512S927 698 900 772Q877 842 827 879C761 930 680 924 512 924S263 930 197 879Q147 842 124 772C97 698 100 630 100 512S97 326 124 252Q147 182 197 145C263 94 344 100 512 100Z"/>
+  <path id="drop" d="M499 199Q512 181 525 199C603 306 773 437 773 578C773 724 664 831 512 831S251 724 251 578C251 437 421 306 499 199Z"/>
+<clipPath id="bounds"><rect x="110" y="110" width="804" height="804" rx="206"/></clipPath></defs>
+<use href="#tile" fill="url(#case)" stroke="url(#rim)" stroke-width="7"/>
+<use href="#drop" fill="#ff002b" opacity=".34" filter="url(#blur)" clip-path="url(#bounds)"/>
+<use href="#drop" fill="url(#ruby)" stroke="url(#edge)" stroke-width="5"/>
+<path d="M512 194C508 306 373 422 297 497C334 386 445 281 512 194Z" fill="url(#glass)"/>
+<path d="M270 632C331 780 583 813 697 605Q755 498 636 333C712 418 776 500 770 596C756 843 410 935 270 632Z" fill="url(#wine)"/>
+<path d="M281 556C296 472 362 399 409 349" fill="none" stroke="url(#glass)" stroke-width="12" stroke-linecap="round"/>
+<g fill="none" stroke="#240812" stroke-width="45" stroke-linecap="round">
+<path d="M354 551V603M432 485V664M512 383V722M592 469V639M670 538V585"/>
+</g>
+</svg>

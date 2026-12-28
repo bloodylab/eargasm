@@ -1,0 +1,183 @@
+namespace eargasm
+
+priv fn account_flags(mut p: Player) {
+    p.connected = p.accounts.status[0].enabled || p.accounts.status[1].enabled
+    p.cider_enabled = p.accounts.status[3].enabled
+}
+
+/// Populate display metadata once. An environment account shadows the whole
+/// provider, including a stored address and any optional local token.
+priv fn load_accounts(mut p: Player) needs { Vault, std.sys.Env, std.sys.Fs } {
+    p.accounts = Accounts {}
+    for kind in 0..4 {
+        let path = account_path(kind)
+        let status = AccountStatus {}
+        publish_account(kind,"")
+        if account_override(kind) is .Some(record) {
+            status.environment = true
+            status.enabled = valid_account(record)
+        } else {
+            status.saved = std.sys.Fs.exists(path) ?? true
+            if status.saved {
+                if stored_account(kind,path) is .Some(saved) {
+                    publish_account(kind,std.json.encode(saved))
+                    status.enabled = true
+                    status.address = saved.address.clone()
+                }
+            }
+        }
+        p.accounts.status.push(move status)
+    }
+    account_flags(mut p)
+}
+
+priv fn close_accounts(mut p: Player) {
+    let status = std.mem.take(mut p.accounts.status)
+    p.accounts = Accounts { status: move status }
+}
+
+priv fn select_account(mut p: Player, kind: u64) {
+    close_accounts(mut p)
+    p.accounts.open = true
+    p.accounts.kind = kind
+    p.accounts.address = p.accounts.status[kind].address.clone()
+    p.accounts.remember = p.accounts.status[kind].saved
+    p.accounts.focus_key = kind == 2 || !p.accounts.address.is_empty()
+}
+
+/// 0 opens, 1–4 select providers, 5 closes, 6–7 focus the two inputs,
+/// 8 toggles persistence, 9 saves and 10 asks for removal twice.
+priv fn account_action(mut p: Player, op: u64) {
+    if op == 0 {
+        if p.accounts.status.len() == 4 && !p.mini {
+            p.editing = false
+            p.naming = false
+            select_account(mut p,0)
+        }
+        return
+    }
+    if !p.accounts.open { return }
+    if op == 5 { close_accounts(mut p)
+        return }
+    if op >= 1 && op <= 4 {
+        if op != p.accounts.kind + 1 { select_account(mut p,op - 1) }
+        return
+    }
+    let kind = p.accounts.kind
+    let s = p.accounts.status[kind]
+    if s.environment { return }
+    p.accounts.message = ""
+    if op != 10 { p.accounts.confirm = false }
+    if op == 6 || op == 7 { p.accounts.focus_key = kind == 2 || op == 7 }
+    if op == 8 && !s.saved { p.accounts.remember = !p.accounts.remember }
+    if op == 9 { p.accounts.pending = 9 }
+    if op == 10 && (s.enabled || s.saved) {
+        if p.accounts.confirm { p.accounts.pending = 10 }
+        else { p.accounts.confirm = true }
+    }
+}
+
+priv fn account_edit(mut form: Accounts, typed: str, erase: bool, clear: bool) {
+    if typed.is_empty() && !erase && !clear { return }
+    form.message = ""
+    form.confirm = false
+    let value = if form.focus_key { form.secret.clone() } else { form.address.clone() }
+    if clear { value = "" }
+    else if erase && !value.is_empty() { value = value[0..value.len() - 1].clone() }
+    else {
+        for c in typed.chars() {
+            if c < 33 || c > 126 {
+                form.message = "Enter a single value without spaces or line breaks."
+                return
+            }
+        }
+        if value.len() + typed.len() > (if form.focus_key { 2048 } else { 1024 }) {
+            form.message = "That value is too long."
+            return
+        }
+        value.push(typed)
+    }
+    if form.focus_key { form.secret = move value }
+    else {
+        if form.address != value { form.secret = "" }
+        form.address = move value
+    }
+}
+
+priv fn account_keys(mut p: Player, ctrl: bool) -> Action needs { Desk } {
+    let typed = input(-1)
+    if Desk.pressed(256) { return .Account(5) }
+    if p.accounts.status[p.accounts.kind].environment { return .Idle }
+    if Desk.pressed(258) { return .Account(if p.accounts.focus_key { 6 } else { 7 }) }
+    if Desk.pressed(257) {
+        if p.accounts.confirm { return .Idle }
+        return .Account(if p.accounts.focus_key { 9 } else { 7 })
+    }
+    let paste = ctrl && Desk.pressed(86)
+    let erase = Desk.pressed(259)
+    let value = if paste { input(-2) } else if ctrl { "" } else { move typed }
+    account_edit(mut p.accounts,value,erase,ctrl && erase || Desk.pressed(261))
+    .Idle
+}
+
+priv fn apply_account(mut p: Player) needs { Vault, std.sys.Env, std.sys.Fs, Desk } {
+    let kind = p.accounts.kind
+    let remove = p.accounts.pending == 10
+    let save = p.accounts.pending == 9
+    p.accounts.pending = 0
+    p.accounts.confirm = false
+    if !p.accounts.open || (!save && !remove) || account_override(kind).is_some() { return }
+    let path = account_path(kind)
+    let address = p.accounts.address.clone()
+    if kind < 2 && address.ends_with("/") { address = address[0..address.len() - 1].clone() }
+    let record = Account { kind, address: move address, secret: p.accounts.secret.clone() }
+    if save && !account_address(kind,record.address) {
+        p.accounts.message = if kind == 3 { "Enter a local port from 1 to 65535." } else { "Use HTTPS or a loopback HTTP address with a port." }
+        return
+    }
+    if save && !valid_account(record) {
+        p.accounts.message = "Enter a new, valid key or token."
+        return
+    }
+    // A confirmed mutation belongs to the account that prepared it. Even
+    // changing users at the same address must not retarget a queued write.
+    if kind < 2 && (p.server_lists.busy || p.server_reports > 0 || !p.saving.is_empty()) {
+        p.accounts.message = "A transfer is in progress. Try again when it finishes."
+        return
+    }
+    if kind == 3 && p.cider_pending > 0 {
+        p.accounts.message = "A playback command is still pending."
+        return
+    }
+    if kind == 2 && (p.listens.sending > 0 || !checkpoint_listens(mut p.listens,Desk.now())) {
+        p.accounts.message = "ListenBrainz is still syncing. Try again shortly."
+        return
+    }
+    let remember = p.accounts.remember
+    let data = if remove { "" } else { std.json.encode(record) }
+    if remove && p.accounts.status[kind].saved && !forget_account(path) {
+        p.accounts.message = "Could not remove the saved account."
+        return
+    }
+    if save && remember && std.os.target() == .Windows && data.len() > 2560 {
+        p.accounts.message = "Too long for Credential Manager. Use This session."
+        return
+    }
+    if save && remember && !persist_account(path,data) {
+        p.accounts.message = "Could not save credentials. Check storage access."
+        return
+    }
+    publish_account(kind,data)
+    if kind != 2 { p.visits.retain { v => v.page != .Search } }
+    if kind < 2 { p.server_lists = ServerLists {} }
+    if (kind < 2 && p.provider == .Jellyfin) || (kind == 3 && p.provider == .Cider) {
+        reset_lookup(mut p)
+        p.remote.clear()
+    }
+    if kind == 2 { p.listens = Listens {} }
+    p.accounts.status[kind] = AccountStatus { enabled: save, saved: save && remember,
+        address: if save { record.address.clone() } else { "" } }
+    account_flags(mut p)
+    select_account(mut p,kind)
+    p.accounts.message = if remove { "Account removed." } else if remember { "Account saved." } else { "Account ready for this session." }
+}

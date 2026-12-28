@@ -1,0 +1,52 @@
+namespace eargasm
+
+test "song columns compact fallback and automatic expansion" {
+    assert song_table(590,127,0).cells.is_empty()
+    let compact = song_table(WIDE_SONGS - 1,127,5)
+    assert compact.cells.len() == 1 && compact.cells[0].field == 5 && compact.artist
+    let automatic = song_table(WIDE_SONGS,0,0)
+    assert automatic.artist && automatic.cells.len() >= 3 && automatic.mask < 127
+    assert song_table(1300,0,0).mask == 127
+    assert toggle_column(0,automatic.mask,5) == automatic.mask - 32
+    assert toggle_column(32,32,5) == 128
+    assert toggle_column(128,0,0) == 1
+}
+
+test "song columns fit every explicit selection without touching time or buttons" {
+    let widths: Vec<i32> = [WIDE_SONGS,WIDE_SONGS + 1,1100,1920]
+    for w in widths {
+        for mask in 1..256 {
+            let table = song_table(w,mask,0)
+            assert table.mask == mask % 128
+            assert table.track >= 230
+            let edge = table.track
+            for cell in table.cells {
+                assert cell.left == edge && cell.width >= 56
+                assert mask / column_bit(cell.field) % 2 == 1
+                edge += cell.width
+            }
+            assert edge == w - 146
+        }
+    }
+}
+
+test "song columns select existing sort orders and reverse on repeat" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { lib: initial() }
+        dispatch(mut p,.Columns(127))
+        let orders: Vec<u64> = [3,8,9,4,6,2,7]
+        for field in 0..7 {
+            let order = column_order(field)
+            assert order == orders[field]
+            dispatch(mut p,.Order(order))
+            assert p.order == order && !p.reverse
+            let expected = p.visible.clone()
+            expected.reverse()
+            dispatch(mut p,.Order(order))
+            assert p.reverse && p.visible == expected
+        }
+        assert p.lib.columns == 127
+        dispatch(mut p,.Columns(0))
+        assert p.lib.columns == 0
+    }
+}

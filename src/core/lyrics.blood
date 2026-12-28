@@ -1,0 +1,258 @@
+namespace eargasm
+
+@derive(Copy, Eq)
+pub enum Vocal {
+    Solo, First, Second, Male, Female, Together, Backing
+}
+
+/// Timestamp parsing and binary search share integer milliseconds.
+pub struct Line {
+    at: u64
+    text: str
+    vocal: Vocal = .Solo
+    harmony: bool = false
+    words: Vec<Word> = []
+    alternate: str = ""
+}
+
+@derive(Copy)
+pub struct Word {
+    at: u64
+    until: Option<u64> = .None
+    backing: bool = false
+    start: u64
+    end: u64
+}
+
+priv fn vocal_tag(tag: str) -> Vocal {
+    let name = std.text.lower(tag.trim())
+    if name == "m" || name == "male" { return .Male }
+    if name == "f" || name == "female" { return .Female }
+    if name == "v1" || name == "voice 1" || name == "singer 1" || name == "lead" { return .First }
+    if name == "v2" || name == "voice 2" || name == "singer 2" { return .Second }
+    if name == "d" || name == "duet" || name == "both" || name == "together" || name == "all" { return .Together }
+    if name == "bg" || name == "backing" || name == "background" { return .Backing }
+    .Solo
+}
+
+/// Split display spans at parenthesis boundaries without changing copy text or timing.
+priv fn split_harmony(mut line: Line) {
+    if line.vocal == .Backing || (!line.text.contains("(") && !line.text.contains("（")) { return }
+    let edges: Vec<u64> = []
+    let depth: u64 = 0
+    let open: u64 = 0
+    let inside: u64 = 0
+    let pos: u64 = 0
+    while pos < line.text.len() {
+        let decoded = std.text.decode_char(line.text,pos)
+        if decoded.c == 40 || decoded.c == 0xff08 {
+            if depth == 0 {
+                open = pos
+                inside = pos + decoded.len
+            }
+            depth += 1
+        } else if (decoded.c == 41 || decoded.c == 0xff09) && depth > 0 {
+            depth -= 1
+            if depth == 0 && !line.text[inside..pos].trim().is_empty() {
+                edges.push(open)
+                edges.push(pos + decoded.len)
+            }
+        }
+        pos += decoded.len
+    }
+    if edges.is_empty() { return }
+    if edges.len() == 2 && edges[0] == 0 && edges[1] == line.text.len() && line.vocal == .Solo {
+        line.vocal = .Backing
+        return
+    }
+    line.harmony = true
+    if line.words.is_empty() { line.words.push(Word { at: line.at,start: 0,end: line.text.len() }) }
+    let spans: Vec<Word> = []
+    let i: u64 = 0
+    for part in line.words {
+        let left = part.start
+        while left < part.end {
+            if i < edges.len() && edges[i] == left { i += 1 }
+            let right = if i < edges.len() { std.num.min(part.end,edges[i]) } else { part.end }
+            spans.push(Word { at: part.at,until: part.until,start: left,end: right,backing: i % 2 == 1 })
+            left = right
+        }
+    }
+    line.words = move spans
+}
+
+priv fn timed_line(at: u64, base: u64, raw: str, role: Vocal) -> Line {
+    let line = Line { at, text: "",vocal: role }
+    let from: u64 = 0
+    let time = at
+    let pos: u64 = 0
+    while pos < raw.len() {
+        let open = raw.find_from("<",pos) ?? break
+        pos = open + 1
+        // Bound probing even if a damaged row contains thousands of opening brackets.
+        let end = pos
+        while end < raw.len() && end - open <= 12 && raw.byte(end) != 62 { end += 1 }
+        if end == raw.len() || end - open > 12 { continue }
+        let .Some(ms) = stamp(raw[open + 1..end]) else { continue }
+        // Repeated line stamps share the first occurrence's relative word times.
+        let next = std.num.max(time,at + (std.num.max(ms,base) - base))
+        let start = line.text.len()
+        line.text.push(raw[from..open])
+        if start < line.text.len() { line.words.push(Word { at: time,until: .Some(next),start,end: line.text.len() }) }
+        from = end + 1
+        pos = from
+        time = next
+    }
+    let start = line.text.len()
+    line.text.push(raw[from..raw.len()])
+    if from != 0 && start < line.text.len() { line.words.push(Word { at: time,start,end: line.text.len() }) }
+    split_harmony(mut line)
+    line
+}
+
+priv fn singing(word: Word, ms: u64) -> bool {
+    word.at <= ms && (word.until is .None || word.until is .Some(end) && ms < end)
+}
+
+priv fn lyric_range(lines: Vec<Line>, a: u64, b: u64) -> str {
+    let out = ""
+    if a >= lines.len() || b >= lines.len() { return out }
+    for i in std.num.min(a,b)..=std.num.max(a,b) {
+        if !out.is_empty() { out.push("\n") }
+        out.push(lines[i].text)
+    }
+    out
+}
+
+priv fn stamp(s: str) -> Option<u64> {
+    let parts = s.split(":")
+    if parts.len() != 2 { return .None }
+    let min = std.num.parse_u64(parts[0]) ?? return .None
+    let pair = parts[1].split(".")
+    let sec = std.num.parse_u64(pair[0]) ?? return .None
+    if min > 14400 || sec > 59 || pair.len() > 2 { return .None }
+    let ms: u64 = 0
+    if pair.len() > 1 {
+        let digits = pair[1].len()
+        if digits == 0 || digits > 3 { return .None }
+        ms = std.num.parse_u64(pair[1]) ?? return .None
+        if digits == 1 { ms *= 100 }
+        if digits == 2 { ms *= 10 }
+    }
+    .Some(min * 60000 + sec * 1000 + ms)
+}
+
+priv fn parse_lrc(raw: str) -> Vec<Line> {
+    let lines: Vec<Line> = []
+    let budget: u64 = 1048576
+    let adjust: i64 = 0
+    for source in raw.lines() {
+        if source.len() > 8192 { continue }
+        let row = source.trim()
+        if row.starts_with("﻿") { row = row[3..row.len()].trim() }
+        if row.starts_with("[offset:") && row.ends_with("]") {
+            let value = row[8..row.len() - 1].trim()
+            if value.starts_with("+") { value = value[1..value.len()].clone() }
+            let delta = std.num.parse_i64(value) ?? continue
+            if delta >= -86400000 && delta <= 86400000 { adjust = delta }
+            continue
+        }
+        let role: Vocal = .Solo
+        let stamps: Vec<u64> = []
+        let offset: u64 = 0
+        while offset < row.len() && row.byte(offset) == 91 && stamps.len() < 32 {
+            let end = row.find_from("]", offset) ?? break
+            let tag = row[offset + 1..end].clone()
+            if stamp(tag) is .Some(t) { stamps.push(t) } else {
+                let voice = vocal_tag(tag)
+                if voice == .Solo && !stamps.is_empty() { break }
+                role = voice
+            }
+            offset = end + 1
+            while offset < row.len() && (row.byte(offset) == 32 || row.byte(offset) == 9) { offset += 1 }
+        }
+        if stamps.is_empty() { continue }
+        let body = row[offset..row.len()].trim()
+        let prefix: u64 = 0
+        if body.starts_with("<") {
+            let close = body.find(">") ?? body.len()
+            if close < body.len() && stamp(body[1..close]).is_some() { prefix = close + 1 }
+        }
+        let sep = body.find_from(":",prefix) ?? body.len()
+        if sep < body.len() && sep - prefix <= 12 {
+            let voice = vocal_tag(body[prefix..sep])
+            if voice != .Solo {
+                role = voice
+                let rest = body[sep + 1..body.len()].trim()
+                body = "${body[0..prefix]}$rest"
+            }
+        }
+        for t in stamps {
+            let size = row.len() - offset
+            if lines.len() >= 20000 || size > budget { break }
+            budget -= size
+            lines.push(timed_line(t,stamps[0],body,role))
+        }
+    }
+    // A positive LRC offset makes the words appear earlier, even when declared last.
+    if adjust != 0 {
+        for line in mut lines {
+            line.at = shifted_ms(line.at,adjust)
+            for word in mut line.words {
+                word.at = shifted_ms(word.at,adjust)
+                if word.until is .Some(end) { word.until = .Some(shifted_ms(end,adjust)) }
+            }
+        }
+    }
+    lines.sort_by { a, b => if a.at < b.at { .Less } else if a.at > b.at { .Greater } else { .Equal } }
+    lines
+}
+
+priv fn shifted_ms(time: u64, adjust: i64) -> u64 {
+    let shifted = time.to_i64() - adjust
+    if shifted < 0 { 0 } else { shifted.to_u64() }
+}
+
+priv fn line_index(lines: Vec<Line>, time: u64) -> Option<u64> {
+    let lo: u64 = 0
+    let hi = lines.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if lines[mid].at <= time { lo = mid + 1 } else { hi = mid }
+    }
+    if lo > 0 { .Some(lo - 1) } else { .None }
+}
+
+/// Resolve simultaneous lines by role. Walk each group only once so a
+/// malformed sidecar with many identical timestamps stays linear in size.
+priv fn merge_alternate(mut lines: Vec<Line>, other: Vec<Line>) {
+    let budget: u64 = 1048576
+    let pos: u64 = 0
+    let voices: Vec<u64> = []
+    for line in mut lines {
+        if pos < other.len() && other[pos].at <= line.at {
+            voices.clear()
+            while pos < other.len() && other[pos].at < line.at { pos += 1 }
+            while pos < other.len() && other[pos].at == line.at {
+                if voices.len() < 7 {
+                    let seen = false
+                    for i in voices { if other[i].vocal == other[pos].vocal { seen = true } }
+                    if !seen { voices.push(pos) }
+                }
+                pos += 1
+            }
+        }
+        let best: Option<u64> = .None
+        for i in voices {
+            if other[i].at != line.at { continue }
+            if other[i].vocal == line.vocal { best = .Some(i)
+                break }
+            if other[i].vocal == .Solo { best = .Some(i) }
+        }
+        if best is .Some(i) {
+            if other[i].text.len() > budget { break }
+            budget -= other[i].text.len()
+            line.alternate = other[i].text.clone()
+        }
+    }
+}

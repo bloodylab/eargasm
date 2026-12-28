@@ -1,0 +1,130 @@
+namespace eargasm
+
+test "podcast enclosures reject credentials, local targets and unsafe redirect schemes" {
+    assert enclosure_allowed("https://media.example.org/episode.mp3?sig=demo&v=1",false)
+    for url in ["file:///etc/hosts","http://media.example.org/episode","https://user:pass@media.example.org/a",
+        "https://127.1/a","https://[::1]/a","https://localhost/a","https://server.local/a","https://10.0.0.1/a",
+        "https://localhost./a","https://cdn.example.org:9000/a","https://example.org/a\n--config","https://media.example.org\\@localhost/a",
+        "http://127.0.0.1:19882/episode/audio"] {
+        assert !enclosure_allowed(url,false)
+    }
+    assert enclosure_allowed("http://127.0.0.1:19882/episode/audio",true)
+    assert !enclosure_allowed("https://example.org/episode/audio",true)
+    assert !enclosure_allowed("http://127.0.0.1:19882@elsewhere.test/episode/audio",true)
+}
+
+test "podcast play and queue use the selected show and respect later transport commands" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { page: .Search, provider: .Episode, server_query: "7", lib: initial() }
+        p.paths = path_index(p.lib)
+        p.shows = catalog_rows(.Podcast,r#"{"results":[{"collectionId":7,"trackName":"Show"}]}"#)?
+        p.remote = episode_rows(7,r#"{"results":[{"kind":"podcast-episode","trackId":1,"collectionId":7,"trackName":"Pilot","episodeUrl":"https://media.example.org/one?sig=demo"},{"kind":"podcast-episode","trackId":2,"collectionId":7,"trackName":"Other","episodeUrl":"file:///bad"}]}"#)?
+        assert p.remote[1].enclosure.is_empty()
+        dispatch(mut p,.Episode(1,true))
+        assert p.pending.is_empty()
+        dispatch(mut p,.Episode(0,true))
+        dispatch(mut p,.Episode(0,true))
+        assert p.pending.len() == 1
+        let .Keep(row,.Play,ticket) = p.pending[0] else { assert false
+            return }
+        assert row.artist == "Show" && row.album == "Show" && row.title == "Pilot"
+        assert remote_key(row) == "episode:7:1" && row.enclosure.contains("sig=demo")
+        p.pending.clear()
+        dispatch(mut p,menu_action(31))
+        saved_track(mut p,local_track("/saved/pilot.mp3"),.Play,ticket)
+        assert !p.playing && p.lib.queue == [0,1,2]
+        p.saving.push("episode:7:1")
+        dispatch(mut p,.Episode(0,false))
+        assert p.pending.is_empty()
+        p.saving.clear()
+        dispatch(mut p,.Episode(0,false))
+        let .Keep(_,.Queue,queued) = p.pending[0] else { assert false
+            return }
+        dispatch(mut p,.Clear)
+        saved_track(mut p,local_track("/saved/pilot.mp3"),.Queue,queued)
+        assert p.lib.queue == [0] && !std.json.encode(p.lib).contains("sig=demo")
+        p.pending.clear()
+        p.local_hits.insert(0,3)
+        dispatch(mut p,.Episode(0,false))
+        assert p.pending.is_empty() && p.lib.queue == [0,3]
+        p.server_query = "8"
+        dispatch(mut p,.Episode(0,false))
+        assert p.lib.queue == [0,3]
+    }
+}
+
+@tag("loopback")
+test "podcast worker validates synthetic audio, follows local redirects and keeps the previous copy on failure" {
+    provide { std.sys.Host } {
+        if std.sys.Env.var("EARGASM_FIXTURE") != .Some("1") || std.sys.Env.var("EARGASM_HOME").is_none() { return }
+        let base = "http://127.0.0.1:19882/episode"
+        let row = Remote { server: .Episode, show_id: 7, id: "1", title: "Pilot", artist: "Show",
+            album: "Show", origin: "episode:7:1", enclosure: "$base/redirect" }
+        let results = std.sync.Channel.new<Import>(1)
+        defer std.sync.Channel.release(move results)
+        remote_job(.Keep(row.clone(),.Queue,5),results)
+        let .Ok(.Saved(key,.Some(track),.Queue,5)) = results.try_recv() else { assert false
+            return }
+        assert key == row.origin && track.path.ends_with(".wav") && valid_download(track.path)
+        assert track.title == "Pilot" && track.artist == "Show" && track.server_origin == "episode:7:1"
+        assert !std.json.encode(track).contains("127.0.0.1")
+        let bytes = std.sys.Fs.read(track.path)?
+        for suffix in ["bad","unsafe","partial"] {
+            row.enclosure = "$base/$suffix"
+            assert fetch(row).is_none()
+            assert std.sys.Fs.read(track.path)? == bytes
+        }
+    }
+}
+
+test "bookmarks survive a saved library, queue edits and refresh of the same episode" {
+    let l = initial()
+    for i in 0..2 {
+        l.songs[i].duration = 3400
+        l.songs[i].server_origin = "episode:8:$i"
+        l.cursor = i
+        bookmark(mut l,675 + i,false)
+    }
+    l.queue = [1,2,0]
+    let p = Player { lib:std.json.decode<Library>(std.json.encode(l))? }
+    assert valid(p.lib) && p.lib.songs[0].bookmark == 675 && p.lib.songs[1].bookmark == 676
+    p.paths = path_index(p.lib)
+    let fresh = p.lib.songs[0].clone()
+    fresh.bookmark = 0
+    fresh.revision = "new"
+    assert merge_track(mut p,"",move fresh)
+    assert p.lib.songs[0].bookmark == 675
+    p.lib.cursor = 0
+    bookmark(mut p.lib,0,true)
+    assert p.lib.songs[1].bookmark == 0 && p.lib.songs[0].bookmark == 675
+    p.lib.cursor = 1
+    bookmark(mut p.lib,5,false)
+    assert p.lib.songs[2].bookmark == 0
+    p.lib.cursor = 2
+    bookmark(mut p.lib,3400,false)
+    assert p.lib.songs[0].bookmark == 0
+    p.lib.songs[2].bookmark = 1
+    assert !valid(p.lib)
+}
+
+@tag("device")
+test "switching episodes restores independent decoder positions and clears a completed bookmark" {
+    provide { Desk, std.sys.Host } {
+        let p = Player { lib:initial() }
+        defer Desk.close_audio()
+        p.lib.muted = true
+        p.lib.songs[0].server_origin = "episode:1:1"
+        p.lib.songs[1].server_origin = "episode:1:2"
+        start(mut p,0)
+        jump(mut p,7.0)
+        start(mut p,1)
+        jump(mut p,4.0)
+        start(mut p,0)
+        assert p.loaded && p.elapsed == 7.0 && Desk.time(0) >= 6.9
+        start(mut p,1)
+        assert p.elapsed == 4.0 && Desk.time(0) >= 3.9
+        bookmark(mut p.lib,0,true)
+        start(mut p,1)
+        assert p.elapsed < 1.0 && p.lib.songs[0].bookmark == 7
+    }
+}

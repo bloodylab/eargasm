@@ -1,0 +1,57 @@
+namespace eargasm
+
+test "market picker offers distinct chart countries in alphabetical order" {
+    let rows = market_results("")
+    assert rows.len() == 68
+    for i in 0..rows.len() {
+        let code = rows[i][0..2]
+        assert market_ok(code)
+        assert market_name(code) == rows[i][3..rows[i].len()]
+        assert market_choice(code,0) == .Some(code.clone())
+        if i > 0 { assert rows[i - 1][3..rows[i - 1].len()] < rows[i][3..rows[i].len()] }
+    }
+}
+
+test "market flags cover every chart country and preserve manual entry" {
+    let codes = FLAG_CODES.split(" ")
+    assert codes.len() == 259
+    for row in market_results("") {
+        let code = row[0..2]
+        let index = market_flag(code)
+        assert index >= 0 && index < 259
+        assert codes[index.to_u64()] == code
+    }
+    assert market_flag("ac") == 0 && market_flag("zw") == 258
+    assert market_flag("us") == 241 && market_flag("gb") == 82
+    assert market_flag(market_choice("IR",0) ?? "") == 114
+    assert market_choice("ZZ",0) == .Some("zz") && market_flag("zz") == -1
+    assert market_flag("") == -1 && market_flag("c ") == -1 && market_flag("usa") == -1
+}
+
+test "market picker prioritizes exact codes and keeps manual entry" {
+    assert market_choice(" US ",0) == .Some("us")
+    assert market_choice("united",1) == .Some("gb")
+    assert market_choice("KiNgDoM",0) == .Some("gb")
+    assert market_choice("IR",0) == .Some("ir")
+    assert market_choice("00",0).is_none()
+    assert market_choice("Japan",1).is_none()
+    assert market_choice("فارسی",0).is_none()
+    assert market_focus(-1,68) == 0 && market_focus(68,68) == 67
+    assert market_focus(4,0) == 0
+}
+
+test "market picker keeps each focused country visible at minimum and tall heights" {
+    for height in [590i32,640,720,1080] {
+        let size = market_visible(height)
+        assert size >= 10 && size <= 13 && size * 38 + 146 <= height - 48
+        for n in 1..69 {
+            let count = n.to_i32()
+            for rank in 0..n {
+                let focus = rank.to_i32()
+                let first = market_first(focus,count,size)
+                assert first >= 0 && first <= focus && focus < first + size
+                assert first + size <= count || first == 0
+            }
+        }
+    }
+}

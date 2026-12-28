@@ -1,0 +1,84 @@
+namespace eargasm
+
+/// Revision of the validated library protected by this profile's window lock.
+/// No serialized copy is retained between saves.
+priv struct Revision {
+    stamp: Option<std.sys.Stat> = .None
+    archived: bool = false
+}
+
+priv const LIBRARY_LIMIT: u64 = 67108864
+
+priv fn generation(name: str) -> Option<u64> {
+    if name.len() <= 13 || !name.starts_with("library-") || !name.ends_with(".json") { return .None }
+    let n = std.num.parse_u64(name[8..name.len() - 5]) ?? return .None
+    if n > 0 && name == "library-$n.json" { .Some(n) } else { .None }
+}
+
+/// Publish the next generation before pruning earlier ones. After an
+/// interruption the next save can safely resume with an extra generation.
+priv fn archive(parent: str, previous: str) -> bool needs { std.sys.Fs } {
+    let dir = std.path.join(parent,"backups")
+    if !(std.sys.Fs.exists(dir) ?? return false) {
+        std.sys.Fs.create_dir_mode(dir,448) ?? return false
+    }
+    if (std.sys.Fs.stat(dir) ?? return false).kind != .Dir { return false }
+    let versions: Vec<u64> = []
+    let entries = std.sys.Fs.list(dir) ?? return false
+    for entry in entries {
+        if generation(entry.name) is .Some(n) {
+            if entry.kind != .File || n == std.u64.MAX { return false }
+            versions.push(n)
+        }
+    }
+    versions.sort()
+    let count = versions.len()
+    let next = if count == 0 { 1 } else { versions[count - 1] + 1 }
+    // Finish a previously interrupted prune first. A persistent permission
+    // error must not create another snapshot on every autosave retry.
+    if count > 7 {
+        for i in 0..(count - 7) {
+            std.sys.Fs.remove(std.path.join(dir,"library-${versions[i]}.json")) ?? return false
+        }
+    }
+    std.sys.write_text(std.path.join(dir,"library-$next.json"),previous) ?? return false
+    if count >= 7 {
+        std.sys.Fs.remove(std.path.join(dir,"library-${versions[count - 7]}.json")) ?? return false
+    }
+    true
+}
+
+priv fn restore(path: str, mut revision: Revision) -> Option<Library> needs { std.sys.Fs } {
+    revision = Revision {}
+    if !(std.sys.Fs.exists(path) ?? return .None) { return .Some(initial()) }
+    let stamp = std.sys.Fs.stat(path) ?? return .None
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path,LIBRARY_LIMIT) ?? return .None
+    let l = std.json.decode<Library>(bytes.to_str() ?? return .None) ?? return .None
+    l.palette = restored_palette(l.palette)
+    if !valid(l) { return .None }
+    revision.stamp = .Some(stamp)
+    .Some(move l)
+}
+
+priv fn save(path: str, l: Library, mut revision: Revision) -> bool needs { std.sys.Fs } {
+    if !valid(l) { return false }
+    let dir = std.path.parent(path) ?? return false
+    std.sys.Fs.make_dir_all(dir) ?? return false
+    let json = std.json.encode(l)
+    if json.len() > LIBRARY_LIMIT { return false }
+    if revision.stamp is .Some(expected) {
+        if (std.sys.Fs.stat(path) ?? return false) != expected { return false }
+        if !revision.archived {
+            let bytes = std.sys.Fs.read_regular_bounded_nofollow(path,LIBRARY_LIMIT) ?? return false
+            let previous = bytes.to_str() ?? return false
+            if previous == json { return true }
+            if !archive(dir,previous) { return false }
+            revision.archived = true
+            if (std.sys.Fs.stat(path) ?? return false) != expected { return false }
+        }
+    } else if std.sys.Fs.exists(path) ?? return false { return false }
+    std.sys.write_text(path,json) ?? return false
+    revision.archived = true
+    revision.stamp = .Some(std.sys.Fs.stat(path) ?? return false)
+    true
+}

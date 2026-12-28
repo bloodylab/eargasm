@@ -1,0 +1,145 @@
+namespace eargasm
+
+test "M3U import maps existing library tracks, resolves relative paths and preserves duplicates" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/music/album")?
+        std.sys.Fs.make_dir_all("/music/lists")?
+        std.sys.write_text("/music/a.mp3", "audio")?
+        std.sys.write_text("/music/album/b.flac", "audio")?
+        std.sys.write_text("/music/album/cover.jpg", "art")?
+
+        let l = initial()
+        let existing = local_track("/music/a.mp3")
+        existing.title = "Keep Existing Title"
+        existing.artist = "Original Artist"
+        l.songs.push(move existing)
+
+        let m3u = "\u{feff}#EXTM3U\r\n#EXTINF:215,Ignored Artist - Ignored Title\r\n../a.mp3\r\n#EXTINF:180.4,Night Drive - Neon\r\n../album/b.flac\r\n/music/a.mp3\r\n..\\album\\b.flac\r\n"
+        std.sys.write_text("/music/lists/Road Trip.m3u8", m3u)?
+
+        assert import_m3u(mut l, "/music/lists/Road Trip.m3u8") == .Some(0)
+        assert valid(l)
+        assert l.songs.len() == 5
+        assert l.songs[3].title == "Keep Existing Title"
+        assert l.songs[3].artist == "Original Artist"
+        assert l.songs[4].path == "/music/album/b.flac"
+        assert l.songs[4].artist == "Night Drive"
+        assert l.songs[4].title == "Neon"
+        assert l.songs[4].revision.is_empty()
+        assert l.songs[4].duration == 180
+        assert l.songs[4].art == "/music/album/cover.jpg"
+        assert l.lists.len() == 1
+        assert l.lists[0].name == "Road Trip"
+        assert l.lists[0].songs == [3, 4, 3, 4]
+    }
+}
+
+test "M3U import skips URLs, missing files, directories and unsafe entries and disambiguates names" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/audio/sub")?
+        std.sys.write_text("/audio/good.wav", "audio")?
+        std.sys.write_text("/audio/notes.txt", "text")?
+
+        let m3u = "#EXTM3U\n#PLAYLIST:Late Night\n#EXTINF:999,Stream Artist - Stream Title\nhttps://example.com/stream.mp3\nhttp://radio.local/live\nfile:///audio/good.wav\nrtsp://stream.local/1\nspotify:track:12345\n//server/share/a.mp3\n\\\\server\\share\\b.mp3\n/audio/missing.mp3\n/audio/sub\n/audio/notes.txt\n/audio/bad\x07name.mp3\ngood.wav\n"
+        std.sys.write_text("/audio/first.m3u", m3u)?
+
+        let l = initial()
+        assert import_m3u(mut l, "/audio/first.m3u") == .Some(11)
+        assert valid(l)
+        assert l.lists.len() == 1
+        assert l.lists[0].name == "Late Night"
+        assert l.lists[0].songs == [3]
+        assert l.songs[3].title == "good" && l.songs[3].duration == 0
+
+        assert import_m3u(mut l, "/audio/first.m3u") == .Some(11)
+        assert l.lists.len() == 2
+        assert l.lists[1].name == "Late Night (2)"
+        assert l.lists[1].songs == [3]
+        assert l.songs.len() == 4
+    }
+}
+
+test "M3U import safely rejects empty, all-skipped, malformed and missing files without mutating library" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/bad")?
+        std.sys.write_text("/bad/empty.m3u", "")?
+        std.sys.write_text("/bad/comments.m3u", "#EXTM3U\n# just a comment\n\n")?
+        std.sys.write_text("/bad/urls.m3u", "#EXTM3U\nhttps://example.com/a.mp3\n/bad/nope.mp3\n")?
+        std.sys.Fs.write("/bad/invalid_utf8.m3u", [0xffu8, 0xfeu8, 0x00u8])?
+        std.sys.Fs.write("/bad/nul.m3u", [0x2fu8, 0x61u8, 0x00u8, 0x2eu8, 0x6du8, 0x70u8, 0x33u8])?
+
+        let l = initial()
+        let before = std.json.encode(l)
+        assert import_m3u(mut l, "/bad/empty.m3u") == .None
+        assert import_m3u(mut l, "/bad/comments.m3u") == .None
+        assert import_m3u(mut l, "/bad/urls.m3u") == .None
+        assert import_m3u(mut l, "/bad/invalid_utf8.m3u") == .None
+        assert import_m3u(mut l, "/bad/nul.m3u") == .None
+        assert import_m3u(mut l, "/bad/does_not_exist.m3u") == .None
+        assert import_m3u(mut l, "") == .None
+        assert import_m3u(mut l, "/bad/x\0y.m3u") == .None
+        assert std.json.encode(l) == before
+    }
+}
+
+test "M3U export supports manual and smart playlists, refuses overwrites and round-trips" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/lib")?
+        std.sys.write_text("/lib/one.mp3", "audio")?
+        std.sys.write_text("/lib/two.ogg", "audio")?
+
+        let l = initial()
+        let t1 = Track { path: "/lib/one.mp3", title: "Sunrise", artist: "Aurora", album: "Dawn", genre: "Ambient", duration: 192, liked: true }
+        let t2 = Track { path: "/lib/two.ogg", title: "Pulse", artist: "Vektor", album: "Grid", genre: "Synthwave", duration: 240, liked: false }
+        l.songs.push(move t1)
+        l.songs.push(move t2)
+        l.lists.push(Playlist { name: "Manual Mix", songs: [3, 4, 3] })
+        l.lists.push(Playlist { name: "Smart Liked", rule: "liked genre:ambient" })
+
+        assert export_m3u(l, "Manual Mix", "/exports/manual.m3u8",20000)
+        let manual_raw = std.sys.Fs.read_text("/exports/manual.m3u8")?
+        assert manual_raw.starts_with("#EXTM3U\n#PLAYLIST:Manual Mix\n")
+        assert manual_raw.contains("#EXTINF:192,Aurora - Sunrise\n/lib/one.mp3\n")
+        assert manual_raw.contains("#EXTINF:240,Vektor - Pulse\n/lib/two.ogg\n")
+
+        // Never overwrite an existing file.
+        assert !export_m3u(l, "Smart Liked", "/exports/manual.m3u8",20000)
+        assert std.sys.Fs.read_text("/exports/manual.m3u8")? == manual_raw
+
+        // Export a smart playlist.
+        assert export_m3u(l, "Smart Liked", "/exports/smart.m3u8",20000)
+        let smart_raw = std.sys.Fs.read_text("/exports/smart.m3u8")?
+        assert smart_raw.contains("#PLAYLIST:Smart Liked\n")
+        assert smart_raw.contains("/lib/one.mp3\n")
+        assert !smart_raw.contains("/lib/two.ogg")
+
+        // Unknown playlist or unsafe output path returns false.
+        assert !export_m3u(l, "Missing", "/exports/none.m3u",20000)
+        assert !export_m3u(l, "Manual Mix", "",20000)
+        assert !export_m3u(l, "Manual Mix", "/exports/bad\0.m3u",20000)
+        assert !export_m3u(l, "Manual Mix", "/exports",20000)
+
+        // Round-trip imported manual playlist preserves order, duplicates and existing IDs.
+        let before_songs = l.songs.len()
+        assert import_m3u(mut l, "/exports/manual.m3u8") == .Some(0)
+        assert l.songs.len() == before_songs
+        assert l.lists.len() == 3
+        assert l.lists[2].name == "Manual Mix (2)"
+        assert l.lists[2].songs == [3, 4, 3]
+    }
+}
+
+test "M3U smart exports use the current date and new tracks require direct playback" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/music")?
+        std.sys.write_text("/music/theme.m4a","file")?
+        std.sys.write_text("/music/theme.wav","file")?
+        std.sys.write_text("/music/test.m3u","theme.m4a\ntheme.wav\n")?
+        let l = initial()
+        assert import_m3u(mut l,"/music/test.m3u") == .Some(1)
+        l.songs[3].heard = 19500
+        l.lists.push(Playlist { name: "Rediscover", rule: "older:90" })
+        assert export_m3u(l,"Rediscover","/music/old.m3u",20000)
+        assert std.sys.Fs.read_text("/music/old.m3u")?.contains("/music/theme.wav")
+    }
+}

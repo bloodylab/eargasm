@@ -1,0 +1,89 @@
+namespace eargasm
+
+// Keep the full order only for collections containing bundled tracks.
+// Positions count occurrences, including repeated copies of one track.
+priv fn hide_demo_ids(mut ids: Vec<u64>, mut saved: Vec<u64>, cursor: u64) -> u64 {
+    let pos: u64 = 0
+    for i in 0..cursor { if ids[i] >= 3 { pos += 1 } }
+    saved.clear()
+    for id in ids {
+        if id < 3 { saved = ids.clone(); break }
+    }
+    ids.retain { id => id >= 3 }
+    for id in mut ids { id -= 3 }
+    std.num.min(pos,std.num.max(1,ids.len()) - 1)
+}
+
+priv fn hide_demos(mut l: Library) {
+    if current(l) is .Some(id) && id < 3 { l.resume = 0 }
+    l.cursor = hide_demo_ids(mut l.queue,mut l.demo_queue,l.cursor)
+    let _ = hide_demo_ids(mut l.history,mut l.demo_history,0)
+    for list in mut l.lists {
+        let saved: Vec<u64> = []
+        let _ = hide_demo_ids(mut list.songs,mut saved,0)
+        list.demo_order = move saved
+    }
+    l.hidden_demos.clear()
+    let index: u64 = 0
+    l.songs.retain { track =>
+        if index < 3 { l.hidden_demos.push(track.clone()) }
+        index += 1
+        index > 3
+    }
+    l.demos = false
+}
+
+// Restore the original order only if the surviving sequence is unchanged.
+// An edited queue or playlist always wins over a saved snapshot.
+priv fn show_demo_ids(mut ids: Vec<u64>, mut saved: Vec<u64>, cursor: u64, mapping: Vec<u64>) -> u64 {
+    for id in mut ids { id = mapping[id] }
+    let order = std.mem.take(mut saved)
+    if order.is_empty() || order.len() > LIMIT { return cursor }
+    let seen: u64 = 0
+    let pos: u64 = 0
+    for i in 0..order.len() {
+        if order[i] < 3 { continue }
+        if seen >= ids.len() || ids[seen] != order[i] { return cursor }
+        if seen == cursor { pos = i }
+        seen += 1
+    }
+    if seen != ids.len() { return cursor }
+    ids = move order
+    pos
+}
+
+priv fn bundled_id(path: str) -> Option<u64> {
+    if path == "assets/0.mp3" { .Some(0) }
+    else if path == "assets/1.mp3" { .Some(1) }
+    else if path == "assets/2.mp3" { .Some(2) }
+    else { .None }
+}
+
+priv fn show_demos(mut l: Library) -> bool {
+    let mapping: Vec<u64> = []
+    let size: u64 = 3
+    for t in l.songs {
+        if bundled_id(t.path) is .Some(id) { mapping.push(id) }
+        else { mapping.push(size); size += 1 }
+    }
+    if size > LIMIT { return false }
+    let songs = if l.hidden_demos.is_empty() { initial().songs.clone() } else { std.mem.take(mut l.hidden_demos) }
+    // A legacy profile can already contain an imported bundled path.
+    let original = std.mem.take(mut l.songs)
+    let i: u64 = 0
+    for track in move original {
+        let id = mapping[i]
+        if id < 3 { songs[id] = move track } else { songs.push(move track) }
+        i += 1
+    }
+    l.songs = move songs
+    l.cursor = show_demo_ids(mut l.queue,mut l.demo_queue,l.cursor,mapping)
+    let _ = show_demo_ids(mut l.history,mut l.demo_history,0,mapping)
+    for list in mut l.lists {
+        let saved = std.mem.take(mut list.demo_order)
+        let _ = show_demo_ids(mut list.songs,mut saved,0,mapping)
+    }
+    if l.queue.is_empty() && size == 3 { l.queue = [0,1,2] }
+    l.demos = true
+    true
+}

@@ -1,0 +1,81 @@
+namespace eargasm
+
+/// Check the actual implementation against independent position and ordering
+/// oracles. These finite domains complement the symbolic integer proofs.
+test "every queue move through length 16 preserves the active occurrence" {
+    for n in 1..17 {
+        for src in 0..n {
+            for dst in 0..n {
+                for cursor in 0..n {
+                    let l = Library { cursor, demos: false }
+                    for i in 0..n { l.queue.push(i) }
+                    reorder(mut l,src,dst)
+                    assert l.queue.len() == n && l.queue[dst] == src
+                    assert current(l) == .Some(cursor)
+                    let expected: u64 = 0
+                    for i in 0..n {
+                        if i == dst { continue }
+                        if expected == src { expected += 1 }
+                        assert l.queue[i] == expected
+                        expected += 1
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "all block masks, modes, positions and shuffle branches up to eight songs" {
+    let cases: u64 = 0
+    for n in 0..9 {
+        let l = Library { demos: false }
+        let masks: u64 = 1
+        for i in 0..n {
+            l.songs.push(local_track("$i.wav"))
+            l.queue.push(i)
+            masks *= 2
+        }
+        for mask in 0..masks {
+            let bits = mask
+            for t in mut l.songs {
+                t.blocked = bits % 2 == 1
+                bits /= 2
+            }
+            for cursor in 0..std.num.max(n,1) {
+                l.cursor = cursor
+                for mode in 0..3 {
+                    l.mode = mode
+                    for mix in [false,true] {
+                        l.shuffle = mix
+                        for entropy in 0..(n + 1) {
+                            cases += 1
+                            if destination(l,true,false,entropy) is .Some(i) {
+                                assert i < n && !l.songs[i].blocked
+                                if mode == 2 { assert i == cursor }
+                                if mix && n > 1 && mode != 2 { assert i != cursor }
+                            } else if n > 0 && mode == 1 && !mix {
+                                assert mask == masks - 1
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert cases > 100000
+}
+
+test "bad persistence rejected without overwriting evidence" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/library")?
+        let path = "/library/player.json"
+        let l = initial()
+        l.queue.push(99)
+        let raw = std.json.encode(l)
+        std.sys.write_text(path,raw)?
+        let revision = Revision {}
+        assert restore(path,mut revision).is_none()
+        assert !save(path,l,mut revision)
+        assert std.sys.Fs.read_text(path)? == raw
+    }
+}

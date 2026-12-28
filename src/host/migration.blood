@@ -1,0 +1,177 @@
+namespace eargasm
+
+/// The C++ release kept paths and catalog entries in the same arrays.
+/// Resolve catalog entries only when the user's library has one exact match.
+priv struct LegacyIndex {
+    files: Map<str,u64> = Map.new()
+    titles: Map<str,u64> = Map.new()
+    skipped: u64 = 0
+}
+
+priv fn identity(title: str, artist: str) -> str {
+    let band = std.text.lower(artist.trim())
+    "${band.len()}:$band${std.text.lower(title.trim())}"
+}
+
+priv fn index_legacy(mut index: LegacyIndex, song: Track, id: u64) {
+    let _ = index.files.insert(song.path.clone(),id)
+    let key = identity(song.title,song.artist)
+    let unique = if index.titles.contains(key) { LIMIT } else { id }
+    let _ = index.titles.insert(move key,unique)
+}
+
+priv fn legacy_id(l: Library, index: LegacyIndex, row: std.json.Cursor) -> Option<u64> {
+    let path = row.str_or("localPath","") ?? return .None
+    if !path.is_empty() { return index.files.lookup(path) }
+    let artist = row.str_or("artist","") ?? return .None
+    let title = row.str_or("title","") ?? return .None
+    if artist.trim().is_empty() || title.trim().is_empty() { return .None }
+    let id = index.titles.lookup(identity(title,artist)) ?? return .None
+    if id < l.songs.len() { .Some(id) } else { .None }
+}
+
+priv fn legacy_file(path: str) -> bool needs { std.sys.Fs } {
+    let drive = path.len() > 2 && path.byte(1) == 58 && (path.byte(2) == 47 || path.byte(2) == 92)
+    if (!drive && !path.starts_with("/")) || path.contains("\0") || !supported(path) || needs_decode(path) { return false }
+    (std.sys.Fs.stat(path) ?? return false).kind == .File
+}
+
+/// A cursor can return a field before reaching malformed trailing input.
+/// Require one complete JSON object before examining individual rows.
+@derive(Copy, std.Json)
+priv struct LegacyEnvelope {
+    index: u64 = 0
+    position: u64 = 0
+}
+
+priv fn merge_legacy(mut l: Library, data: str) -> Option<u64> needs { std.sys.Fs } {
+    let envelope = std.json.decode<LegacyEnvelope>(data) ?? return .None
+    let old = std.json.Cursor.new(data)
+    let index = LegacyIndex {}
+    let recognized = false
+    for i in 0..l.songs.len() { index_legacy(mut index,l.songs[i],i) }
+    if (old.get_field("localTracks") ?? return .None) is .Some(source_files) {
+        let files = source_files
+        recognized = true
+        loop {
+            let .Some(row) = files.next_elem() ?? return .None else { break }
+            let path = row.str_or("localPath","") ?? ""
+            if index.files.contains(path) { continue }
+            if l.songs.len() >= LIMIT { return .None }
+            if !legacy_file(path) {
+                index.skipped += 1
+                continue
+            }
+            let song = local_track(path)
+            song.title = row.str_or("title",song.title) ?? continue
+            song.artist = row.str_or("artist",song.artist) ?? continue
+            song.album = row.str_or("album",song.album) ?? continue
+            song.genre = row.str_or("genre","") ?? ""
+            song.year = row.str_or("year","") ?? ""
+            if (row.opt_u64("year") ?? .None) is .Some(year) { song.year = "$year" }
+            song.duration = legacy_duration(row)
+            song.explicit = row.bool_or("explicit",false) ?? false
+            let stars = row.u64_or("stars",0) ?? 0
+            if stars <= 5 { song.stars = stars }
+            song.art = find_art(path)
+            index_legacy(mut index,song,l.songs.len())
+            l.songs.push(move song)
+        }
+    }
+    let names: Set<str> = Set.new()
+    for list in l.lists { let _ = names.insert(list.name.clone()) }
+    for section in ["playlists","smart"] {
+        let .Some(source_lists) = old.get_field(section) ?? return .None else { continue }
+        let lists = source_lists
+        loop {
+            let .Some(list) = lists.next_elem() ?? return .None else { break }
+            let name = (list.str_or("title","") ?? "").trim()
+            let folder = (list.str_or("folder","") ?? "").trim()
+            if !folder.is_empty() && !name.is_empty() { name = "$folder/$name" }
+            let rules_field = list.get_field("rules") ?? continue
+            if !name.is_empty() && (rules_field.is_some() || names.contains(name)) { recognized = true }
+            if name.is_empty() || names.contains(name) {
+                index.skipped += 1
+                continue
+            }
+            let playlist = Playlist { name: move name }
+            if rules_field is .Some(rules) {
+                let .Some(rule) = legacy_rule(rules) else {
+                    index.skipped += 1
+                    continue
+                }
+                playlist.rule = move rule
+            } else {
+                if section == "smart" {
+                    index.skipped += 1
+                    continue
+                }
+                let tracks = list.field("tracks") ?? continue
+                loop {
+                    let .Some(row) = tracks.next_elem() ?? return .None else { break }
+                    if legacy_id(l,index,row) is .Some(id) { playlist.songs.push(id) }
+                    else { index.skipped += 1 }
+                }
+            }
+            recognized = true
+            let _ = names.insert(playlist.name.clone())
+            l.lists.push(move playlist)
+        }
+    }
+    let history: Vec<u64> = []
+    let plays: Map<u64,u64> = Map.new()
+    let seen: Set<u64> = Set.new()
+    for field in ["favorites","plays","history","queue"] {
+        let .Some(source_rows) = old.get_field(field) ?? return .None else { continue }
+        let records = source_rows
+        if field == "favorites" || field == "plays" { recognized = true }
+        if field == "queue" && !l.queue.is_empty() { continue }
+        let pos: u64 = 0
+        loop {
+            let .Some(row) = records.next_elem() ?? return .None else { break }
+            pos += 1
+            let .Some(id) = legacy_id(l,index,row) else {
+                index.skipped += 1
+                continue
+            }
+            if field == "favorites" { l.songs[id].liked = true }
+            if field == "plays" {
+                let count = plays.lookup(id) ?? 0
+                let _ = plays.insert(id,count + 1)
+                let at = (row.field("at") ?? continue).as_u64() ?? continue
+                l.songs[id].heard = std.num.max(l.songs[id].heard,at / 86400)
+            }
+            if field == "history" && history.len() < 500 && seen.insert(id) { history.push(id) }
+            if field == "queue" {
+                if pos - 1 == envelope.index {
+                    l.cursor = l.queue.len()
+                    l.resume = std.num.min(864000,envelope.position / 1000)
+                }
+                l.queue.push(id)
+            }
+        }
+    }
+    for id in plays.keys_view() { l.songs[id].plays = std.num.max(l.songs[id].plays,plays.lookup(id) ?? 0) }
+    if l.history.is_empty() {
+        history.reverse()
+        l.history = move history
+    }
+    if !recognized || !valid(l) { return .None }
+    .Some(index.skipped)
+}
+
+/// Save only after the entire merge and validation succeed, under the
+/// ordinary profile lock. The old file is never opened for writing.
+priv fn migrate(source: str, path: str) -> u8 needs { Desk, std.sys.Fs, std.sys.Stdio } {
+    let input = std.sys.Fs.read_regular_bounded_nofollow(source,LIBRARY_LIMIT) ?? return 2
+    let revision = Revision {}
+    let library = restore(path,mut revision) ?? return 3
+    if revision.stamp.is_none() { library.queue.clear() }
+    let first = library.songs.len()
+    let skipped = merge_legacy(mut library,input.to_str() ?? return 2) ?? return 2
+    let today = Desk.day()
+    for i in first..library.songs.len() { library.songs[i].added = today }
+    if !save(path,library,mut revision) { return 3 }
+    std.sys.Stdio.write_out("Library now contains ${library.songs.len()} tracks and ${library.lists.len()} playlists. Skipped $skipped entries.\n") ?? return 3
+    0
+}

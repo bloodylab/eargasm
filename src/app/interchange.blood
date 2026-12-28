@@ -1,0 +1,23 @@
+namespace eargasm
+
+priv fn playlist_operation(args: Vec<str>) -> bool {
+    !args.is_empty() && (args[0] == "--import-m3u" || args[0] == "--export-m3u")
+}
+
+priv fn transfer_playlist(args: Vec<str>, path: str) -> u8 needs { Desk, std.sys.Fs, std.sys.Stdio } {
+    let revision = Revision {}
+    let l = restore(path,mut revision) ?? return 3
+    if args[0] == "--export-m3u" {
+        if args.len() != 3 { return 2 }
+        return if export_m3u(l,args[1],args[2],Desk.day()) { 0 } else { 2 }
+    }
+    if args.len() != 2 { return 2 }
+    let first = l.songs.len()
+    let skipped = import_m3u(mut l,args[1]) ?? return 2
+    let today = Desk.day()
+    for i in first..l.songs.len() { l.songs[i].added = today }
+    if !save(path,l,mut revision) { return 3 }
+    let list = l.lists[l.lists.len() - 1]
+    std.sys.Stdio.write_out("Imported ${list.songs.len()} entries. Skipped $skipped.\n") ?? return 3
+    0
+}

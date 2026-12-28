@@ -1,0 +1,44 @@
+namespace eargasm
+
+priv fn background(p: Player) -> i32 {
+    if p.lib.backdrop > 0 { p.lib.backdrop.to_i32() - 1 } else { ((current(p.lib) ?? 0) % 3).to_i32() }
+}
+
+priv fn particles(p: Player, x: i32, y: i32, w: i32, h: i32) needs { Desk } {
+    let kind = p.lib.season
+    if kind == 0 || !p.lib.motion || w < 40 || h < 40 { return }
+    let colors: Vec<u32> = [0,0xffffffaa,0xffa4c4bb,0xff8a3fb0,0xffe477dd]
+    let t = time_phase(p)
+    for i in 0..56 {
+        let phase = i.to_f32() * 2.71
+        let lift = t * (0.03 + (i % 7).to_f32() * 0.008) + phase
+        let drift = std.f32.sin(phase + t * 0.65)
+        let px = x + 17 + ((i * 197) % (w - 34).to_u64()).to_i32() + (14.0 * drift).to_i32()
+        let v = lift - lift.to_u64().to_f32()
+        let py = y + 10 + ((if kind == 4 { 1.0 - v } else { v }) * (h - 20).to_f32()).to_i32()
+        let size = 2 + (i % 4).to_i32()
+        if kind == 4 { Desk.box(px - 5,py - 5,size + 10,size + 10,10,0xffdf471a) }
+        Desk.box(px,py,if kind == 2 || kind == 3 { size * 2 } else { size },size,5,colors[kind])
+    }
+}
+
+priv fn controls_hidden(p: Player) -> bool needs { Desk } {
+    p.page == .Playing && !p.mini && p.lib.hide && !p.stage_picker && Desk.now() - p.last_input > 3.0 && !Desk.down(0)
+}
+
+priv fn compact_art(p: Player, w: i32, h: i32) needs { Desk } {
+    Desk.art(0,0,w,h,background(p),time_phase(p),p.peak,0.0)
+    Desk.box(0,0,w,h,0,backdrop_wash(p.lib.strength,false,false,false))
+    if p.lib.shape == 1 && current(p.lib) is .Some(id) {
+        let size = std.num.min(w,h) - 26
+        cover(p.lib,id,(w - size) / 2,(h - size) / 2,size)
+    }
+    particles(p,0,0,w,h)
+}
+
+/// Keep a minimum wash beneath the stage text, even at full strength.
+priv fn backdrop_wash(strength: u64, light: bool, wallpaper: bool, words: bool) -> u32 {
+    let transmission: u64 = if wallpaper { if light { 40 } else { 74 } } else if words { 120 } else { 255 }
+    let base: u32 = if light { 0xfff8f600 } else { 0x08030800 }
+    base + (255 - transmission * std.num.min(strength,100) / 100).to_u32()
+}

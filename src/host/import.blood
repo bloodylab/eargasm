@@ -1,0 +1,311 @@
+namespace eargasm
+
+/// Scanning, native folder selection and optional tag readers run off the render thread.
+priv fn pick_folder() -> str needs { std.sys.Process } {
+    let args: Vec<str> = match std.os.target() {
+        .MacOs => ["/usr/bin/osascript","-e","POSIX path of (choose folder with prompt \"Add music to Eargasm\")"],
+        .Windows => ["powershell.exe","-NoProfile","-STA","-Command",r"Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; if ($d.ShowDialog() -eq 'OK') { [Console]::OutputEncoding = [Text.Encoding]::UTF8; $d.SelectedPath }"],
+        .Linux => ["zenity","--file-selection","--directory","--title=Add music to Eargasm"],
+        .Wasm => return "",
+    }
+    let cmd = std.sys.argv_command(args)
+    cmd.stdout = .Capture
+    let out = std.sys.Process.run(cmd) ?? return ""
+    out.stdout.trim()
+}
+
+priv fn tag(mut t: Track, json: str) {
+    let root = std.json.Cursor.new(json).field("format") ?? return
+    let seconds = root.str_or("duration","") ?? ""
+    let duration = std.num.parse_f64(seconds) ?? 0.0
+    if duration > 0.0 && duration < 864000.0 { t.duration = (duration + 0.5).to_u64() }
+    let tags = root.field("tags") ?? return
+    if (tags.opt_str("artist") ?? .None) is .Some(name) { t.artist = move name }
+    if (tags.opt_str("album") ?? .None) is .Some(name) { t.album = move name }
+    if (tags.opt_str("title") ?? .None) is .Some(name) { t.title = move name }
+    t.genre = tags.str_or("genre","") ?? ""
+    let gain = tags.str_or("REPLAYGAIN_TRACK_GAIN","") ?? ""
+    if gain.is_empty() { gain = tags.str_or("replaygain_track_gain","") ?? "" }
+    let db = std.num.parse_f64(gain.trim().split(" ")[0].replace("+","")) ?? 0.0
+    if !gain.is_empty() && db >= -30.0 && db <= 15.0 {
+        t.gain_db = db.to_i64()
+        t.gain_tag = true
+    }
+    let rating = tags.str_or("rating","") ?? ""
+    t.explicit = rating == "1" || std.text.lower(rating) == "explicit"
+    t.year = tags.str_or("date","") ?? ""
+}
+
+priv fn inspect(mut t: Track) needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let cmd = std.sys.argv_command([media_tool("ffprobe"),"-v","error","-protocol_whitelist","file","-show_entries","format=duration:format_tags=artist,title,album,date,genre,rating,replaygain_track_gain:stream_disposition=attached_pic","-of","json","-i",t.path.clone()])
+    cmd.timeout_ns = 4000000000
+    cmd.stdout = .Capture
+    let out = std.sys.Process.run(cmd) ?? return
+    tag(mut t,out.stdout)
+    if t.art.is_empty() && out.stdout.replace(" ","").contains("\"attached_pic\":1") {
+        t.art = convert(t.path,true) ?? ""
+    }
+    if needs_decode(t.path) { t.decoded = convert(t.path,false) ?? "" }
+}
+
+priv enum Import {
+    ServerReported,
+    Tracks(u64,Option<TrackPage>),
+    ServerLists(ServerListReply),
+    News(u64,u64,Option<Vec<Remote>>),
+    Saved(str,Option<Track>,AfterSave,u64),
+    Analyzed(u64,str,str,Analysis),
+    Listened(u64), ListenDenied(str),
+    Lyrics(str,LyricReply),
+    Missing(str), Restored(str), Replaced(str,Track),
+    Song(Track), Folder(str), Unsupported, Inaccessible, ScanState(bool), Sent(bool), Results(u64,Option<Vec<Remote>>)
+}
+
+// Cancel is a no-op. Let new rows show the result of a successful import.
+priv fn import_local(mut known: Map<str,WatchFile>, folder: str, results: std.sync.Channel<Import>) needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    if folder.is_empty() { return }
+    let full = std.sys.Fs.resolve(folder) ?? folder.clone()
+    let info = std.sys.Fs.stat(full) ?? {
+        let _ = results.send(.Inaccessible)
+        return
+    }
+    if info.kind == .Dir { let _ = results.send(.Folder(full.clone())) }
+    let _ = results.send(.ScanState(true))
+    rescan(mut known,[full.clone()],results,true)
+    let _ = results.send(.ScanState(false))
+}
+
+priv fn worker(requests: std.sync.Channel<Job>, results: std.sync.Channel<Import>) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
+    let known: Map<str,WatchFile> = Map.new()
+    while !requests.is_closed() {
+        let job = requests.recv() ?? break
+        if job is .Known(_) {
+            let .Known(files) = move job else { continue }
+            known = move files
+            continue
+        }
+        if job is .Scan(roots) {
+            let _ = results.send(.ScanState(true))
+            rescan(mut known,roots,results,false)
+            let _ = results.send(.ScanState(false))
+            continue
+        }
+        let .Path(path) = job else {
+            remote_job(job,results)
+            continue
+        }
+        let folder = if path.is_empty() { pick_folder() } else { path.clone() }
+        import_local(mut known,folder,results)
+    }
+}
+
+priv fn drain(mut p: Player, requests: std.sync.Channel<Job>, lookups: std.sync.Channel<Job>, results: std.sync.Channel<Import>) -> bool needs { Desk, std.sys.Fs, std.sys.Env } {
+    if p.lib.watch && !p.lib.folders.is_empty() && Desk.now() >= p.watch_at && requests.len() == 0 {
+        p.watch_at = Desk.now() + 60.0
+        let _ = requests.try_send(.Scan(p.lib.folders.clone()))
+    }
+    let drops = Desk.drops()
+    for i in 0..drops.to_u64() {
+        let path = input(i.to_i32())
+        if (p.page == .Playing || (p.page == .Settings && p.settings_tab == 12)) && scene_image(path) {
+            p.lib.scenery = move path
+            p.lib.atmosphere = 3
+            p.dirty = true
+            announce(mut p,IC_CHECK,"Stage background updated")
+            continue
+        }
+        if !path.is_empty() { p.pending.push(.Path(move path)) }
+    }
+    p.pending.reverse()
+    while !p.pending.is_empty() {
+        let path = p.pending.pop() ?? break
+        if path is .News(ticket,_,_,_) {
+            if news_page(p) && ticket == p.news.ticket && lookups.try_send(move path) is .Err(_) {
+                p.news.stop = p.news.next
+                p.lookup.state = .Busy
+            }
+            continue
+        }
+        if path is .Analyze(id,_,_,_) {
+            let index = id
+            if requests.try_send(move path) is .Err(_) { let _ = p.analysis.remove(index) }
+            continue
+        }
+        if path is .ServerListen(_) {
+            if requests.try_send(move path) is .Ok(_) { p.server_reports += 1 }
+            continue
+        }
+        if path is .Listen(_,_,_) {
+            // Playing-now notices are transient. Never build a backlog of
+            // stale tracks while the worker is busy scanning or offline.
+            if requests.len() == 0 { let _ = requests.try_send(move path) }
+            continue
+        }
+        // Writes must never pass through the coalescing search worker.
+        if path is .ServerLists(_) {
+            if requests.try_send(move path) is .Err(_) {
+                p.server_lists.busy = false
+                notify(mut p,"Server queue full. Try again shortly.")
+            }
+            continue
+        }
+        if path is .Tracks(ticket,_,_,_) {
+            if ticket == p.lookup.ticket && p.lookup.state == .Pending && lookups.try_send(move path) is .Err(_) {
+                p.lookup.state = .Busy
+            }
+            continue
+        }
+        if path is .Lookup(ticket,_,_,_,_) {
+            if ticket == p.lookup.ticket && p.lookup.state == .Pending && lookups.try_send(move path) is .Err(_) {
+                p.lookup.state = .Busy
+            }
+            continue
+        }
+        if path is .Lyrics(_) {
+            if lookups.try_send(move path) is .Err(_) {
+                p.lyric_request = ""
+                notify(mut p,"Search is busy. Try again shortly.")
+            }
+            continue
+        }
+        let cider = path is .Cider(_,_)
+        let key = if path is .Keep(t,_,_) { remote_key(t) } else { "" }
+        if requests.try_send(move path) is .Err(_) {
+            notify(mut p,"Import queue full. Try again after this scan.")
+        } else if cider { p.cider_pending += 1 }
+        else if !key.is_empty() { p.saving.push(move key) }
+    }
+    p.pending.clear()
+    let changed = false
+    let received = false
+    for _ in 0..64 {
+        let .Ok(msg) = results.try_recv() else { break }
+        received = true
+        match move msg {
+            .ServerLists(reply) => server_list_finish(mut p,move reply),
+            .News(ticket,index,batch) => receive_news(mut p,ticket,index,batch),
+            .Analyzed(id,path,revision,data) => {
+                if id < p.lib.songs.len() && p.lib.songs[id].revision == revision && audio_path(p.lib.songs[id]) == path {
+                    let _ = p.analysis.insert(id,data)
+                }
+            },
+            .ListenDenied(owner) => {
+                if owner != p.listens.path { continue }
+                // A playing_now reply cannot acknowledge the queued batch.
+                p.listens.refused = true
+                notify(mut p,"ListenBrainz refused the token. Check it and restart.")
+            },
+            .ServerReported => if p.server_reports > 0 { p.server_reports -= 1 },
+            .Listened(code) => {
+                advance_listens(mut p.listens,code,Desk.now())
+                if p.listens.refused { notify(mut p,"ListenBrainz refused the token. Check it and restart.") }
+            },
+            .Lyrics(key,reply) => receive_lyrics(mut p,key,move reply),
+            .Folder(path) => {
+                if p.lib.folders.len() < 128 && !p.lib.folders.contains(path) {
+                    p.lib.folders.push(move path)
+                    p.dirty = true
+                }
+            },
+            .Unsupported => notify(mut p,"Cannot decode file. Install FFmpeg and retry."),
+            .ScanState(busy) => p.scanning = busy,
+            .Saved(key,song,intent,ticket) => {
+                p.saving.retain { v => v != key }
+                if song is .Some(track) {
+                    saved_track(mut p,move track,intent,ticket)
+                    changed = true
+                } else if key.starts_with("episode:") {
+                    notify(mut p,"Couldn’t save the episode. Check your connection and FFmpeg.")
+                } else { notify(mut p,"Couldn’t save this track. Check your server connection.") }
+            },
+            .Sent(ok) => {
+                if p.cider_pending > 0 { p.cider_pending -= 1 }
+                if ok { announce(mut p,IC_CHECK,"Sent to Cider") }
+                else { notify(mut p,"Couldn’t reach Cider") }
+            },
+            .Tracks(ticket,page) => receive_tracks(mut p,ticket,move page),
+            .Results(ticket,batch) => receive_lookup(mut p,ticket,move batch),
+            .Inaccessible => notify(mut p,"Can’t open this path. Check its location and permissions."),
+            .Restored(path) => if p.paths.lookup(path) is .Some(id) {
+                p.lib.songs[id].missing = false
+                changed = true
+            },
+            .Missing(path) => if mark_missing(mut p,path) { changed = true },
+            .Song(t) => if merge_track(mut p,"",move t) { changed = true },
+            .Replaced(old,t) => if merge_track(mut p,old,move t) { changed = true },
+        }
+    }
+    flush_listens(mut p,requests)
+    if changed {
+        cancel_handoff(mut p)
+        p.dirty = true
+        let position = p.scroll
+        refresh(mut p)
+        p.scroll = position
+        if !p.remote.is_empty() { p.local_hits = if browsing_episodes(p) { episode_matches(p) } else { local_matches(p.lib,p.remote) } }
+    }
+    received
+}
+
+priv enum Job {
+    Tracks(u64,str,str,str),
+    ServerLists(ServerListRequest),
+    News(u64,u64,str,str),
+    Analyze(u64,str,str,bool),
+    Listen(str,u64,str),
+    ServerListen(str),
+    Lyrics(LyricQuery),
+    Path(str), Known(Map<str,WatchFile>), Scan(Vec<str>), Lookup(u64,Server,str,str,u64), Keep(Remote,AfterSave,u64), Cider(str,str)
+}
+
+priv fn remote_job(job: Job, results: std.sync.Channel<Import>) needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    match job {
+        .Tracks(ticket,id,token,credit) => { let _ = results.send(.Tracks(ticket,browse_tracks(id,token,credit))) },
+        .ServerLists(req) => { let _ = results.send(.ServerLists(server_list_run(req))) },
+        .News(ticket,index,artist,market) => {
+            let _ = results.send(.News(ticket,index,releases(artist,market)))
+        },
+        .Analyze(id,path,revision,measure) => {
+            let result = analyze_local(path,measure)
+            let _ = results.send(.Analyzed(id,path.clone(),revision.clone(),result))
+        },
+        .ServerListen(origin) => {
+            submit_server_listen(origin)
+            let _ = results.send(.ServerReported)
+        },
+        .Listen(body,n,owner) => {
+            let code = submit_listen(body,owner)
+            if n > 0 { let _ = results.send(.Listened(code)) }
+            else if code == 401 || code == 403 { let _ = results.send(.ListenDenied(owner.clone())) }
+        },
+        .Lyrics(q) => {
+            let reply = fetch_words(q)
+            let _ = results.send(.Lyrics(q.key.clone(),move reply))
+        },
+        .Cider(route,body) => {
+            let _ = results.send(.Sent(cider("playback/$route",body).is_some()))
+        },
+        .Lookup(ticket,provider,query,market,offset) => {
+            if provider != .Jellyfin {
+                let _ = results.send(.Results(ticket,catalog(provider,query,market)))
+                return
+            }
+            let rows: Vec<Remote> = []
+            let ok = false
+            for server in [Server.Jellyfin,Server.Subsonic] {
+                if search_offset(server,query,offset) is .Some(batch) {
+                    ok = true
+                    for t in move batch { rows.push(move t) }
+                }
+            }
+            let _ = results.send(.Results(ticket,if ok { .Some(move rows) } else { .None }))
+        },
+        .Keep(remote,intent,ticket) => {
+            if fetch(remote) is .Some(song) {
+                if remote.server != .Episode { inspect(mut song) }
+                let _ = results.send(.Saved(remote_key(remote),.Some(move song),intent,ticket))
+            } else { let _ = results.send(.Saved(remote_key(remote),.None,intent,ticket)) }
+        },
+        .Path(_) | .Scan(_) | .Known(_) => {},
+    }
+}

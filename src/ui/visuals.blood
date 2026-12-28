@@ -1,0 +1,88 @@
+namespace eargasm
+
+priv fn draw_scene(p: Player, id: u64, mode: u64, x: i32, y: i32, size: i32, w: i32, h: i32) -> bool needs { Desk } {
+    let motion = p.lib.motion && !p.lib.battery
+    let angle = if motion { (display_time(p) % 1.8).to_f32() * 3.4906585 } else { 0.0 }
+    let file = if id < p.lib.songs.len() { p.lib.songs[id].art.clone() } else { "" }
+    let power = p.lib.strength.to_f32() / 100.0
+    Desk.atmosphere(p.lib.scenery,p.lib.atmosphere.to_i32(),if w > 0 { 0 } else { p.lib.composition.to_i32() },
+        p.lib.sensitivity.to_f32() / 70.0,p.lib.drift.to_f32() / 50.0,if motion { 1 } else { 0 })
+    Desk.record(file,(id % 6).to_i32(),(id % 13).to_f32() * 0.82,x,y,size,angle,power,mode.to_i32(),w,h) != 0
+}
+
+priv fn scene_tile(width: i32, index: u64) -> (i32,i32,i32) {
+    let column = (index % 5).to_i32()
+    let x = column * (width + 8) / 5
+    (x, (index / 5).to_i32() * 85,(column + 1) * (width + 8) / 5 - x - 8)
+}
+
+priv fn scene_choices(p: Player, mut a: Action, x: i32, y: i32, w: i32) needs { Desk } {
+    let names = ["Halo","Silk II","Vinyl Studio","Artwork","Crimson Tide","Aurora","Bloodstream","Eclipse","Resonance","Typography"]
+    let id = current(p.lib) ?? 0
+    for i in 0..SCENE_COUNT {
+        let (dx,dy,width) = scene_tile(w,i)
+        let left = x + dx
+        let top = y + dy
+        let hot = hover(left,top,width,77)
+        let selected = p.lib.visualizer == i
+        surface(left,top,width,77,12,if selected { RED } else { LINE },if selected { RED } else { DIM },0,hot)
+        Desk.box(left + 2,top + 2,width - 4,73,10,PANEL)
+        if !draw_scene(p,id,i,left + 3,top + 3,46,width - 6,46) { Desk.box(left + 3,top + 3,width - 6,46,9,HOVER) }
+        if i == 9 { Desk.caption("Aa",-1,left,top + 3,width,46,24,1,1,WHITE) }
+        Desk.caption(names[i],-1,left,top + 48,width,27,13,1,1,if selected { PINK } else { WHITE })
+        if hot && Desk.click(0) { a = .Visualizer(i) }
+    }
+}
+
+priv fn scene_strip(labels: Vec<str>, current_index: u64, x: i32, y: i32, w: i32) -> Option<u64> needs { Desk } {
+    Desk.material(x,y,w,34,17,PANEL,BUTTON)
+    for i in 0..labels.len() {
+        let (at,width) = segment_bounds(x,w,i.to_i32(),labels.len().to_i32())
+        if segment(labels[i],-1,at,y + 3,width,28,13,current_index == i) { return .Some(i) }
+    }
+    .None
+}
+
+priv fn scene_controls(p: Player, mut a: Action, x: i32, y: i32, w: i32) needs { Desk } {
+    scene_choices(p,mut a,x,y,w)
+    let layouts: Vec<str> = ["Original","Cover","Poster","Landscape","Wide","Cinema"]
+    let atmospheres: Vec<str> = ["Ambient","Album blur","Black","Picture"]
+    if scene_strip(layouts,p.lib.composition,x,y + 171,w) is .Some(i) { a = .Compose(i) }
+    let half = (w - 16) / 2
+    let right = x + half + 16
+    if scene_strip(atmospheres,p.lib.atmosphere,x,y + 215,half + 22) is .Some(i) { a = .Atmosphere(i) }
+    if scene_strip(["Pulse","Line","Spectrum"],p.lib.progress_style,right + 22,y + 215,half - 22) is .Some(i) { a = .ProgressStyle(i) }
+    for i in 0..2 {
+        let first = i == 0
+        let left = if first { x } else { right }
+        let value = if first { p.lib.sensitivity } else { p.lib.drift }
+        Desk.system_text(if first { "Intensity" } else { "Speed" },left + 6,y + 273,14,0,DIM,78)
+        if slider(left + 86,y + 271,half - 150,value.to_f32() / 100.0) is .Some(f) {
+            let percent = (f * 100.0 + 0.5).to_u64()
+            a = if first { .Sensitivity(percent) } else { .Drift(percent) }
+        }
+        let label = if first { value } else { value * 2 }
+        Desk.caption("$label%",-1,left + half - 57,y + 258,57,30,13,1,1,WHITE)
+    }
+}
+
+priv fn visual_settings(p: Player, mut a: Action, x: i32, y: i32, w: i32) needs { Desk } {
+    Desk.system_text("Now Playing",x + 16,y + 23,18,1,WHITE,w - 170)
+    if tab("Open stage",x + w - 136,y + 6,124,34,14,false) { a = .PreviewStage }
+    scene_controls(p,mut a,x + 12,y + 46,w - 24)
+}
+
+priv fn scene_sheet(p: Player) -> Action needs { Desk } {
+    let width = std.num.min(744,Desk.width() - 48)
+    let x = Desk.width() - width - 24
+    let y = header_top() + 52
+    let a: Action = .Idle
+    Desk.box(0,0,Desk.width(),Desk.height(),0,0x04020960)
+    Desk.material(x,y,width,364,20,PANEL,SHEET)
+    Desk.system_text("Now Playing",x + 20,y + 30,18,1,WHITE,180)
+    let hint = if !p.lib.motion || p.lib.battery { "Motion is reduced" } else if p.lib.atmosphere == 3 { "Drop a JPG or PNG to replace the background" } else { "Layout, background and progress" }
+    Desk.caption(hint,-1,x + 172,y + 12,width - 234,36,13,0,-1,DIM)
+    if close_button(x + width,y,30) || (Desk.click(0) && !hover(x,y,width,364)) { return .StagePicker }
+    scene_controls(p,mut a,x + 18,y + 58,width - 36)
+    a
+}

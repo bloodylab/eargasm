@@ -1,0 +1,88 @@
+namespace eargasm
+
+priv fn smart_fixture() -> Library {
+    let l = Library {}
+    l.songs.push(Track { path: "one", title: "Rain over Živá", artist: "Björk", album: "A", year: "2001-02-03", duration: 180, plays: 4, heard: 70, added: 80, stars: 4 })
+    l.songs.push(Track { path: "two", title: "Blue Rain", artist: "Blue", album: "B", year: "2020", duration: 240, plays: 2, heard: 90, added: 95, liked: true, server_origin: "j:host:1" })
+    l.songs.push(Track { path: "three", title: "Amber", artist: "Red", album: "C", server_origin: "s:host:2", stars: 4, plays: 2 })
+    l.songs.push(Track { path: "other", title: "Rain", artist: "Red", album: "C", blocked: true, liked: true })
+    l.lists.push(Playlist { name: "Mix" })
+    l
+}
+
+priv fn smart_ids(mut l: Library, rule: str) -> Vec<u64> {
+    l.lists[0].rule = rule.clone()
+    list_rows(l,0,100)
+}
+
+test "smart words stay grouped within any and ignore Latin accents" {
+    let l = smart_fixture()
+    assert smart_ids(mut l,"title:ziva title:RAIN artist:bjork") == [0]
+    assert smart_ids(mut l,"any title:blue title:rain artist:red") == [1,2]
+    assert smart_ids(mut l,"any title:blue title:rain artist:blue") == [1]
+    assert smart_ids(mut l,"any") == [0,1,2]
+    assert smart_ids(mut l,"blocked liked") == [3]
+    assert smart_ids(mut l,"source:local") == [0]
+    assert smart_ids(mut l,"source:jellyfin") == [1]
+    assert smart_ids(mut l,"source:subsonic") == [2]
+}
+
+test "smart ranges include endpoints and reject missing metadata" {
+    let l = smart_fixture()
+    assert smart_ids(mut l,"since:2001 until:2001 shortest:180 longest:180 plays:4 maxplays:4") == [0]
+    assert smart_ids(mut l,"year:20 longest:240 maxplays:2") == [1]
+    assert smart_ids(mut l,"until:2020") == [0,1]
+    assert smart_ids(mut l,"shortest:0 longest:240") == [0,1]
+    assert smart_ids(mut l,"added:20") == [0,1]
+    assert smart_ids(mut l,"added:5") == [1]
+    assert smart_ids(mut l,"older:30") == [0]
+    assert smart_ids(mut l,"unheard:30") == [0,2]
+    assert smart_ids(mut l,"never") == [2]
+    assert smart_ids(mut l,"unplayed").is_empty()
+    assert smart_ids(mut l,"any since:2010 until:2021") == [0,1]
+}
+
+test "smart order precedes limit and resolves ties by title" {
+    let l = smart_fixture()
+    assert smart_ids(mut l,"limit:2") == [0,1]
+    assert smart_ids(mut l,"order:title limit:2") == [2,1]
+    assert smart_ids(mut l,"order:plays") == [0,2,1]
+    assert smart_ids(mut l,"order:stars") == [2,0,1]
+    assert smart_ids(mut l,"order:unheard") == [2,0,1]
+    for order in ["newest","added","heard"] {
+        assert smart_ids(mut l,"order:$order") == [1,0,2]
+    }
+    assert smart_ids(mut l,"order:stars limit:0").is_empty()
+    for i in 0..50 {
+        l.songs.push(Track { path: "path$i", title: "Song", artist: "", album: "" })
+    }
+    let ids = smart_ids(mut l,"order:random limit:10")
+    assert ids.len() == 10 && ids == list_rows(l,0,100)
+    assert ids != list_rows(l,0,101)
+}
+
+test "smart imports preserve union groups and inverted range behavior" {
+    let l = smart_fixture()
+    let union = legacy_rule(std.json.Cursor.new(r#"{"any":true,"title":"ziva rain","source":"Jellyfin","order":"Newest","most":1}"#)) ?? ""
+    assert smart_ids(mut l,union) == [1]
+    let ranges = legacy_rule(std.json.Cursor.new(r#"{"to_year":2000,"longest":100,"plays_most":1,"plays_least":2,"from_year":2001,"shortest":180,"added":20,"unheard":{"Days":30}}"#)) ?? ""
+    assert smart_ids(mut l,ranges) == [0]
+    assert legacy_rule(std.json.Cursor.new("{}")) == .Some("order:title")
+    for mode in ["Title","Added","MostPlayed","LastHeard","LongestUnheard","Stars","Newest","Chance"] {
+        assert legacy_rule(std.json.Cursor.new("{\"order\":\"$mode\"}")).is_some()
+    }
+}
+
+test "smart malformed selectors fail closed" {
+    for rule in ["source:youtube","source:","order:bad","order:title order:stars","limit:1 limit:2","title:","maxplays:-1","until:x","added:1000000001","never:0"] {
+        assert !valid_rule(rule)
+    }
+    for raw in [r#"{"order":"Other"}"#,r#"{"source":"YouTube"}"#,r#"{"liked":true,"liked":false}"#,r#"{"unheard":{"Days":65536}}"#,r#"{"unheard":"Later"}"#,r#"{"shortest":-1}"#,r#"{"from_year":0}"#] {
+        assert legacy_rule(std.json.Cursor.new(raw)).is_none()
+    }
+}
+
+test "absent legacy text fields preserve the other filters" {
+    let source = std.json.Cursor.new(r#"{"artist":null,"genre":null,"title":null,"album":null,"stars":4}"#)
+    assert legacy_rule(source) == .Some("stars:4 order:title")
+}

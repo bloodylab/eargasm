@@ -1,0 +1,9 @@
+#!/bin/sh
+# Exercise the real transport and mixer against deterministic decoder stubs.
+set -eu
+cd "$(dirname "$0")/.."
+mkdir -p target
+clang -std=c17 -O1 -g -Wall -Wextra -Werror -fno-omit-frame-pointer \
+    -fsanitize=address,undefined -fno-sanitize-recover=all -Ivendor/include \
+    src/verify/pcm_tests.c -lm -o target/pcm-sanitized
+target/pcm-sanitized

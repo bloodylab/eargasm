@@ -1,0 +1,176 @@
+namespace eargasm
+
+test "Back from shortcut pagination returns to General then to the original page" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { lib:initial() }
+        dispatch(mut p,.Go(.Liked))
+        dispatch(mut p,.Go(.Settings))
+        dispatch(mut p,.Tab(2))
+        dispatch(mut p,.Go(.Keys))
+        dispatch(mut p,.KeysPage(2))
+        dispatch(mut p,.Bind(39))
+        dispatch(mut p,.Back)
+        assert p.page == .Settings && p.settings_tab == 2 && p.binding.is_none()
+        dispatch(mut p,.Tab(13))
+        dispatch(mut p,.Back)
+        assert p.page == .Settings && p.settings_tab == 2
+        dispatch(mut p,.Back)
+        assert p.page == .Liked
+        for _ in 0..3 {
+            dispatch(mut p,.Back)
+            assert p.page == .Home && p.visits.is_empty()
+        }
+    }
+}
+
+test "Back restores nested library results, active sort and scroll" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { lib:initial() }
+        dispatch(mut p,.Go(.Library))
+        dispatch(mut p,.Sort)
+        p.scroll = 68
+        dispatch(mut p,.Artist(0))
+        dispatch(mut p,.Album(1))
+        dispatch(mut p,.Genre(1))
+        dispatch(mut p,.Back)
+        assert p.page == .Album && p.filter == "First Light"
+        dispatch(mut p,.Back)
+        assert p.page == .Artist && p.filter == "Eargasm Originals"
+        dispatch(mut p,.Back)
+        assert p.page == .Library && p.order == 1 && p.scroll == 68
+        dispatch(mut p,.Shelf(1))
+        p.expanded = .Some(0)
+        dispatch(mut p,.Back)
+        assert p.page == .Library && p.expanded.is_none() && p.category == 1
+        dispatch(mut p,.Back)
+        assert p.page == .Home
+    }
+}
+
+test "Back restores a catalog without reissuing a lookup or accepting canceled rows" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { lib:initial() }
+        dispatch(mut p,.Search)
+        p.query = "First"
+        lookup(mut p,.Album,"First",0)
+        receive_lookup(mut p,p.lookup.ticket,.Some([Remote { server:.Album,id:"a",title:"First Light",artist:"",album:"" }]))
+        p.scroll = 62
+        dispatch(mut p,.Tracks(0))
+        let ticket = p.lookup.ticket
+        dispatch(mut p,.Go(.Playing))
+        dispatch(mut p,.Back)
+        assert in_tracks(p) && !fetching(p) && p.lookup.state == .Unavailable
+        receive_lookup(mut p,ticket,.Some([]))
+        assert p.lookup.state == .Unavailable && p.pending.len() == 2
+        dispatch(mut p,.Back)
+        assert p.remote.len() == 1 && p.scroll == 62 && p.query == "First"
+        dispatch(mut p,.Back)
+        assert p.page == .Home
+    }
+}
+
+test "Back from a custom draft leaves the applied theme unchanged" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { lib:initial(),page:.Settings }
+        let rgb = p.lib.accent_rgb
+        dispatch(mut p,.Theme(3))
+        dispatch(mut p,.Tab(11))
+        dispatch(mut p,.Tint(accent_draft(0x82aaea),.Some(.Field)))
+        dispatch(mut p,.Back)
+        assert p.settings_tab == 14 && p.lib.accent_rgb == rgb && p.lib.palette == 3
+        assert p.accent_draft.is_none() && p.accent_drag.is_none()
+        dispatch(mut p,.Back)
+        assert p.settings_tab == 1
+        for _ in 0..50 {
+            go(mut p,.Library)
+            go(mut p,.Keys)
+        }
+        assert p.visits.len() == 32
+    }
+}
+
+test "reopening the current detail keeps its scroll and a single Back entry" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { lib:initial() }
+        dispatch(mut p,.Album(0))
+        p.scroll = 14
+        dispatch(mut p,.Album(1))
+        dispatch(mut p,.Artist(std.u64.MAX))
+        assert p.visits.len() == 1 && p.scroll == 14 && p.page == .Album
+        dispatch(mut p,.Artist(1))
+        dispatch(mut p,.Artist(2))
+        dispatch(mut p,.Genre(1))
+        dispatch(mut p,.Genre(1))
+        dispatch(mut p,.Genre(2))
+        assert p.visits.len() == 4 && p.filter == "Ambient"
+        dispatch(mut p,.Back)
+        assert p.page == .Genre && p.filter == "Downtempo"
+        for _ in 0..3 { dispatch(mut p,.Back) }
+        assert p.page == .Home && p.visits.is_empty()
+    }
+}
+
+test "Escape clears only visible lyric selections and restores search text only in search" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { lib:initial(),panel:2,marked:.Some(0),lyrics:parse_lrc("[00:00.00]Test") }
+        dispatch(mut p,.Search)
+        p.query = "Vermilion"
+        dispatch(mut p,.Go(.Settings))
+        assert p.query.is_empty() && escape_action(mut p) is .Back
+        dispatch(mut p,.Go(.Keys))
+        assert escape_action(mut p) is .Back
+        dispatch(mut p,.Back)
+        dispatch(mut p,.Back)
+        assert p.page == .Search && p.query == "Vermilion" && p.editing
+        assert escape_action(mut p) is .Idle && p.marked.is_none()
+        dispatch(mut p,.Back)
+        assert p.page == .Home && p.query.is_empty()
+        p.panel = 1
+        p.marked = .Some(0)
+        assert escape_action(mut p) is .Back
+        go(mut p,.Playing)
+        p.lib.stage = 1
+        assert escape_action(mut p) is .Back
+        p.lib.stage = 2
+        assert escape_action(mut p) is .Idle && p.marked.is_none()
+    }
+}
+
+test "Back recomputes local matches for cached charts after switching music sources" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { lib:initial() }
+        dispatch(mut p,.Search)
+        lookup(mut p,.Chart,"us",0)
+        receive_lookup(mut p,p.lookup.ticket,.Some([Remote { server:.Chart,id:"1",title:"Vermilion",artist:"Eargasm Originals",album:"" }]))
+        assert p.local_hits.lookup(0) == .Some(0)
+        for enabled in [false,true] {
+            dispatch(mut p,.Go(.Settings))
+            dispatch(mut p,.ToggleDemos)
+            dispatch(mut p,.Back)
+            assert p.page == .Search && p.remote.len() == 1 && p.lib.demos == enabled
+            assert p.local_hits.contains(0) == enabled
+        }
+    }
+}
+
+test "Back clamps saved offsets after list shrink and viewport growth" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { lib:initial() }
+        for i in 0..10 { p.lib.songs.push(local_track("/music/$i.mp3")) }
+        go(mut p,.Library)
+        p.scroll = 500
+        go(mut p,.Settings)
+        dispatch(mut p,.ToggleDemos)
+        return_page(mut p)
+        assert p.visible.len() == 10
+        assert clamp_page_scroll(mut p,512) == 336 && p.scroll == 336
+        assert clamp_page_scroll(mut p,900) == 0 && p.scroll == 0
+        go(mut p,.Search)
+        lookup(mut p,.Chart,"us",0)
+        receive_lookup(mut p,p.lookup.ticket,.Some([]))
+        p.scroll = 150
+        go(mut p,.Settings)
+        return_page(mut p)
+        assert remote_view(p) && clamp_page_scroll(mut p,512) == 0 && p.scroll == 0
+    }
+}

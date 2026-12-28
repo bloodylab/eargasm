@@ -1,0 +1,163 @@
+namespace eargasm
+
+priv struct SmartClause {
+    field: str
+    value: str = ""
+    number: u64 = 0
+    words: Vec<str> = []
+}
+
+priv struct SmartRule {
+    clauses: Vec<SmartClause> = []
+    any: bool = false
+    blocked: bool = false
+    order: str = ""
+    limit: Option<u64> = .None
+}
+
+priv fn valid_rule(raw: str) -> bool {
+    parse_smart(raw).is_some()
+}
+
+/// Parse once per list. Repeated words in one field stay together even in any mode.
+priv fn parse_smart(raw: str) -> Option<SmartRule> {
+    if raw.len() > 255 || raw.contains("\0") { return .None }
+    let rule = SmartRule {}
+    let tokens = std.text.lower(raw).split(" ")
+    for token in tokens {
+        if token.is_empty() { continue }
+        if token == "any" {
+            rule.any = true
+            continue
+        }
+        if token == "liked" || token == "clean" || token == "explicit" || token == "unplayed" || token == "blocked" || token == "never" {
+            if token == "blocked" { rule.blocked = true }
+            rule.clauses.push(SmartClause { field: token.clone() })
+            continue
+        }
+        let pair = token.split(":")
+        if pair.len() != 2 || pair[1].is_empty() { return .None }
+        let field = pair[0]
+        let value = pair[1]
+        match field {
+            "title" | "artist" | "album" | "genre" => {
+                let found = for c in mut rule.clauses {
+                    if c.field == field {
+                        c.words.push(smart_fold(value))
+                        break true
+                    }
+                } else { false }
+                if !found { rule.clauses.push(SmartClause { field: field.clone(), words: [smart_fold(value)] }) }
+                continue
+            },
+            "order" => {
+                if !rule.order.is_empty() { return .None }
+                match value {
+                    "title" | "added" | "plays" | "heard" | "unheard" | "stars" | "newest" | "random" => rule.order = value.clone(),
+                    _ => return .None,
+                }
+                continue
+            },
+            "source" => {
+                if value != "local" && value != "subsonic" && value != "jellyfin" && value != "podcast" { return .None }
+                rule.clauses.push(SmartClause { field: field.clone(), value: value.clone() })
+                continue
+            },
+            _ => (),
+        }
+        let n = std.num.parse_u64(value) ?? return .None
+        if n > 1000000000 { return .None }
+        match field {
+            "limit" => {
+                if rule.limit.is_some() { return .None }
+                rule.limit = .Some(n)
+                continue
+            },
+            "stars" => { if n > 5 { return .None } },
+            "year" | "since" | "until" | "shortest" | "longest" | "plays" | "maxplays" | "older" | "within" | "unheard" | "added" => (),
+            _ => return .None,
+        }
+        rule.clauses.push(SmartClause { field: field.clone(), value: value.clone(), number: n })
+    }
+    .Some(move rule)
+}
+
+priv fn smart_year(t: Track) -> u64 {
+    std.num.parse_u64(t.year.split("-")[0]) ?? 0
+}
+
+priv fn smart_source(t: Track) -> str {
+    if t.server_origin.is_empty() { return "local" }
+    if t.server_origin.starts_with("j:") { return "jellyfin" }
+    if t.server_origin.starts_with("s:") { return "subsonic" }
+    if t.server_origin.starts_with("episode:") { return "podcast" }
+    ""
+}
+
+priv fn smart(t: Track, rule: SmartRule, today: u64) -> bool {
+    if t.blocked && !rule.blocked { return false }
+    let age = today - std.num.min(today,t.heard)
+    for c in rule.clauses {
+        let n = c.number
+        let pass = match c.field {
+            "liked" => t.liked,
+            "clean" => !t.explicit,
+            "explicit" => t.explicit,
+            "blocked" => t.blocked,
+            "unplayed" => t.plays == 0,
+            "never" => t.heard == 0,
+            "title" => smart_words(t.title,c.words),
+            "genre" => smart_words(t.genre,c.words),
+            "artist" => smart_words(t.artist,c.words),
+            "album" => smart_words(t.album,c.words),
+            "source" => smart_source(t) == c.value,
+            "year" => t.year.starts_with(c.value),
+            "since" => smart_year(t) >= n,
+            "until" => smart_year(t) > 0 && smart_year(t) <= n,
+            "shortest" => t.duration > 0 && t.duration >= n,
+            "longest" => t.duration > 0 && t.duration <= n,
+            "stars" => t.stars >= n,
+            "plays" => t.plays >= n,
+            "maxplays" => t.plays <= n,
+            "older" => t.heard > 0 && age >= n,
+            "within" => t.heard > 0 && age <= n,
+            "unheard" => t.heard == 0 || age >= n,
+            "added" => t.added > 0 && today - std.num.min(today,t.added) <= n,
+            _ => false,
+        }
+        if pass == rule.any { return pass }
+    }
+    !rule.any || rule.clauses.is_empty()
+}
+
+priv fn list_rows(l: Library, index: u64, today: u64) -> Vec<u64> {
+    let list = l.lists[index]
+    if list.rule.is_empty() { return list.songs.clone() }
+    let rule = parse_smart(list.rule) ?? return []
+    let out: Vec<u64> = []
+    for i in 0..l.songs.len() {
+        if smart(l.songs[i],rule,today) { out.push(i) }
+    }
+    if !rule.order.is_empty() { arrange_smart(l,mut out,rule.order,today) }
+    if rule.limit is .Some(n) { out.truncate(std.num.min(n,out.len())) }
+    out
+}
+
+priv fn folder_name(name: str) -> str {
+    let pos = std.text.rfind(name,"/") ?? return ""
+    name[0..pos].trim()
+}
+
+priv fn leaf(name: str) -> str {
+    let pos = std.text.rfind(name,"/") ?? return name.clone()
+    name[pos + 1..name.len()].trim()
+}
+
+priv fn metric(t: Track, order: u64) -> u64 {
+    match order {
+        5 => t.duration,
+        6 => t.stars,
+        7 => t.heard,
+        _ => t.plays,
+    }
+}

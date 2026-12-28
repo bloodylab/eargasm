@@ -1,0 +1,18 @@
+namespace eargasm
+
+test "video sidecars use the original basename and prefer regular MP4 files" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/my.music")?
+        let song = "/my.music/One.2.FLAC"
+        assert video_sidecar(song).is_empty()
+        std.sys.write_text("/my.music/One.2.webm","")?
+        assert video_sidecar(song) == "/my.music/One.2.webm"
+        std.sys.write_text("/my.music/One.2.mp4","")?
+        assert video_sidecar(song) == "/my.music/One.2.mp4"
+        std.sys.Fs.make_dir_all("/my.music/Other.mp4")?
+        assert video_sidecar("/my.music/Other.wav").is_empty()
+        assert video_sidecar("//my.music/One.2.wav").is_empty()
+        assert video_sidecar("https://my.music/One.2.wav").is_empty()
+        assert video_sidecar("/my.music/One.2.mp4").is_empty()
+    }
+}

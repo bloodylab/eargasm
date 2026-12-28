@@ -1,0 +1,216 @@
+namespace eargasm
+
+/// No path, URL, artwork, credentials or other library fields in this record.
+@derive(std.Json)
+priv struct Listen {
+    at: u64
+    title: str
+    artist: str
+    album: str
+    seconds: u64
+}
+
+priv struct Listens {
+    checked: bool = false
+    path: str = ""
+    began: u64 = 0
+    heard: bool = false
+    waiting: Vec<Listen> = []
+    dirty: bool = false
+    refused: bool = false
+    sending: u64 = 0
+    batch: u64 = 50
+    save_after: f64 = 0.0
+    retry_at: f64 = 0.0
+    pause: f64 = 60.0
+}
+
+priv fn listen_token(value: str) -> bool {
+    if value.is_empty() || value.len() > 256 { return false }
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if !(c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 || c == 45 || c == 95) { return false }
+    }
+    true
+}
+
+priv fn valid_listen(l: Listen) -> bool {
+    l.at > 0 && !l.title.is_empty() && !l.artist.is_empty() && l.artist != "Local files" &&
+        l.title.len() <= 512 && l.artist.len() <= 512 && l.album.len() <= 512 && l.seconds <= 864000
+}
+
+priv fn listen_queue(path: str) -> Option<Listens> needs { std.sys.Fs } {
+    let q = Listens { checked: true, path: path.clone() }
+    if std.sys.Fs.exists(path) ?? return .None {
+        let bytes = std.sys.Fs.read_regular_bounded_nofollow(path,5242880) ?? return .None
+        q.waiting = std.json.decode<Vec<Listen>>(bytes.to_str() ?? return .None) ?? return .None
+        if q.waiting.len() > 500 { return .None }
+        for item in q.waiting { if !valid_listen(item) || item.seconds < 30 { return .None } }
+    }
+    .Some(move q)
+}
+
+priv fn configure_listens(mut p: Player) needs { std.sys.Env, std.sys.Fs, Desk } {
+    p.listens.checked = true
+    let token = (active_account(2) ?? return).secret.clone()
+    if !listen_token(token) { return }
+    let args = std.os.args()
+    if args.contains("--capture") || args.contains("--pictures") || args.contains("--frames") { return }
+    let dir = std.path.parent(state_path()) ?? return
+    let key = std.enc.hex_32(std.hash.blake3(token))
+    let path = std.path.join(dir,"listens-$key.json")
+    let .Some(q) = listen_queue(path) else {
+        notify(mut p,"Could not read the ListenBrainz queue. File left intact.")
+        return
+    }
+    p.listens = move q
+}
+
+priv fn store_listens(q: Listens) -> bool needs { std.sys.Fs } {
+    let dir = std.path.parent(q.path) ?? return false
+    std.sys.Fs.make_dir_all(dir) ?? return false
+    std.sys.write_text(q.path,std.json.encode(q.waiting)) ?? return false
+    true
+}
+
+priv fn listened_enough(seconds: u64, heard_ms: u64) -> bool {
+    seconds >= 30 && heard_ms >= std.num.min(seconds,480) * 500
+}
+
+priv fn enqueue_listen(mut q: Listens, move item: Listen) {
+    // Preserve the in-flight prefix until the worker acknowledges it.
+    if q.waiting.len() == 500 { let _ = q.waiting.remove(q.sending) ?? return }
+    q.waiting.push(move item)
+    q.dirty = true
+}
+
+priv fn follow_listen(mut p: Player) needs { std.sys.Clock } {
+    if p.listens.path.is_empty() || p.listens.heard || p.listens.refused { return }
+    let id = current(p.lib) ?? return
+    if p.lib.demos && id < 3 { return }
+    let t = p.lib.songs[id]
+    let now = p.listens.began == 0
+    let heard = listened_enough(t.duration,p.listened_ms)
+    if !now && !heard { return }
+    if now {
+        let stamp = std.sys.Clock.wall().ns
+        if stamp <= 0 { return }
+        p.listens.began = (stamp / 1000000000).to_u64()
+    }
+    let item = Listen { at: p.listens.began, title: t.title.trim(), artist: t.artist.trim(), album: t.album.trim(), seconds: t.duration }
+    if !valid_listen(item) {
+        p.listens.heard = true
+        return
+    }
+    if now { p.pending.push(.Listen(listen_body([item.clone()],1,true),0,p.listens.path.clone())) }
+    if heard {
+        enqueue_listen(mut p.listens,move item)
+        p.listens.heard = true
+    }
+}
+
+priv fn listen_body(items: Vec<Listen>, count: u64, now: bool) -> str {
+    let kind = if now { "playing_now" } else if count == 1 { "single" } else { "import" }
+    let rows = ""
+    for i in 0..count {
+        let item = items[i]
+        if i > 0 { rows.push(",") }
+        let at = if now { "" } else { "\"listened_at\":${item.at}," }
+        let album = if item.album.is_empty() { "" } else { ",\"release_name\":${std.json.encode(item.album)}" }
+        let duration = if item.seconds == 0 { "" } else { ",\"additional_info\":{\"duration\":${item.seconds}}" }
+        rows.push("{${at}\"track_metadata\":{\"track_name\":${std.json.encode(item.title)},\"artist_name\":${std.json.encode(item.artist)}$album$duration}}")
+    }
+    "{\"listen_type\":\"$kind\",\"payload\":[$rows]}"
+}
+
+priv fn advance_listens(mut q: Listens, code: u64, now: f64) {
+    let count = q.sending
+    q.sending = 0
+    if code == 401 || code == 403 {
+        q.refused = true
+        return
+    }
+    if code == 400 || code == 413 {
+        if count > 1 {
+            q.batch = count / 2
+            return
+        }
+    } else if code < 200 || code >= 300 {
+        q.retry_at = now + q.pause
+        q.pause = std.num.min(3600.0,q.pause * 2.0)
+        return
+    }
+    let remaining = q.waiting.len() - count
+    q.waiting.reverse()
+    q.waiting.truncate(remaining)
+    q.waiting.reverse()
+    q.dirty = true
+    q.batch = std.num.min(50,q.batch * 2)
+    q.pause = 60.0
+    q.retry_at = 0.0
+}
+
+/// Persist both new listens and acknowledgments before issuing more requests.
+/// On a disk error, retain the in-memory prefix and throttle retries.
+priv fn checkpoint_listens(mut q: Listens, now: f64) -> bool needs { std.sys.Fs } {
+    if !q.dirty { return true }
+    if !store_listens(q) {
+        q.save_after = now + 10.0
+        return false
+    }
+    q.save_after = 0.0
+    q.dirty = false
+    true
+}
+
+priv fn flush_listens(mut p: Player, requests: std.sync.Channel<Job>) needs { Desk, std.sys.Fs, std.sys.Env } {
+    if !p.listens.checked { configure_listens(mut p) }
+    if p.listens.path.is_empty() { return }
+    if Desk.now() < p.listens.save_after { return }
+    if !checkpoint_listens(mut p.listens,Desk.now()) {
+        notify(mut p,"Can’t save ListenBrainz queue. Retrying in 10 seconds.")
+        return
+    }
+    if p.listens.refused || p.listens.waiting.is_empty() || p.listens.sending > 0 || Desk.now() < p.listens.retry_at || requests.len() > 0 { return }
+    let n = std.num.min(p.listens.batch,p.listens.waiting.len())
+    let body = listen_body(p.listens.waiting,n,false)
+    if requests.try_send(.Listen(move body,n,p.listens.path.clone())) is .Ok(_) { p.listens.sending = n }
+}
+
+/// Only curl flags are visible in the process list. Send a two-line config
+/// with quoted JSON on stdin. Redirects and local .curlrc files are disabled.
+priv fn listen_config(token: str, body: str) -> Option<str> {
+    if !listen_token(token) || body.len() > 524288 || body.contains("\n") || body.contains("\r") || body.contains("\0") { return .None }
+    let quoted = body.replace("\\","\\\\").replace("\"","\\\"")
+    .Some("header = \"Authorization: Token $token\"\ndata-raw = \"$quoted\"\n")
+}
+
+priv fn listen_request() -> std.sys.Command {
+    let cmd = std.sys.argv_command(["curl","--disable","--silent","--proto","=https","--connect-timeout","4","--max-time","10",
+        "--max-filesize","65536","--header","Content-Type: application/json","--user-agent","Eargasm/0.1.0",
+        "--write-out","%{http_code}","--config","-","https://api.listenbrainz.org/1/submit-listens"])
+    cmd.timeout_ns = 12000000000
+    cmd
+}
+
+priv fn submit_listen(body: str, owner: str) -> u64 needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let token = (active_account(2) ?? return 0).secret.clone()
+    let key = std.enc.hex_32(std.hash.blake3(token))
+    if std.path.join(std.path.parent(state_path()) ?? return 0,"listens-$key.json") != owner { return 0 }
+    if body.len() > 524288 { return 413 }
+    let config = listen_config(token,body) ?? return 0
+    transmit_listen(routed(listen_request(),""),config)
+}
+
+priv fn transmit_listen(cmd: std.sys.Command, config: str) -> u64 needs { std.sys.Process } {
+    let opts = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: false, reset_sigpipe: false }
+    let child = std.sys.spawn_io(cmd,opts) ?? return 0
+    std.sys.IoChild.write_all(mut child,config) ?? {
+        std.sys.IoChild.abort(move child)
+        return 0
+    }
+    let reply = std.sys.IoChild.close(move child) ?? return 0
+    let n = reply.stdout.len()
+    if reply.status != (std.sys.Exit.Code { code: 0 }) || n < 3 { return 0 }
+    std.num.parse_u64(reply.stdout[n - 3..n]) ?? 0
+}

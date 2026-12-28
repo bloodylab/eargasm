@@ -1,0 +1,60 @@
+namespace eargasm
+
+priv fn podcast_table(p: Player, mut a: Action, x: i32, w: i32, bottom: i32) needs { Desk } {
+    let details = browsing_episodes(p)
+    if details {
+        Desk.system_text(p.shows[p.show_index].title,x,179,18,1,WHITE,w - 170)
+        if tab("Open show",x + w - 112,163,108,32,13,false) { a = .OpenShow }
+    } else {
+        Desk.system_text(if p.server_query.is_empty() { "Subscriptions" } else { "Podcasts" },x,179,18,1,WHITE,w - 132)
+        if w < (if p.cider_enabled { 534 } else { 418 }) && !p.server_query.is_empty() {
+            if tab("Subscriptions",x + w - 112,163,108,32,12,false) { a = .Subscriptions }
+        } else {
+            Desk.caption("Browse episodes",-1,x + w - 130,163,126,32,13,1,1,DIM)
+        }
+    }
+    if result_status(p,mut a,x,w,bottom) { return }
+    Desk.clip(x,208,w,bottom - 208)
+    defer Desk.unclamp()
+    for i in 0..p.remote.len() {
+        let y = 208 + 62 * i.to_i32() - p.scroll
+        if y >= bottom { break }
+        if y + 60 <= 208 { continue }
+        let t = p.remote[i]
+        let matched = details && p.local_hits.contains(i)
+        let right = if matched { 236 } else { 190 }
+        let inside = hover(x,208,w,bottom - 208)
+        let hot = inside && hover(x,y,w - right,60)
+        highlight(x,y,w,60,10,hot)
+        Desk.icon(if details { IC_BARS } else { IC_CHEVRON },x + 10,y + 19,22,RED)
+        title(t.title,x + 44,y + 9,16,WHITE,w - right - 52)
+        let saved = if matched && p.local_hits.lookup(i) is .Some(id) && id < p.lib.songs.len() {
+            episode_position(p.lib.songs[id],p.lib.songs[id].bookmark)
+        } else { 0 }
+        let subtitle = if saved > 0 { "Resume at ${clock_text(saved)}  ·  ${t.artist}" } else { t.artist.clone() }
+        text(subtitle,x + 44,y + 33,14,DIM,w - right - 52)
+        if matched {
+            if hot && Desk.click(0) { a = .Matched(i) }
+            if tab(if saved > 0 { "Resume" } else { "Play local" },x + w - 232,y + 14,94,32,13,true) && inside { a = .Matched(i) }
+            if tab("Queue",x + w - 134,y + 14,62,32,13,false) && inside { a = .Episode(i,false) }
+            if tab("Open",x + w - 68,y + 14,64,32,13,false) && inside { a = .Download(i) }
+        } else if details {
+            if t.enclosure.is_empty() {
+                if (hot && Desk.click(0)) || (tab("Open episode",x + w - 120,y + 14,116,32,13,false) && inside) { a = .Download(i) }
+            } else {
+                if p.saving.contains(t.origin) {
+                    Desk.shimmer(x + w - 186,y + 14,120,32,16)
+                } else {
+                    if (hot && Desk.click(0)) || (tab("Play",x + w - 186,y + 14,54,32,13,true) && inside) { a = .Episode(i,true) }
+                    if tab("Queue",x + w - 128,y + 14,62,32,13,false) && inside { a = .Episode(i,false) }
+                }
+                if tab("Open",x + w - 62,y + 14,58,32,13,false) && inside { a = .Download(i) }
+            }
+        } else {
+            if hot && Desk.click(0) { a = .Episodes(i) }
+            let saved = subscribed(p.lib,t.id)
+            if tab(if saved { "Unsubscribe" } else { "Subscribe" },x + w - 186,y + 14,106,32,13,saved) && inside { a = .Subscribe(i) }
+            if tab("Open",x + w - 74,y + 14,70,32,13,false) && inside { a = .Download(i) }
+        }
+    }
+}

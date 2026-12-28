@@ -1,0 +1,31 @@
+namespace eargasm
+
+priv fn output_picker(p: Player, mut a: Action, x: i32, y: i32, w: i32) needs { Desk } {
+    settings_header(mut a,"Audio output","Refresh",IC_REPEAT,.Outputs,x,y,w)
+    Desk.system_text("Each output remembers its own tone, room, preset and ReplayGain.",x + 12,y + 62,14,0,DIM,w - 24)
+    let first = p.output_page * 5
+    let end = std.num.min(first + 5,p.outputs.len())
+    for i in first..end {
+        let row = y + 80 + (i - first).to_i32() * 42
+        let device = p.outputs[i]
+        let active = device.key == p.lib.output
+        let hot = hover(x + 5,row,w - 10,42)
+        selection(x + 5,row,w - 10,42,10,active,hot)
+        Desk.icon(if active { IC_CHECK } else { IC_VOLUME },x + 12,row + 11,20,if active { RED } else { DIM })
+        let label = device.name.clone()
+        for j in 0..p.outputs.len() {
+            if j != i && device.name == p.outputs[j].name && device.key.len() >= 6 {
+                label = "${device.key[0..6]} · ${device.name}"
+                break
+            }
+        }
+        Desk.caption(label,-1,x + 47,row,w - 70,42,15,1,0,if active { PINK } else { WHITE })
+        if hot && Desk.click(0) { a = .ChooseOutput(i) }
+    }
+    if p.outputs.len() > 5 {
+        let pages = (p.outputs.len() + 4) / 5
+        if first > 0 && icon_btn(IC_BACK,x + w - 158,y + 307,18,DIM) { a = .OutputPage(p.output_page - 1) }
+        Desk.caption("${p.output_page + 1} / $pages",-1,x + w - 132,y + 296,92,40,14,1,1,DIM)
+        if end < p.outputs.len() && icon_btn(IC_CHEVRON,x + w - 32,y + 307,18,DIM) { a = .OutputPage(p.output_page + 1) }
+    }
+}

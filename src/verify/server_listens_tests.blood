@@ -1,0 +1,57 @@
+namespace eargasm
+
+test "server scrobbling requires explicit consent and skips captures" {
+    assert server_listens_enabled("1",[])
+    for setting in ["","0","true"] { assert !server_listens_enabled(setting,[]) }
+    for flag in ["--capture","--pictures","--frames"] { assert !server_listens_enabled("1",[flag.clone()]) }
+}
+
+test "server listens bind opaque IDs to one provider and base path" {
+    let base = "https://music.test/account"
+    let origin = server_origin(.Subsonic,base,"a:b&x=3")
+    assert !origin.contains("music.test") && !origin.contains("account")
+    assert server_listen_request(.Jellyfin,base,origin).is_none()
+    assert server_listen_request(.Subsonic,"https://other.test/account",origin).is_none()
+    assert server_listen_request(.Subsonic,"https://music.test/other",origin).is_none()
+    assert server_listen_request(.Chart,base,origin).is_none()
+    for id in ["",".","..","a/b","a\\b"] {
+        assert server_listen_request(.Jellyfin,base,server_origin(.Jellyfin,base,id)).is_none()
+    }
+    let .Some(cmd) = server_listen_request(.Subsonic,base,origin) else { assert false; return }
+    assert cmd.args.contains("--expand-url") && !cmd.args.contains("--location")
+    assert cmd.args.contains("$base/rest/scrobble.view?f=json&submission=true&id=a%3Ab%26x%3D3&v=1.16.1&c=eargasm&apiKey={{EARGASM_SUBSONIC_KEY:url}}")
+}
+
+test "Jellyfin marks a saved item played for the authenticated user" {
+    let base = "http://127.0.0.1:8096"
+    let origin = server_origin(.Jellyfin,base,"42")
+    let .Some(cmd) = server_listen_request(.Jellyfin,base,origin) else { assert false; return }
+    assert cmd.args.contains("$base/UserPlayedItems/42") && cmd.args.contains("POST")
+    assert cmd.args.contains("--expand-header") && !cmd.args.contains("--location")
+    assert cmd.args.contains("X-Emby-Token: {{EARGASM_JELLYFIN_TOKEN}}")
+}
+
+test "re-saving a legacy download enables one server listen per qualifying play" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { lib: Library { demos:false, songs:[local_track("/saved/song.mp3")], queue:[0] } }
+        p.paths = path_index(p.lib)
+        p.lib.songs[0].duration = 120
+        p.listened_ms = 60000
+        follow_server_listen(mut p)
+        assert p.pending.is_empty()
+        let t = local_track("/saved/song.mp3")
+        let origin = server_origin(.Jellyfin,"https://music.test","42")
+        t.server_origin = origin.clone()
+        saved_track(mut p,std.json.decode<Track>(std.json.encode(t))?,.Library,0)
+        assert p.lib.songs.len() == 1 && p.lib.songs[0].server_origin == origin
+        p.listened_ms = 59999
+        follow_server_listen(mut p)
+        assert p.pending.is_empty()
+        p.listened_ms = 60000
+        follow_server_listen(mut p)
+        follow_server_listen(mut p)
+        assert p.pending.len() == 1
+        let .ServerListen(value) = p.pending[0] else { assert false; return }
+        assert value == origin
+    }
+}

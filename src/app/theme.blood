@@ -1,0 +1,23 @@
+namespace eargasm
+
+/// Generated covers vary by song even when the artwork path is empty.
+priv struct AlbumAccent {
+    art: Option<str> = .None
+    variant: i32 = 0
+}
+
+priv fn update_accent(mut state: AlbumAccent, l: Library) -> bool needs { Desk } {
+    if l.palette != ALBUM_COLOR || l.custom_accent {
+        state.art = .None
+        return false
+    }
+    let path = if current(l) is .Some(i) { l.songs[i].art.clone() } else { "" }
+    let variant = ((current(l) ?? 0) % 6).to_i32()
+    let changed = state.art.is_none() || state.variant != variant || (state.art ?? "") != path
+    if changed {
+        Desk.album(path,variant)
+        state.art = .Some(move path)
+        state.variant = variant
+    }
+    Desk.album_step(if l.motion && !l.battery { 1 } else { 0 }) != 0 || changed
+}

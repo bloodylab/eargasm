@@ -1,0 +1,17 @@
+#!/bin/sh
+# Exercise the Linux host on private buses with mock desktop services.
+set -eu
+cd "$(dirname "$0")/.."
+mkdir -p target
+test_dir=$(mktemp -d "$PWD/target/linux-session.XXXXXX")
+trap 'rm -rf "$test_dir"' EXIT
+# pkg-config emits individual compiler and linker arguments.
+# shellcheck disable=SC2046
+clang -std=c17 -O2 -Wall -Wextra -Werror \
+    src/host/linux/session.c src/verify/linux/session_test.c \
+    $(pkg-config --cflags --libs gio-2.0) -o "$test_dir/check"
+# Both connections must point at our test daemon, including the logind client.
+G_DEBUG=fatal-warnings dbus-run-session -- sh -ec '
+    export DBUS_SYSTEM_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS"
+    exec "$1"
+' check-linux-session "$test_dir/check"

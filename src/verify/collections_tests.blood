@@ -1,0 +1,180 @@
+namespace eargasm
+
+test "collapsed rail contains Mac window controls and centers artwork" {
+    let widths: Vec<i32> = [840,940,1049]
+    for width in widths {
+        let w = rail_size(width)
+        assert w == 78 && w == COMPACT_RAIL
+        assert rail_icon(w,48) * 2 + 48 == w + CHROME_GAP
+        assert rail_icon(w,20) * 2 + 20 == w + CHROME_GAP
+    }
+    assert rail_size(1050) == 196
+}
+
+test "previous libraries remain readable" {
+    let l = std.json.decode<Library>("{\"demos\":false}")?
+    assert valid(l)
+}
+
+test "smart filters, blocked tracks and dates" {
+    let l = initial()
+    l.lists.push(Playlist { name: "Mix/Recent", rule: "within:7 genre:synth stars:3" })
+    l.songs[0].heard = 21
+    l.songs[0].stars = 4
+    assert list_rows(l,0,28) == [0]
+    assert list_rows(l,0,29).is_empty()
+    l.songs[0].blocked = true
+    assert list_rows(l,0,28).is_empty()
+    assert !valid_rule("stars:6")
+    assert !valid_rule("plays:bad")
+    assert valid_rule("genre:jazz older:60 plays:4 since:1995 clean")
+    assert valid(l)
+}
+
+test "folder drilldown, new playlist seed and queue insertion" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { lib: initial() }
+        dispatch(mut p,.Menu(2))
+        dispatch(mut p,.NewList)
+        p.query = "Friday/Mix"
+        let action = commit_edit(mut p)
+        dispatch(mut p,action)
+        assert p.visible == [2]
+        assert p.section == "Friday" && rail_entries(p) == [1,0]
+        dispatch(mut p,.Insert(2,0))
+        assert p.lib.cursor == 1 && current(p.lib) == .Some(0)
+        dispatch(mut p,.Edit(2))
+        p.query = "genre:synth"
+        let edit = commit_edit(mut p)
+        dispatch(mut p,edit)
+        assert p.visible == [0]
+    }
+}
+
+@tag("device")
+test "local AAC with cover converts to playable FLAC" {
+    provide { Desk, std.sys.Host } {
+        std.sys.Fs.make_dir_all("target")?
+        let cmd = std.sys.argv_command(["ffmpeg","-v","error","-y","-i","assets/0.mp3","-i","assets/icons.png","-map","0:a","-map","1:v","-c:a","aac","-c:v","png","-disposition:v","attached_pic","-t","2","target/fixture.m4a"])
+        let _ = std.sys.Process.run(cmd)?
+        let t = local_track("target/fixture.m4a")
+        inspect(mut t)
+        assert !t.art.is_empty() && !t.decoded.is_empty()
+        let _ = Desk.probe(1)
+        defer Desk.close_audio()
+        assert Desk.load(t.decoded,0) == 1
+        assert Desk.time(1) > 1.8
+    }
+}
+
+test "ReplayGain tags and explicit flag" {
+    let t = local_track("song.mp3")
+    tag(mut t,"{\"format\":{\"tags\":{\"REPLAYGAIN_TRACK_GAIN\":\"-6.0 dB\",\"rating\":\"1\"}}}")
+    assert t.gain_db == -6 && t.explicit
+}
+
+test "enhanced lyric segments preserve utf8 and selection order" {
+    let lines = parse_lrc("[00:01]<00:01.00>A <00:01.50>é<00:02>\n[00:02]B")
+    assert lines[0].words.len() == 2
+    assert lines[0].words[1].at == 1500
+    assert lines[0].text == "A é"
+    assert lyric_range(lines,1,0) == "A é\nB"
+    assert lyric_range(lines,2,1) == ""
+}
+
+test "group tiles preserve catalog order and smart membership" {
+    let l = initial()
+    assert collection_tiles(l,1) == [0]
+    assert collection_tiles(l,2) == [0]
+    assert collection_tiles(l,3) == [0,1,2]
+    assert collection_songs(l,1,0,0) == [0,1,2]
+    l.lists.push(Playlist { name: "Mix",rule: "genre:ambient" })
+    assert collection_songs(l,4,0,0) == [2]
+}
+
+test "shortcut map prevents duplicate triggers and matches the command list" {
+    let keys = default_keys()
+    assert valid_bindings(keys)
+    assert keys.len() == 2 * quick_names().len()
+    assign_key(mut keys,3,32)
+    assert keys[0] == 0 && keys[3] == 32
+    assert valid_bindings(keys)
+    assert key_label(1616) == "Ctrl Shift P"
+}
+
+test "adaptive overlaps preserve a playable middle on short songs" {
+    let l = initial()
+    assert transition_seconds(l,30.0,0.0) == 0.0
+    l.adaptive = true
+    assert transition_seconds(l,30.0,0.0) > transition_seconds(l,30.0,0.2)
+    for i in 0..60 {
+        let span = i.to_f32() * 0.5
+        let overlap = transition_seconds(l,span,0.01)
+        assert overlap >= 0.0 && 2.0 * overlap <= span
+    }
+}
+
+test "24 hour sleep timer accepts only valid local times" {
+    assert clock_minute("00:00") == .Some(0)
+    assert clock_minute("08:09") == .Some(489)
+    assert clock_minute("23:59") == .Some(1439)
+    for invalid in ["24:00","00:60","12:5","0:05","-1:00","12.05","🙂a"] {
+        assert clock_minute(invalid).is_none()
+    }
+}
+
+test "discovery only requests a chart or playlist on selection" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { lib: initial() }
+        dispatch(mut p,.Go(.Discover))
+        assert p.pending.is_empty()
+        dispatch(mut p,.Explore(0))
+        assert p.page == .Search && p.provider == .Chart && p.pending.len() == 1
+        dispatch(mut p,.Explore(2))
+        assert p.page == .Search && p.provider == .Playlist && p.query == "Focus music"
+    }
+}
+
+test "inline collection rows stay aligned after a long expanded track list" {
+    let d = ShelfLayout { columns: 3, pitch: 180, step: 210, extra: 48064, total: 50164 }
+    assert shelf_row(d,3,200) == 0
+    assert shelf_row(d,3,840) == 3
+    assert shelf_row(d,3,48903) == 3
+    assert shelf_row(d,3,48904) == 4
+    assert shelf_row(d,3,49114) == 5
+    assert shelf_row(d,-1,840) == 4
+}
+
+test "pins lead Home in import order without rewriting track IDs or the queue" {
+    let lib = initial()
+    lib.songs[2].pinned = true
+    lib.songs[1].pinned = true
+    let ids = rows(lib,.Home,"","",0,0)
+    assert ids.len() == 3 && ids[0] == 1 && ids[1] == 2 && ids[2] == 0
+    assert rows(lib,.Library,"","",0,0)[0] == 0
+    assert rows(lib,.Home,"","",0,1)[0] == 2
+    assert lib.queue[0] == 0
+}
+
+test "sidebar scroll bounds match the last fully visible playlist" {
+    for h in 488..1300 {
+        let bottom = h.to_i32()
+        let shown = 50 - rail_limit(50,bottom)
+        assert RAIL_LIST_TOP + shown*36 - 2 <= bottom - 65
+        assert RAIL_LIST_TOP + (shown+1)*36 - 2 > bottom - 65
+    }
+}
+
+test "backdrop strength preserves contrast and accepts older profiles" {
+    let l = std.json.decode<Library>("{\"demos\":false}")?
+    assert l.strength == 85 && valid(l)
+    l.strength = 101
+    assert !valid(l)
+    for n in 0..101 {
+        assert backdrop_wash(n,false,true,false) >= 0x080308b5
+        assert backdrop_wash(n,true,true,false) >= 0xfff8f6d7
+        assert backdrop_wash(n,false,false,true) >= 0x08030887
+    }
+    assert backdrop_wash(0,false,false,false) == 0x080308ff
+    assert backdrop_wash(100,false,false,false) == 0x08030800
+}

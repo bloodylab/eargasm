@@ -1,0 +1,66 @@
+namespace eargasm
+
+test "output profiles restore independent tones and survive JSON round trips" {
+    let l = initial()
+    l.bass = 4
+    l.effect = 2
+    l.space = 3
+    l.level = true
+    let key = std.enc.hex_32(std.hash.blake3("speakers"))
+    activate_profile(mut l,key,"Speakers")
+    assert valid(l) && l.bass == 0 && l.effect == 0 && l.space == 0 && !l.level
+    l.treble = -4
+    let saved = std.json.decode<Library>(std.json.encode(l))?
+    activate_profile(mut saved,"","System default")
+    assert saved.bass == 4 && saved.effect == 2 && saved.space == 3 && saved.level && saved.treble == 0
+    activate_profile(mut saved,key,"Speakers")
+    assert saved.treble == -4 && saved.output_name == "Speakers" && valid(saved)
+    saved.profiles[0].space = 4
+    assert !valid(saved)
+}
+
+test "output selection follows stable identities across reordering" {
+    let choices: Vec<Sink> = [Sink { key: "", name: "System default", index: -1 },
+        Sink { key: "two", name: "Monitor", index: 0 },Sink { key: "one", name: "Monitor", index: 1 }]
+    assert sink_index(choices,"one") == .Some(1)
+    assert sink_index(choices,"two") == .Some(0)
+    assert sink_index(choices,"").is_some()
+    assert sink_index(choices,"unplugged").is_none()
+}
+
+@tag("device")
+test "muted output switching preserves position pause and play count" {
+    provide { Desk, std.sys.Host } {
+        let p = Player { lib: initial() }
+        p.lib.muted = true
+        defer Desk.close_audio()
+        let devices = list_outputs()
+        assert devices.len() >= 1 && devices[0].index == -1
+        dispatch(mut p,.Seek(5.0))
+        assert p.loaded && !p.playing
+        assert restore_output(mut p,-1)
+        assert !p.playing && p.elapsed > 4.9 && p.elapsed < 5.1 && p.lib.songs[0].plays == 0
+        dispatch(mut p,.Toggle)
+        pump(mut p)
+        assert restore_output(mut p,-1)
+        pump(mut p)
+        assert p.playing && p.elapsed > 4.5 && p.elapsed < 6.0 && p.lib.songs[0].plays == 1
+    }
+}
+
+test "full sound profile cache restores known routes and evicts only on a miss" {
+    let l = initial()
+    l.treble = -5
+    for i in 0..128 {
+        let key = std.enc.hex_32(std.hash.blake3("$i"))
+        activate_profile(mut l,key,"Device")
+        assert valid(l) && l.profiles.len() == i + 1
+    }
+    let oldest = l.profiles[1].key.clone()
+    activate_profile(mut l,"","System default")
+    assert valid(l) && l.profiles.len() == 128 && l.treble == -5
+    assert l.profiles[0].key == oldest
+    activate_profile(mut l,std.enc.hex_32(std.hash.blake3("new")),"New device")
+    assert valid(l) && l.profiles.len() == 128 && l.treble == 0
+    for profile in l.profiles { assert profile.key != oldest }
+}

@@ -1,0 +1,70 @@
+namespace eargasm
+
+test "song columns retain legacy visibility and persist reordering" {
+    let l = std.json.decode<Library>("{\"demos\":false,\"columns\":33}")?
+    assert valid(l)
+    assert library_song_table(880,l).cells[0].field == 5
+    move_song_column(mut l,0,5)
+    let saved = std.json.decode<Library>(std.json.encode(l))?
+    assert valid(saved) && saved.columns == 33
+    assert library_song_table(880,saved).cells[0].field == 0
+    assert library_song_table(880,saved).cells[1].field == 5
+    assert song_fields([0,1,2,3,4,5,5]) == default_song_fields()
+    assert song_fields([0,1,2,3,4,5,7]) == default_song_fields()
+    assert song_fields([0]) == default_song_fields()
+}
+
+test "song columns move in both directions without changing fitting or compact mode" {
+    let l = initial()
+    move_song_column(mut l,5,6)
+    assert l.column_layout == [0,1,2,3,4,6,5]
+    move_song_column(mut l,6,0)
+    assert l.column_layout == [6,0,1,2,3,4,5]
+    move_song_column(mut l,7,0)
+    assert l.column_layout == [6,0,1,2,3,4,5]
+    l.column = 2
+    assert library_song_table(879,l).cells[0].field == 2
+    for mask in 0..256 {
+        l.columns = mask
+        let actual = library_song_table(880,l)
+        let baseline = song_table(880,mask,2)
+        assert actual.mask == baseline.mask && actual.track == baseline.track
+        let edge = actual.track
+        let index: u64 = 0
+        for field in l.column_layout {
+            if actual.mask / column_bit(field) % 2 == 0 { continue }
+            let cell = actual.cells[index]
+            assert cell.field == field && cell.left == edge && cell.width >= 56
+            edge += cell.width
+            index += 1
+        }
+        assert index == actual.cells.len() && edge == 880 - 146
+    }
+}
+
+test "song columns only sort on click and only move on a different header" {
+    assert column_pointer(5,.None,true,false) is .ColumnDrag(5)
+    assert column_pointer(5,.Some(5),false,true) is .Order(2)
+    assert column_pointer(1,.None,true,true) is .Order(8)
+    assert column_pointer(1,.Some(5),false,true) is .MoveColumn(5,1)
+    assert column_pointer(1,.None,false,true) is .Idle
+    assert column_pointer(1,.Some(5),false,false) is .Idle
+}
+
+test "song columns drag dispatch preserves sort and clicks still reverse after moving" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { lib: initial() }
+        dispatch(mut p,.Order(3))
+        let before = p.visible.clone()
+        p.dirty = false
+        dispatch(mut p,column_pointer(5,.None,true,false))
+        assert p.column_drag == .Some(5) && !p.dirty
+        dispatch(mut p,column_pointer(0,p.column_drag,false,true))
+        assert p.dirty && p.visible == before && p.order == 3 && !p.reverse
+        let first = library_song_table(880,p.lib).cells[0].field
+        assert first == 0
+        dispatch(mut p,column_pointer(first,.None,true,false))
+        dispatch(mut p,column_pointer(first,p.column_drag,false,true))
+        assert p.order == 3 && p.reverse
+    }
+}

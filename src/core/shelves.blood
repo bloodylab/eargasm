@@ -1,0 +1,31 @@
+namespace eargasm
+
+/// A tile refers to the first song representing a group or to a playlist
+/// index. Once opened, the regular play and queue actions use its song IDs.
+priv fn group_title(lib: Library, category: u64, index: u64) -> str {
+    if category == 4 { return lib.lists[index].name.clone() }
+    let track = lib.songs[index]
+    if category == 1 { track.album.clone() }
+    else if category == 2 { track.artist.clone() }
+    else if track.genre.is_empty() { "Unknown genre" } else { track.genre.clone() }
+}
+
+priv fn collection_tiles(lib: Library, category: u64) -> Vec<u64> {
+    let ids: Vec<u64> = []
+    let seen: Set<str> = Set.new()
+    let count = if category == 4 { lib.lists.len() } else { lib.songs.len() }
+    for i in 0..count {
+        if category == 4 || seen.insert(group_title(lib,category,i)) { ids.push(i) }
+    }
+    ids
+}
+
+priv fn collection_songs(lib: Library, category: u64, index: u64, today: u64) -> Vec<u64> {
+    if category == 4 { return list_rows(lib,index,today) }
+    let ids: Vec<u64> = []
+    let name = group_title(lib,category,index)
+    for i in 0..lib.songs.len() {
+        if group_title(lib,category,i) == name { ids.push(i) }
+    }
+    ids
+}

@@ -1,0 +1,281 @@
+namespace eargasm
+
+priv const M3U_LIMIT: u64 = 16777216
+priv const M3U_LINE_LIMIT: u64 = 4096
+
+priv struct ExtInf {
+    duration: u64 = 0
+    artist: str = ""
+    title: str = ""
+}
+
+priv fn m3u_ascii_alpha(b: u8) -> bool {
+    (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
+}
+
+priv fn m3u_has_control(s: str) -> bool {
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b < 32 || b == 127 { return true }
+    }
+    false
+}
+
+priv fn m3u_clean_text(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b < 32 || b == 127 { out.push_byte(32) } else { out.push_byte(b) }
+    }
+    (out.to_str() ?? "").trim()
+}
+
+priv fn m3u_is_drive_path(p: str) -> bool {
+    p.len() > 2 && m3u_ascii_alpha(p.byte(0)) && p.byte(1) == 58 && (p.byte(2) == 47 || p.byte(2) == 92)
+}
+
+priv fn m3u_is_abs(p: str) -> bool {
+    p.starts_with("/") || m3u_is_drive_path(p)
+}
+
+priv fn m3u_is_url(raw: str) -> bool {
+    if raw.starts_with("//") || raw.starts_with("\\\\") { return true }
+    let pos = raw.find(":") ?? return false
+    if pos == 0 || m3u_is_drive_path(raw) { return false }
+    if !m3u_ascii_alpha(raw.byte(0)) { return false }
+    for i in 1..pos {
+        let b = raw.byte(i)
+        let ok = m3u_ascii_alpha(b) || (b >= 48 && b <= 57) || b == 43 || b == 45 || b == 46
+        if !ok { return false }
+    }
+    true
+}
+
+priv fn m3u_strip_bom(raw: str) -> str {
+    if raw.len() >= 3 && raw.byte(0) == 239 && raw.byte(1) == 187 && raw.byte(2) == 191 {
+        raw[3..raw.len()].clone()
+    } else {
+        raw.clone()
+    }
+}
+
+priv fn m3u_stem(path: str) -> str {
+    let clean = path.replace("\\", "/")
+    let base = if (try std.text.rfind(clean, "/")) is .Ok(pos) {
+        clean[pos + 1..clean.len()].clone()
+    } else {
+        clean
+    }
+    let trimmed = base.trim()
+    let lower = std.text.lower(trimmed)
+    if lower.ends_with(".m3u8") { trimmed[0..trimmed.len() - 5].trim() }
+    else if lower.ends_with(".m3u") { trimmed[0..trimmed.len() - 4].trim() }
+    else { stem(trimmed).trim() }
+}
+
+priv fn m3u_unique_name(l: Library, base: str) -> str {
+    let names: Set<str> = Set.new()
+    for list in l.lists { let _ = names.insert(list.name.clone()) }
+    if !names.contains(base) { return base.clone() }
+    let n: u64 = 2
+    loop {
+        let candidate = "$base ($n)"
+        if !names.contains(candidate) { return candidate }
+        n += 1
+    }
+}
+
+priv fn m3u_parse_extinf(line: str) -> ExtInf {
+    let info = ExtInf {}
+    let rest = line[8..line.len()].trim()
+    let comma = try rest.find(",")
+    let head = if comma is .Ok(pos) { rest[0..pos].trim() } else { rest.clone() }
+    let secs = std.num.parse_f64(head.split(" ")[0]) ?? 0.0
+    if secs > 0.0 && secs <= 864000.0 { info.duration = (secs + 0.5).to_u64() }
+    if comma is .Ok(pos) {
+        let label = rest[pos + 1..rest.len()].trim()
+        if !label.is_empty() && !m3u_has_control(label) {
+            let parts = label.split(" - ")
+            if parts.len() > 1 {
+                info.artist = parts[0].trim()
+                info.title = std.text.join(parts.slice(1, parts.len()), " - ").trim()
+            } else {
+                info.title = label
+            }
+        }
+    }
+    info
+}
+
+priv fn m3u_resolve_entry(base_dir: str, entry: str) -> Option<(str, str)> needs { std.sys.Fs } {
+    if entry.is_empty() || entry.len() > M3U_LINE_LIMIT || m3u_has_control(entry) || m3u_is_url(entry) { return .None }
+    let joined = if m3u_is_abs(entry) {
+        std.path.normalize(entry)
+    } else {
+        std.path.normalize(std.path.join(base_dir, entry))
+    }
+    let candidate = joined.clone()
+    let stat = try std.sys.Fs.stat(candidate)
+    if stat.is_err() && entry.contains("\\") && !m3u_is_abs(entry) {
+        candidate = std.path.normalize(std.path.join(base_dir, entry.replace("\\", "/")))
+        stat = try std.sys.Fs.stat(candidate)
+    }
+    let .Ok(info) = stat else { return .None }
+    if info.kind != .File { return .None }
+    let resolved = std.sys.Fs.resolve(candidate) ?? candidate.clone()
+    let final_info = if resolved == candidate { info } else { std.sys.Fs.stat(resolved) ?? return .None }
+    if final_info.kind != .File || resolved.is_empty() || m3u_has_control(resolved) || !supported(resolved) { return .None }
+    .Some((move resolved, move candidate))
+}
+
+priv fn m3u_index_library(l: Library) -> Map<str, u64> needs { std.sys.Fs } {
+    let by_path: Map<str, u64> = Map.new()
+    for i in 0..l.songs.len() {
+        let p = l.songs[i].path
+        let _ = by_path.insert(p.clone(), i)
+        let norm = std.path.normalize(p)
+        if !by_path.contains(norm) { let _ = by_path.insert(move norm, i) }
+        if (try std.sys.Fs.resolve(p)) is .Ok(canon) && !by_path.contains(canon) {
+            let _ = by_path.insert(move canon, i)
+        }
+    }
+    by_path
+}
+
+priv fn import_m3u(mut l: Library, path: str) -> Option<u64> needs { std.sys.Fs } {
+    if !valid(l) || path.is_empty() || path.len() > M3U_LINE_LIMIT || m3u_has_control(path) { return .None }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, M3U_LIMIT) ?? return .None
+    let text = bytes.to_str() ?? return .None
+    if text.contains("\0") { return .None }
+    let body = m3u_strip_bom(text)
+    let resolved_m3u = std.sys.Fs.resolve(path) ?? std.path.normalize(path)
+    let base_dir = std.path.parent(resolved_m3u) ?? "."
+    let by_path = m3u_index_library(l)
+    let added: Vec<Track> = []
+    let playlist_songs: Vec<u64> = []
+    let skipped: u64 = 0
+    let pending: Option<ExtInf> = .None
+    let playlist_title = ""
+
+    for line in body.lines() {
+        let trimmed = line.trim()
+        if trimmed.is_empty() { continue }
+        if trimmed.len() > M3U_LINE_LIMIT {
+            pending = .None
+            if !trimmed.starts_with("#") { skipped += 1 }
+            continue
+        }
+        if trimmed.starts_with("#") {
+            let lower = std.text.lower(trimmed)
+            if lower.starts_with("#extinf:") {
+                pending = .Some(m3u_parse_extinf(trimmed))
+            } else if lower.starts_with("#playlist:") && playlist_title.is_empty() {
+                let title = trimmed[10..trimmed.len()].trim()
+                if !title.is_empty() && title.len() <= 255 && !m3u_has_control(title) && !leaf(title).is_empty() {
+                    playlist_title = move title
+                }
+            }
+            continue
+        }
+        let hint = move pending
+        pending = .None
+        let .Some((resolved, candidate)) = m3u_resolve_entry(base_dir, trimmed) else {
+            skipped += 1
+            continue
+        }
+        if playlist_songs.len() >= LIMIT {
+            skipped += 1
+            continue
+        }
+        let existing: Option<u64> = if by_path.lookup(resolved) is .Some(id) { .Some(id) }
+                       else if by_path.lookup(candidate) is .Some(id) { .Some(id) }
+                       else { .None }
+        if existing is .Some(id) {
+            playlist_songs.push(id)
+            continue
+        }
+        if needs_decode(resolved) || l.songs.len() + added.len() >= LIMIT {
+            skipped += 1
+            continue
+        }
+        let song = local_track(resolved)
+        // Leave revision unset until a folder scan reads the actual file tags.
+        song.art = find_art(resolved)
+        if hint is .Some(ext) {
+            if ext.duration > 0 { song.duration = ext.duration }
+            if !ext.artist.is_empty() { song.artist = ext.artist.clone() }
+            if !ext.title.is_empty() { song.title = ext.title.clone() }
+        }
+        let id = l.songs.len() + added.len()
+        let _ = by_path.insert(resolved.clone(), id)
+        if !by_path.contains(candidate) { let _ = by_path.insert(move candidate, id) }
+        added.push(move song)
+        playlist_songs.push(id)
+    }
+
+    if playlist_songs.is_empty() { return .None }
+    let raw_name = if !playlist_title.is_empty() { playlist_title } else { m3u_stem(path) }
+    if raw_name.is_empty() || raw_name.len() > 255 || m3u_has_control(raw_name) || leaf(raw_name).is_empty() { return .None }
+    let final_name = m3u_unique_name(l, raw_name)
+    for song in move added { l.songs.push(move song) }
+    l.lists.push(Playlist { name: move final_name, songs: move playlist_songs })
+    .Some(skipped)
+}
+
+priv fn export_m3u(l: Library, name: str, path: str, today: u64) -> bool needs { std.sys.Fs } {
+    if !valid(l) || name.trim().is_empty() || path.is_empty() || path.len() > M3U_LINE_LIMIT || m3u_has_control(path) { return false }
+    let found: Option<u64> = .None
+    for i in 0..l.lists.len() {
+        if l.lists[i].name == name {
+            found = .Some(i)
+            break
+        }
+    }
+    let .Some(idx) = found else { return false }
+    let ids = list_rows(l, idx, today)
+    let out = std.bytes.Bytes.new()
+    out.push_str("#EXTM3U\n")
+    let title = m3u_clean_text(l.lists[idx].name)
+    if !title.is_empty() {
+        out.push_str("#PLAYLIST:")
+        out.push_str(title)
+        out.push_str("\n")
+    }
+    for id in ids {
+        if id >= l.songs.len() { continue }
+        let t = l.songs[id]
+        if t.path.is_empty() || m3u_has_control(t.path) { continue }
+        if t.path.len() > M3U_LINE_LIMIT || t.artist.len() + t.title.len() > M3U_LINE_LIMIT - 32 { return false }
+        let file = if m3u_is_abs(t.path) { t.path.clone() } else { std.sys.Fs.resolve(t.path) ?? return false }
+        if m3u_has_control(file) || m3u_is_url(file) || file.len() > M3U_LINE_LIMIT { return false }
+        let artist = m3u_clean_text(t.artist)
+        let song_title = m3u_clean_text(t.title)
+        out.push_str("#EXTINF:")
+        if t.duration > 0 { out.push_u64(t.duration) } else { out.push_str("-1") }
+        out.push_str(",")
+        if !artist.is_empty() && !song_title.is_empty() {
+            out.push_str(artist)
+            out.push_str(" - ")
+            out.push_str(song_title)
+        } else if !song_title.is_empty() {
+            out.push_str(song_title)
+        } else {
+            out.push_str(artist)
+        }
+        out.push_str("\n")
+        out.push_str(file)
+        out.push_str("\n")
+        if out.view_of().len() > M3U_LIMIT { return false }
+    }
+    if (try std.path.parent(path)) is .Ok(dir) && !dir.is_empty() {
+        std.sys.Fs.make_dir_all(dir) ?? return false
+    }
+    let fd = std.sys.Fs.open(path, .CreateNew) ?? return false
+    let wrote = (try std.sys.Fs.write_all(fd, out.view_of())).is_ok()
+    let closed = (try std.sys.Fs.close(move fd)).is_ok()
+    if !wrote || !closed {
+        if (try std.sys.Fs.remove(path)) is .Err(_) { return false }
+        return false
+    }
+    true
+}

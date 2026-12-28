@@ -1,0 +1,75 @@
+namespace eargasm
+
+test "parsed catalog and chart rows retain their indices and share a local song" {
+    let rows = music_rows(.Catalog,"""
+    {"contents":{"tabbedSearchResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{"contents":[{"musicShelfRenderer":{"contents":[{"musicResponsiveListItemRenderer":{
+        "playlistItemData":{"videoId":"one"},
+        "flexColumns":[
+            {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":" Static  BLOOM "}]}}},
+            {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"eargasm originals"},{"text":" • "},{"text":"0:18"}]}}}
+        ]
+    }}]}}]}}}}]}}}
+    """)?
+    let charts = catalog_rows(.Chart,"""
+    {"feed":{"results":[
+        {"id":"2","name":"Static Bloom"},
+        {"id":"3","name":"Static Bloom","artistName":"Eargasm Originals"},
+        {"id":"4","name":"Vermilion","artistName":"Eargasm Originals"}
+    ]}}
+    """)?
+    for row in charts { rows.push(row.clone()) }
+    let hits = local_matches(initial(),rows)
+    assert hits.len() == 3 && hits.get(0)? == 1 && hits.get(2)? == 1 && hits.get(3)? == 0
+}
+
+test "only a unique available copy matches even when an album agrees" {
+    let l = initial()
+    let rows: Vec<Remote> = [Remote { server: .Catalog, id: "1", title: "Afterimage", artist: "Eargasm Originals", album: "First Light" }]
+    l.songs.push(local_track("Other/Eargasm Originals - Afterimage.flac"))
+    l.songs.push(local_track("More/Eargasm Originals - Afterimage.mp3"))
+    assert local_matches(l,rows).is_empty()
+    l.songs[4].missing = true
+    assert local_matches(l,rows).is_empty()
+    l.songs[2].missing = true
+    assert local_matches(l,rows).get(0)? == 3
+    l.songs[3].missing = true
+    assert local_matches(l,rows).is_empty()
+}
+
+test "local matches require song providers and complete distinct metadata" {
+    let l = Library { songs: [local_track("A - B - C.wav"),local_track("C.mp3"),local_track("Unknown artist - C.wav")] }
+    let rows: Vec<Remote> = []
+    for server in [Server.Video,Server.Artist,Server.Album,Server.Playlist,Server.Podcast,Server.Episode,Server.Releases,Server.Cider,Server.Jellyfin,Server.Subsonic] {
+        rows.push(Remote { server, id: "1", title: "B - C", artist: "A", album: "" })
+    }
+    for artist in ["A - B","Local files","Unknown artist"," "] {
+        rows.push(Remote { server: .Chart, id: "2", title: "C", artist: artist.clone(), album: "" })
+    }
+    for title in ["B - C (Live)","B C","B - C feat. D"," "] {
+        rows.push(Remote { server: .Catalog, id: "3", title: title.clone(), artist: "A", album: "" })
+    }
+    assert local_matches(l,rows).is_empty()
+}
+
+@tag("device")
+test "catalog playback switches the live decoder without leaving search or losing the queue" {
+    provide { Desk, std.sys.Host } {
+        let p = Player { lib: initial(), page: .Search }
+        defer Desk.close_audio()
+        p.lib.muted = true
+        dispatch(mut p,.Select(0))
+        assert p.playing && current(p.lib) == .Some(0)
+        let rows: Vec<Remote> = [Remote { server: .Chart, id: "1", title: "Static Bloom", artist: "Eargasm Originals", album: "" }]
+        lookup(mut p,.Chart,"us",0)
+        let ticket = p.lookup.ticket
+        receive_lookup(mut p,ticket,.Some(move rows))
+        dispatch(mut p,.Matched(0))
+        pump(mut p)
+        assert current(p.lib) == .Some(1) && p.playing && p.page == .Search
+        assert p.lib.queue == [0,1,2]
+        lookup(mut p,.Album,"Album",0)
+        assert p.local_hits.is_empty()
+        dispatch(mut p,.Matched(0))
+        assert current(p.lib) == .Some(1)
+    }
+}

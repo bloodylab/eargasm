@@ -1,0 +1,43 @@
+namespace eargasm
+
+priv fn menu_count(p: Player) -> u64 needs { Desk } {
+    std.num.min(p.lib.lists.len(),(std.num.max(0,Desk.height() - 496) / 36).to_u64())
+}
+
+priv fn rail_entries(p: Player) -> Vec<u64> {
+    let ids: Vec<u64> = []
+    let seen: Set<str> = Set.new()
+    if !p.section.is_empty() { ids.push(p.lib.lists.len()) }
+    for i in 0..p.lib.lists.len() {
+        let group = folder_name(p.lib.lists[i].name)
+        if p.section == group || (p.section.is_empty() && seen.insert(group.clone())) { ids.push(i) }
+    }
+    ids
+}
+
+priv fn column_text(t: Track, field: u64) -> str {
+    match field {
+        1 => t.genre.clone(),
+        2 => t.year.clone(),
+        3 => "${t.plays}",
+        4 => "${t.stars} / 5",
+        5 => t.artist.clone(),
+        _ => t.album.clone(),
+    }
+}
+
+priv fn collection_header(p: Player, mut a: Action, x: i32, w: i32) needs { Desk } {
+    if p.page == .Playlist && p.list < p.lib.lists.len() {
+        let rule = p.lib.lists[p.list].rule
+        if button("Rename",IC_TUNE,x,84,108,false) { a = .Edit(1) }
+        if button(if rule.is_empty() { "Smart rule" } else { "Edit rule" },IC_SORT,x + 116,84,127,false) { a = .Edit(2) }
+        if icon_btn(IC_TRASH,x + 260,94,20,DIM) { a = .Edit(3) }
+        text(rule,x + 300,96,14,PINK,w - 308)
+    }
+    if p.page == .Followed && !p.lib.followed.is_empty() {
+        if tab("By artist",x,81,104,34,14,false) { a = .Releases(0) }
+        if tab("Release feed",x + 114,81,124,34,14,false) { a = .News }
+        text("Looks up artists on Apple Music",x + 250,90,13,DIM,w - 253)
+    }
+    if p.page == .Stats { statistics(p,mut a,x,w) }
+}

@@ -1,0 +1,125 @@
+namespace eargasm
+
+test "rhythm invalid audio" {
+    provide { std.sys.Host } {
+        assert !analyze_local("https://example.invalid/audio",true).ready
+        assert !analyze_local("//server/share/music.wav",true).ready
+        assert !analyze_local("target/missing-rhythm-file",true).ready
+    }
+}
+
+test "rhythm silence and sustained signals have no grid" {
+    let quiet = rhythm_window(Vec.filled<u8>(64000,0),false)
+    let loud = rhythm_window(Vec.filled<u8>(64000,128),true)
+    let result = rhythm_analysis(quiet,loud)
+    assert result.start_energy == 0 && result.end_energy > 980
+    assert result.start_period_ms == 0 && result.end_period_ms == 0
+    assert result.end_period_ms == 0 && result.gain_db == -18
+    assert rhythm_analysis(quiet,quiet).gain_db == 0
+}
+
+test "rhythm limits boost and leaves peak headroom" {
+    let soft = RhythmWindow { rms: 0.02, peak: 0.1 }
+    let spike = RhythmWindow { rms: 0.03, peak: 1.0 }
+    assert rhythm_analysis(soft,soft).gain_db == 6
+    assert rhythm_analysis(spike,soft).gain_db == -3
+}
+
+/// Two trains of rectangular test pulses separated by one second of zeros.
+priv fn rhythm_fixture() -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_str("RIFF")
+    b.push_u32_le(400036)
+    b.push_str("WAVEfmt ")
+    b.push_u32_le(16)
+    b.push_u16_le(1)
+    b.push_u16_le(1)
+    b.push_u32_le(8000)
+    b.push_u32_le(16000)
+    b.push_u16_le(2)
+    b.push_u16_le(16)
+    b.push_str("data")
+    b.push_u32_le(400000)
+    for i in 0..2500 {
+        let v: u16 = if i < 1200 && i%50 == 13 { 16384 }
+            else if i >= 1300 && (i-1300)%40 == 7 { 8192 }
+            else { 0 }
+        for j in 0..80 { b.push_u16_le(v) }
+    }
+    std.bytes.Bytes.into_vec(move b)
+}
+
+@tag("device")
+test "rhythm decodes independent windows and measures phase relative to each edge" {
+    provide { std.sys.Host } {
+        let path = "target/rhythm ${std.sys.Process.pid()}-${std.perf.now_ns()}.wav"
+        std.sys.Fs.write(path,rhythm_fixture())?
+        defer { std.sys.Fs.remove(path) ?? () }
+        let a = analyze_local(path,true)
+        assert a.ready
+        assert a.start_period_ms == 500 && a.end_period_ms == 400
+        assert a.first_beat_ms == 130 && a.last_beat_ms == 330
+        assert a.start_confidence >= 90 && a.end_confidence >= 90
+        assert a.start_energy == 70 && a.end_energy == 39
+        assert a.gain_db == 3
+    }
+}
+
+test "rhythm resolves a period between bins and rejects short trains" {
+    let rises = Vec.filled<f64>(1200,0.0)
+    for i in 0..24 { rises[8 + i*99/2] = 0.5 }
+    let w = RhythmWindow {}
+    rhythm_grid(mut w,rises,12000,true)
+    assert w.period_ms >= 494 && w.period_ms <= 496
+    assert w.beat_ms == 540
+    let short = RhythmWindow {}
+    rhythm_grid(mut short,rises.slice(0,150),1500,false)
+    assert short.period_ms == 0
+}
+
+test "beat alignment respects both transients and the short track limit" {
+    let a = Analysis { ready:true, end_period_ms:500, end_confidence:85, last_beat_ms:175 }
+    let b = Analysis { ready:true, start_period_ms:510, start_confidence:91, first_beat_ms:125 }
+    for cap in 1300..5001 {
+        let span = blend_ms(a,b,cap,true,2500)
+        assert span <= cap && span <= 4000 && (span-300)%500 == 0
+    }
+    assert blend_ms(a,b,110,true,2500) == 110
+    b.start_energy = 170
+    b.start_period_ms = 900
+    assert blend_ms(a,b,5000,true,2500) == 1200
+    assert blend_ms(a,Analysis {},5000,true,2500) == 2500
+}
+
+@tag("device")
+test "gapless handoff respects queue edits, exclusions and seek without duplicate plays" {
+    provide { Desk, std.sys.Host } {
+        let p = Player { lib:initial() }
+        defer Desk.close_audio()
+        p.lib.muted = true
+        start(mut p,0)
+        pump(mut p)
+        let near = p.length - 0.32
+        dispatch(mut p,.Seek(near))
+        pump(mut p)
+        assert p.handoff.armed && p.handoff.pos == .Some(1)
+        dispatch(mut p,.Block(1))
+        pump(mut p)
+        assert p.handoff.armed && p.handoff.pos == .Some(2)
+        dispatch(mut p,.Seek(2.0))
+        pump(mut p)
+        assert !p.handoff.armed && current(p.lib) == .Some(0)
+        dispatch(mut p,.Seek(near))
+        pump(mut p)
+        assert p.handoff.armed
+        for _ in 0..80 {
+            Desk.wait(10)
+            pump(mut p)
+            if p.lib.cursor == 2 { break }
+        }
+        pump(mut p)
+        assert p.playing && p.lib.cursor == 2 && p.elapsed < 0.5
+        assert p.lib.songs[0].plays == 1 && p.lib.songs[1].plays == 0 && p.lib.songs[2].plays == 1
+        assert p.lib.history == [0,2]
+    }
+}

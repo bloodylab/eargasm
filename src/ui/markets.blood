@@ -1,0 +1,72 @@
+namespace eargasm
+
+priv fn market_move(mut p: Player, steps: i32) {
+    p.market_scroll = market_focus(p.market_scroll + steps,market_results(p.market_filter).len())
+}
+
+priv fn market_visible(height: i32) -> i32 { std.num.clamp((height - 194) / 38,1,13) }
+
+/// Keep keyboard focus near the center, with full rows at either end.
+priv fn market_first(focus: i32, count: i32, visible: i32) -> i32 {
+    std.num.clamp(focus - visible / 2,0,std.num.max(0,count - visible))
+}
+
+priv fn country_flag(code: str, cx: i32, cy: i32, color: u32) needs { Desk } {
+    if Desk.flag(market_flag(code),cx - 12,cy - 10) == 0 {
+        Desk.caption(std.text.upper(code),-1,cx - 17,cy - 16,34,32,13,1,1,color)
+    }
+}
+
+priv fn market_button(code: str, x: i32, y: i32) -> bool needs { Desk } {
+    let hot = hover(x,y,44,32)
+    surface(x,y,44,32,16,PANEL,HOVER,BUTTON,hot)
+    country_flag(code,x + 22,y + 16,if hot { WHITE } else { DIM })
+    hot && Desk.click(0)
+}
+
+priv fn market_picker(p: Player, mut a: Action) needs { Desk } {
+    let visible = market_visible(Desk.height())
+    let h = 146 + visible * 38
+    let x = (Desk.width() - 456) / 2
+    let y = (Desk.height() - h) / 2
+    Desk.box(0,0,Desk.width(),Desk.height(),0,0x000000aa)
+    Desk.material(x,y,456,h,18,PANEL,SHEET)
+    a = .Idle
+    if close_button(x + 456,y,28) || (Desk.click(0) && !hover(x,y,456,h)) { a = .Dismiss }
+    Desk.caption("Top 50 by country",-1,x + 22,y,364,56,20,1,0,WHITE)
+    Desk.material(x + 16,y + 56,424,40,12,HOVER,BUTTON)
+    Desk.icon(IC_SEARCH,x + 28,y + 66,20,PINK)
+    let empty = p.market_filter.is_empty()
+    let label = if empty { "Search by country or code" } else { "${p.market_filter}|" }
+    Desk.caption(label,-1,x + 58,y + 56,368,40,16,0,0,if empty { DIM } else { WHITE })
+
+    let rows = market_results(p.market_filter)
+    let count = rows.len().to_i32()
+    let focus = market_focus(p.market_scroll,rows.len())
+    let first = market_first(focus,count,visible)
+    let top = y + 106
+    if count == 0 {
+        Desk.caption("No matching country",-1,x + 16,top + 20,424,32,17,1,1,WHITE)
+        Desk.caption("Try a name or a two-letter code.",-1,x + 16,top + 52,424,26,14,0,1,DIM)
+    }
+    for i in first.to_u64()..std.num.min(first + visible,count).to_u64() {
+        let row = top + (i.to_i32() - first) * 38
+        let code = rows[i][0..2]
+        let active = code == p.market
+        let hot = hover(x + 12,row,422,38)
+        let focused = i.to_i32() == focus
+        selection(x + 12,row + 2,422,34,10,focused,hot)
+        let color = if focused || active { PINK } else { WHITE }
+        country_flag(code,x + 39,row + 19,if active { PINK } else { DIM })
+        Desk.caption(rows[i][3..rows[i].len()],-1,x + 68,row,320,38,16,if active { 1 } else { 0 },0,color)
+        if active { Desk.icon(IC_CHECK,x + 402,row + 10,18,PINK) }
+        if hot && Desk.click(0) { a = .Market(i) }
+    }
+    if count > visible {
+        let track = visible * 38
+        let thumb = track * visible / count
+        Desk.box(x + 441,top + first * (track - thumb) / (count - visible),3,thumb,1,MUTED)
+    }
+    Desk.caption("Current · ${market_name(p.market)}",-1,x + 22,y + h - 40,270,40,13,0,0,DIM)
+    if count > 0 { Desk.caption("Enter to select",-1,x + 321,y + h - 40,118,40,13,0,1,DIM) }
+}

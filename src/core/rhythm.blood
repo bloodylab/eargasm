@@ -1,0 +1,167 @@
+namespace eargasm
+
+/// Times are milliseconds. Last beat is measured backwards from EOF.
+/// Confidence is 0..100 per edge. A zero period means no usable grid.
+/// Energy is RMS in thousandths of full scale across each sampled window.
+@derive(Copy)
+pub struct Analysis {
+    ready: bool = false
+    first_beat_ms: u64 = 0
+    last_beat_ms: u64 = 0
+    start_period_ms: u64 = 0
+    end_period_ms: u64 = 0
+    start_confidence: u32 = 0
+    end_confidence: u32 = 0
+    start_energy: u32 = 0
+    end_energy: u32 = 0
+    gain_db: i64 = 0
+}
+
+@derive(Copy)
+priv struct RhythmWindow {
+    beat_ms: u64 = 0
+    period_ms: u64 = 0
+    confidence: u32 = 0
+    rms: f64 = 0.0
+    peak: f64 = 0.0
+}
+
+/// Autocorrelate positive RMS changes at 10 ms resolution. A triangular
+/// kernel tolerates timing jitter. Normalizing by total onset power rewards
+/// the fundamental over multiples and penalizes sparse coincidences.
+priv fn rhythm_grid(mut w: RhythmWindow, rises: Vec<f64>, duration_ms: u64, tail: bool) {
+    let n = rises.len()
+    if n < 180 { return }
+    let smooth: Vec<f64> = []
+    let power = 0.0
+    let events: u64 = 0
+    for i in 0..n {
+        let v = rises[i] * 2.0
+        if i > 0 { v += rises[i-1] }
+        if i+1 < n { v += rises[i+1] }
+        smooth.push(v)
+        power += v*v
+        if rises[i] > 0.0 { events += 1 }
+    }
+    if events < 4 || power == 0.0 { return }
+    let best = 0.0
+    let lag: u64 = 0
+    let scores: Vec<f64> = []
+    for d in 30..=100 {
+        let score = 0.0
+        for i in d..n { score += smooth[i]*smooth[i-d] }
+        scores.push(score)
+        if score > best {
+            best = score
+            lag = d
+        }
+    }
+    // Every other pulse may align more precisely with the sampling bins.
+    // Prefer the shorter pulse when the two correlations nearly tie.
+    if lag >= 60 {
+        let half = lag/2
+        if scores[half-29] > scores[half-30] { half += 1 }
+        if scores[half-30] >= 0.85*best {
+            lag = half
+            best = scores[half-30]
+        }
+    }
+    if best < power * 0.35 { return }
+    // Refine between bins so the phase does not drift over a long train.
+    let period = lag.to_f64()
+    if lag > 30 && lag < 100 {
+        let left = scores[lag-31]
+        let right = scores[lag-29]
+        let curvature = 2.0*best - left - right
+        if curvature > 0.0 { period += 0.5*(right-left)/curvature }
+    }
+    // Find the phase with the most support, then locate actual edge
+    // transients so silence never gains a fictitious beat.
+    let phase: u64 = 0
+    let support = 0.0
+    for offset in 0..lag {
+        let sum = 0.0
+        let pos = offset.to_f64() + 0.5
+        while pos < n.to_f64() {
+            sum += smooth[pos.to_u64()]
+            pos += period
+        }
+        if sum > support {
+            support = sum
+            phase = offset
+        }
+    }
+    let first = n
+    let last: u64 = 0
+    let count: u64 = 0
+    let pos = phase.to_f64() + 0.5
+    while pos < n.to_f64() {
+        let j = pos.to_u64()
+        let at = j
+        if j > 0 && rises[j-1] > rises[at] { at = j-1 }
+        if j+1 < n && rises[j+1] > rises[at] { at = j+1 }
+        if rises[at] > 0.0 {
+            if first == n { first = at }
+            last = at
+            count += 1
+        }
+        pos += period
+    }
+    if count < 4 { return }
+    w.period_ms = (period*10.0 + 0.5).to_u64()
+    w.confidence = (100.0 * best / power).to_u32()
+    w.beat_ms = if tail { duration_ms - last*10 } else { first*10 }
+}
+
+/// Signed little-endian 8 kHz mono samples, at most 12 seconds.
+priv fn rhythm_window(pcm: Vec<u8>, tail: bool) -> RhythmWindow {
+    let samples = pcm.len()/2
+    let w = RhythmWindow {}
+    if samples == 0 || samples > 96000 { return w }
+    let rises: Vec<f64> = []
+    let previous = 0.0
+    let total = 0.0
+    let block = 0.0
+    for i in 0..samples {
+        let raw = pcm[i*2].to_i64() + 256*pcm[i*2+1].to_i64()
+        let value = if raw >= 32768 { 65536-raw } else { raw }
+        let amplitude = value.to_f64()/32768.0
+        if amplitude > w.peak { w.peak = amplitude }
+        block += amplitude * amplitude
+        if i%80 == 79 {
+            total += block
+            let level = std.f64.sqrt(block/80.0)
+            let delta = level - previous
+            rises.push(if delta > 0.003 && delta > previous*0.15 { delta } else { 0.0 })
+            previous = level
+            block = 0.0
+        }
+    }
+    w.rms = std.f64.sqrt((total+block)/samples.to_f64())
+    rhythm_grid(mut w,rises,samples/8,tail)
+    w
+}
+
+/// Use the same whole-dB bounds for LUFS measurements and the RMS fallback.
+priv fn normalization_gain(level_db: f64, peak_db: f64) -> i64 {
+    let db = std.num.min(-18.0 - level_db,-3.0 - peak_db)
+    std.f64.floor(std.num.clamp(db,-30.0,6.0)).to_i64()
+}
+
+/// Target -18 dBFS on the louder edge, limited to +6 dB and -3 dBFS
+/// sampled peak. Round down so whole-dB gain preserves the peak margin.
+priv fn rhythm_analysis(start: RhythmWindow, end: RhythmWindow) -> Analysis {
+    let level = if start.rms > end.rms { start.rms } else { end.rms }
+    let peak = if start.peak > end.peak { start.peak } else { end.peak }
+    let gain: i64 = 0
+    if (level > 0.001 || peak > 0.707) && level > 0.0 && peak > 0.0 {
+        gain = normalization_gain(20.0*std.f64.log10(level),20.0*std.f64.log10(peak))
+    }
+    Analysis {
+        ready: true, first_beat_ms: start.beat_ms, last_beat_ms: end.beat_ms,
+        start_period_ms: start.period_ms, end_period_ms: end.period_ms,
+        start_confidence: start.confidence, end_confidence: end.confidence,
+        start_energy: (start.rms*1000.0).to_u32(), end_energy: (end.rms*1000.0).to_u32(),
+        gain_db: gain
+    }
+}

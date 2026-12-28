@@ -1,0 +1,63 @@
+namespace eargasm
+
+priv fn rhythm_pcm(path: str, tail: bool) -> Vec<u8> needs { std.sys.Process, std.sys.Fs } {
+    let args: Vec<str> = [media_tool("ffmpeg"),"-nostdin","-v","quiet","-threads","1","-protocol_whitelist","file"]
+    if tail {
+        args.push("-sseof")
+        args.push("-12")
+    }
+    for value in ["-i","file:$path","-map","0:a:0","-t","12","-ac","1","-ar","8000","-f","s16le","pipe:1"] {
+        args.push(value.clone())
+    }
+    let cmd = std.sys.argv_command(args)
+    cmd.stdout = .Capture
+    cmd.timeout_ns = 6000000000
+    let out = std.sys.run_bytes(cmd,192000) ?? return []
+    out.stdout
+}
+
+priv fn analyze_local(path: str, measure: bool) -> Analysis needs { std.sys.Process, std.sys.Fs } {
+    if path.is_empty() || path.contains("\0") || path.contains("://") || path.starts_with("//") || path.starts_with(r"\\") { return Analysis {} }
+    let head = rhythm_pcm(path,false)
+    if head.is_empty() { return Analysis {} }
+    let start = rhythm_window(head,false)
+    let end = if head.len() < 192000 { rhythm_window(head,true) } else { rhythm_window(rhythm_pcm(path,true),true) }
+    let result = rhythm_analysis(start,end)
+    if measure {
+        if integrated_gain(path) is .Some(db) { result.gain_db = db }
+    }
+    result
+}
+
+/// Scan the first audio stream to EOF on the existing worker. Suppress
+/// per-frame reports and discard incomplete scans instead of leveling a prefix.
+priv fn integrated_gain(path: str) -> Option<i64> needs { std.sys.Process, std.sys.Fs } {
+    let cmd = std.sys.argv_command([media_tool("ffmpeg"),"-nostdin","-hide_banner","-nostats","-xerror",
+        "-threads","1","-protocol_whitelist","file","-i","file:$path","-map","0:a:0","-map_metadata","-1",
+        "-af","ebur128=peak=sample:framelog=verbose","-f","null","-"])
+    cmd.timeout_ns = 2000000000
+    let out = std.sys.run_bytes(cmd,65536) ?? return .None
+    if out.truncated || out.timed_out || out.status != (std.sys.Exit.Code { code: 0 }) { return .None }
+    loudness_summary(std.text.from_utf8(out.stderr) ?? return .None)
+}
+
+priv fn loudness_summary(report: str) -> Option<i64> {
+    let summaries = report.split("Integrated loudness:")
+    if summaries.len() < 2 { return .None }
+    let level = -70.0
+    let peak = -200.0
+    for raw in summaries[summaries.len()-1].lines() {
+        let line = raw.trim()
+        if line.starts_with("I:") && line.ends_with(" LUFS") {
+            level = std.num.parse_f64(line[2..line.len()-5].trim()) ?? return .None
+        }
+        if line.starts_with("Peak:") && line.ends_with(" dBFS") {
+            peak = std.num.parse_f64(line[5..line.len()-5].trim()) ?? return .None
+        }
+    }
+    // Silence and clips shorter than the gating window report -70 LUFS.
+    if level > -70.0 && level <= 30.0 && peak > -100.0 && peak <= 30.0 {
+        return .Some(normalization_gain(level,peak))
+    }
+    .None
+}

@@ -1,0 +1,44 @@
+namespace eargasm
+
+priv fn key_label(key: u64) -> str {
+    if key == 0 { return "Add" }
+    let k = key % 512
+    let ctrl = if (key / 512) % 2 == 1 { "Ctrl " } else { "" }
+    let shift = if key >= 1024 { "Shift " } else { "" }
+    let alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    let label = match k {
+        32 => "Space", 44 => ",", 257 => "Enter", 258 => "Tab",
+        262 => "Right", 263 => "Left", 264 => "Down", 265 => "Up",
+        _ => if k >= 65 && k <= 90 { alphabet[k - 65..k - 64].clone() }
+            else if k >= 48 && k <= 57 { "${k - 48}" }
+            else if k >= 290 && k <= 314 { "F${k - 289}" }
+            else { "Key $k" },
+    }
+    "$ctrl$shift$label"
+}
+
+priv fn bindings(p: Player, mut a: Action, x: i32, w: i32) needs { Desk } {
+    title("Keyboard shortcuts",x,90,25,WHITE,w - 280)
+    if button("Reset",IC_REPEAT,x + w - 255,81,96,false) { a = .Defaults }
+    if icon_btn(IC_BACK,x + w - 132,91,19,DIM) { a = .KeysPage((p.key_page + 3) % 4) }
+    Desk.caption("${p.key_page + 1} / 4",-1,x + w - 105,81,62,40,15,1,1,DIM)
+    if icon_btn(IC_CHEVRON,x + w - 34,91,19,DIM) { a = .KeysPage((p.key_page + 1) % 4) }
+    let names = quick_names()
+    let keys = if p.lib.bindings.is_empty() { default_keys() } else { p.lib.bindings.clone() }
+    text("Select a shortcut and press new keys. Backspace clears, Esc cancels.",x,134,14,MUTED,w)
+    let step = std.num.min(45,(Desk.height() - 268) / 9)
+    for row in 0..9 {
+        let i = row + p.key_page * 9
+        let y = 164 + row.to_i32() * step
+        Desk.caption(names[i],-1,x,y,w - 302,step - CHROME_GAP,15,0,0,WHITE)
+        for j in 0..2 {
+            let slot = 2 * i + j
+            let active = p.binding == .Some(slot)
+            let left = x + w - 292 + 147 * j.to_i32()
+            let hot = hover(left,y,139,step - CHROME_GAP)
+            surface(left,y,139,step - CHROME_GAP,9,if active { RED } else { PANEL },if active { RED } else { HOVER },if active { TINTED } else { BUTTON },hot)
+            Desk.caption(if active { "Press keys..." } else { key_label(keys[slot]) },-1,left,y,139,step - CHROME_GAP,14,1,1,if active { ON_ACCENT } else { PINK })
+            if hot && Desk.click(0) { a = .Bind(slot) }
+        }
+    }
+}

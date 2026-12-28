@@ -1,0 +1,77 @@
+namespace eargasm
+
+/// Public metadata only. The official client handles external playback.
+priv fn music_rows(provider: Server, data: str) -> Vec<Remote> fails { std.json.Bad } {
+    let tabs = std.json.Cursor.new(data).field("contents")?.field("tabbedSearchResultsRenderer")?.field("tabs")?
+    let .Some(tab) = tabs.next_elem()? else { return [] }
+    let sections = tab.field("tabRenderer")?.field("content")?.field("sectionListRenderer")?.field("contents")?
+    let rows: Vec<Remote> = []
+    while rows.len() < 80 {
+        let .Some(section) = sections.next_elem()? else { break }
+        let .Some(shelf) = section.get_field("musicShelfRenderer")? else { continue }
+        let items = shelf.field("contents") ?? continue
+        while rows.len() < 80 {
+            let .Some(item) = items.next_elem()? else { break }
+            let .Some(row) = item.get_field("musicResponsiveListItemRenderer")? else { continue }
+            let columns = row.field("flexColumns") ?? continue
+            let .Some(first) = columns.next_elem() ?? continue else { continue }
+            let title = column_label(first,0)
+            if title.trim().is_empty() { continue }
+            let id = if provider == .Catalog || provider == .Video {
+                let info = row.field("playlistItemData") ?? continue
+                info.str_or("videoId","") ?? continue
+            } else {
+                let endpoint = row.field("navigationEndpoint") ?? continue
+                let browse = endpoint.field("browseEndpoint") ?? continue
+                browse.str_or("browseId","") ?? continue
+            }
+            if id.is_empty() || id.len() > 200 || id == "." || id == ".." { continue }
+            let artist = ""
+            let album = ""
+            if columns.next_elem()? is .Some(second) {
+                artist = column_label(second,0)
+                album = column_label(second,1)
+            }
+            rows.push(Remote { server: provider,id: move id,title: move title,artist: move artist,album: move album })
+        }
+    }
+    rows
+}
+
+priv fn music_search(provider: Server, query: str) -> Option<Vec<Remote>> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let filter = match provider {
+        .Catalog => "EgWKAQIIAWoMEA4QChADEAQQCRAF",
+        .Album => "EgWKAQIYAWoMEA4QChADEAQQCRAF",
+        .Artist => "EgWKAQIgAWoMEA4QChADEAQQCRAF",
+        .Playlist => "Eg-KAQwIABAAGAAgACgBMABqChAEEAMQCRAFEAo%3D",
+        .Video => "EgWKAQIQAWoMEA4QChADEAQQCRAF",
+        _ => return .None,
+    }
+    let version = music_version()
+    let request = "{\"context\":{\"client\":{\"clientName\":\"WEB_REMIX\",\"clientVersion\":\"${version}\",\"hl\":\"en\"}},\"query\":${std.json.encode(query)},\"params\":\"${filter}\"}"
+    let reply = music_metadata("search",request) ?? return .None
+    .Some(music_rows(provider,reply) ?? return .None)
+}
+
+priv fn music_version() -> str needs { std.sys.Clock } {
+    let date = std.time.format_rfc3339(std.sys.Clock.wall())
+    "1.${date[0..10].clone().replace("-","")}.01.00"
+}
+
+priv fn browse_tracks(id: str, token: str, credit: str) -> Option<TrackPage> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    if id.is_empty() || id.len() > 200 || bounded_token(token) != token { return .None }
+    let version = music_version()
+    let key = if token.is_empty() { "browseId" } else { "continuation" }
+    let value = if token.is_empty() { std.json.encode(id) } else { std.json.encode(token) }
+    let request = "{\"context\":{\"client\":{\"clientName\":\"WEB_REMIX\",\"clientVersion\":\"${version}\",\"hl\":\"en\"}},\"${key}\":${value}}"
+    let reply = music_metadata("browse",request) ?? return .None
+    if token.is_empty() { return .Some(catalog_tracks(reply) ?? return .None) }
+    .Some(track_continuation(reply,credit) ?? return .None)
+}
+
+priv fn music_metadata(route: str, request: str) -> Option<str> needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let cmd = std.sys.argv_command(["curl","--disable","--proto","=https","-fsS","--max-filesize","4194304","--max-time","12","-H","Content-Type: application/json","-H","Origin: https://music.youtube.com","--data-raw",request.clone(),"https://music.youtube.com/youtubei/v1/$route?alt=json&prettyPrint=false"])
+    cmd.timeout_ns = 14000000000
+    cmd.stdout = .Capture
+    service_reply(routed(move cmd,""))
+}

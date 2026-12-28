@@ -1,0 +1,137 @@
+namespace eargasm
+
+priv struct WatchFile {
+    revision: str
+    missing: bool
+    decoded: str = ""
+}
+
+// Use file identity only for unambiguous single-link moves within a scan.
+priv fn source_revision(info: std.sys.Stat) -> str {
+    let prefix = if info.nlink == 1 && (info.inode != 0 || info.inode_hi != 0) { "" } else { "-" }
+    "${prefix}${info.dev}:${info.inode}:${info.inode_hi}:${info.len}:${info.modified.ns}"
+}
+
+priv fn path_index(l: Library) -> Map<str,u64> {
+    let paths: Map<str,u64> = Map.new()
+    for i in 0..l.songs.len() { let _ = paths.insert(l.songs[i].path.clone(),i) }
+    paths
+}
+
+priv fn watch_index(l: Library) -> Map<str,WatchFile> {
+    let known: Map<str,WatchFile> = Map.new()
+    for t in l.songs {
+        let _ = known.insert(t.path.clone(),WatchFile { revision: t.revision.clone(), missing: t.missing, decoded: t.decoded.clone() })
+    }
+    known
+}
+
+priv fn mark_missing(mut p: Player, path: str) -> bool {
+    let id = p.paths.get_cloned(path) ?? return false
+    if p.lib.songs[id].missing { return false }
+    p.lib.songs[id].missing = true
+    true
+}
+
+// Library IDs are vector offsets referenced by playlists, history and the queue.
+priv fn merge_track(mut p: Player, old: str, move fresh: Track) -> bool {
+    let id = p.paths.get_cloned(fresh.path) ?? p.paths.get_cloned(old) ?? p.lib.songs.len()
+    if id >= LIMIT { return false }
+    if id == p.lib.songs.len() {
+        let _ = p.paths.insert(fresh.path.clone(),id)
+        if fresh.added == 0 { fresh.added = p.today }
+        p.lib.songs.push(move fresh)
+        return true
+    }
+    let prev = p.lib.songs[id]
+    if fresh.revision.is_empty() && !prev.missing { return false }
+    fresh.liked = prev.liked
+    fresh.plays = prev.plays
+    fresh.heard = prev.heard
+    fresh.added = prev.added
+    if fresh.server_origin.is_empty() { fresh.server_origin = prev.server_origin.clone() }
+    if fresh.server_origin == prev.server_origin { fresh.bookmark = prev.bookmark }
+    fresh.stars = prev.stars
+    fresh.blocked = prev.blocked
+    fresh.pinned = prev.pinned
+    fresh.explicit_override = prev.explicit_override
+    if prev.explicit_override { fresh.explicit = prev.explicit }
+    if prev.path != fresh.path {
+        let _ = p.paths.remove(prev.path)
+        let _ = p.paths.insert(fresh.path.clone(),id)
+    }
+    let _ = p.analysis.remove(id)
+    p.lib.songs[id] = move fresh
+    true
+}
+
+priv fn watch_path(path: str) -> str {
+    if std.os.target() == .Windows { std.text.lower(path.replace("\\","/")) } else { path.clone() }
+}
+
+priv fn within_roots(path: str, roots: Vec<str>) -> bool {
+    let candidate = watch_path(path)
+    for dir in roots {
+        let root = watch_path(dir)
+        if root.is_empty() || !candidate.starts_with(root) { continue }
+        if candidate.len() == root.len() || root.ends_with("/") || candidate.byte(root.len()) == 47 { return true }
+    }
+    false
+}
+
+priv fn absent_files(known: Map<str,WatchFile>, roots: Vec<str>, seen: Set<str>) -> Vec<str> needs { std.sys.Fs } {
+    let absent: Vec<str> = []
+    for path in known.keys_view() {
+        if seen.contains(path) || !within_roots(path,roots) { continue }
+        let entry = known.get_view(path) ?? continue
+        if !entry.missing && !(std.sys.Fs.exists(path) ?? true) { absent.push(path.clone()) }
+    }
+    absent
+}
+
+priv fn rescan(mut known: Map<str,WatchFile>, roots: Vec<str>, results: std.sync.Channel<Import>, manual: bool) needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let batch = Library { demos: false }
+    let seen: Set<str> = Set.new()
+    for root in roots {
+        if results.is_closed() { return }
+        scan(mut batch,mut seen,root,0)
+    }
+    let absent = absent_files(known,roots,seen)
+    let moves: Map<str,str> = Map.new()
+    for path in absent {
+        let entry = known.get_view(path) ?? continue
+        if entry.revision.is_empty() || entry.revision.starts_with("-") { continue }
+        let candidate = if moves.contains(entry.revision) { "" } else { path.clone() }
+        let _ = moves.insert(entry.revision.clone(),move candidate)
+    }
+    for song in move batch.songs {
+        if results.is_closed() { return }
+        if known.get_view(song.path) is .Some(prev) && prev.revision == song.revision {
+            if !prev.missing { continue }
+            if prev.decoded.is_empty() || (std.sys.Fs.exists(prev.decoded) ?? false) {
+                let restored = WatchFile { revision: song.revision.clone(), missing: false, decoded: prev.decoded.clone() }
+                let _ = known.insert(song.path.clone(),move restored)
+                if results.send(.Restored(song.path.clone())) is .Err(_) { return }
+                continue
+            }
+        }
+        song.art = find_art(song.path)
+        inspect(mut song)
+        if needs_decode(song.path) && song.decoded.is_empty() {
+            if manual { let _ = results.send(.Unsupported) }
+            continue
+        }
+        let info = std.sys.Fs.stat(song.path) ?? continue
+        if source_revision(info) != song.revision { continue }
+        let old = if known.contains(song.path) { "" } else { moves.remove(song.revision) ?? "" }
+        if !old.is_empty() { let _ = known.remove(old) }
+        let _ = known.insert(song.path.clone(),WatchFile { revision: song.revision.clone(), missing: false, decoded: song.decoded.clone() })
+        if results.send(.Replaced(move old,move song)) is .Err(_) { return }
+    }
+    for path in absent {
+        let entry = known.get_view(path) ?? continue
+        let missing = WatchFile { revision: entry.revision.clone(), missing: true, decoded: entry.decoded.clone() }
+        let _ = known.insert(path.clone(),move missing)
+        if results.send(.Missing(path.clone())) is .Err(_) { return }
+    }
+}

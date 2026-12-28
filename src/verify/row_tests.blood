@@ -1,0 +1,150 @@
+namespace eargasm
+
+test "track body including artist and album plays on release without opening a page" {
+    for w in [460i32,710,1280] {
+        for x in 0..(w - 90).to_u64() {
+            let right = w - x.to_i32()
+            assert row_pointer(1,8,right,true,false,false,.None) is .Source(1)
+            assert row_pointer(1,8,right,false,true,false,.Some(1)) is .Play(1)
+            assert row_pointer(1,8,right,false,true,false,.Some(0)) is .Idle
+            assert row_pointer(1,8,right,true,true,false,.None) is .Play(1)
+        }
+    }
+    assert row_pointer(1,8,90,true,false,false,.None) is .Like(8)
+    assert row_pointer(1,8,49,true,false,false,.None) is .Menu(8)
+    assert row_pointer(1,8,400,false,false,true,.None) is .Menu(8)
+}
+
+@tag("device")
+test "clicking the lower title area switches the live decoder and stays home" {
+    provide { Desk, std.sys.Host } {
+        let p = Player { lib: initial() }
+        defer Desk.close_audio()
+        p.lib.muted = true
+        refresh(mut p)
+        dispatch(mut p,.Play(0))
+        pump(mut p)
+        let press = row_pointer(1,1,480,true,false,false,.None)
+        dispatch(mut p,press)
+        let release = row_pointer(1,1,480,false,true,false,p.source)
+        dispatch(mut p,release)
+        pump(mut p)
+        assert p.playing && current(p.lib) == .Some(1) && p.page == .Home
+        assert p.length > 17.0 && p.length < 20.0
+        dispatch(mut p,.Artist(1))
+        assert p.page == .Artist
+    }
+}
+
+test "notice settles above transport and stays still until expiry" {
+    let n = Notice { began: 1.0, until: 3.0 }
+    let previous = 8
+    for i in 0..201 {
+        let offset = notice_lift(n,1.0 + i.to_f64() / 1000.0)
+        assert offset >= 0 && offset <= previous
+        previous = offset
+    }
+    assert notice_lift(n,1.0) == 8 && previous == 0
+    assert notice_lift(n,3.0) == 0 && notice_lift(Notice {},0.0) == 0
+}
+
+test "a quick queue click selects its row and dragging still reorders" {
+    assert queue_pointer(2,7,100,false,true,true,false) is .Select(2)
+    assert queue_pointer(2,7,58,false,true,true,false) is .Remove(2)
+    assert queue_pointer(2,7,28,false,true,false,false) is .Drag(2,true)
+    assert queue_pointer(2,7,28,false,true,true,false) is .Idle
+    assert queue_pointer(1,4,50,false,false,true,false) is .Idle
+    assert queue_pointer(2,7,58,false,false,false,true) is .Menu(7)
+}
+
+test "inline collection rows support quick taps, drag cancellation and context clicks" {
+    assert track_pointer(2,7,false,true,true,false,.None) is .Play(2)
+    assert track_pointer(2,7,true,true,true,false,.None) is .Menu(7)
+    assert track_pointer(2,7,false,false,false,true,.None) is .Menu(7)
+    assert track_pointer(2,7,false,true,false,false,.None) is .Source(2)
+    assert track_pointer(2,7,false,false,true,false,.Some(1)) is .Idle
+    assert track_pointer(2,7,false,false,true,false,.Some(2)) is .Play(2)
+}
+
+test "mini mode cannot capture shortcuts or commit a hidden name" {
+    let p = Player { lib:initial(),editing:true,naming:true,query:"unfinished",edit_mode:3,
+        quick:true,binding:.Some(1),seed:.Some(2),drag:.Some(0),source:.Some(0),scrub:.Some(1.0) }
+    clear_editors(mut p)
+    assert !p.editing && !p.naming && !p.quick && p.query.is_empty() && p.edit_mode == 0
+    assert p.binding.is_none() && p.seed.is_none() && p.scrub.is_none() && p.drag.is_none() && p.source.is_none()
+    p.query = "keep search results"
+    p.editing = true
+    clear_editors(mut p)
+    assert !p.editing && p.query == "keep search results"
+}
+
+test "mini ignores hidden editor shortcuts after the window has collapsed" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { lib:initial(),mini:true,query:"preserved" }
+        dispatch(mut p,.NewList)
+        dispatch(mut p,.Quick)
+        dispatch(mut p,.Search)
+        dispatch(mut p,.Go(.Search))
+        dispatch(mut p,.Bind(1))
+        dispatch(mut p,.StopAt)
+        dispatch(mut p,.Markets)
+        assert !p.quick && !p.editing && !p.naming && !p.market_picker
+        assert p.query == "preserved" && p.binding.is_none() && p.page == .Home
+    }
+}
+
+test "fast drag samples accumulate fractional travel and cancel after queue mutation" {
+    let p = Player { lib:initial(),panel:1 }
+    let top = queue_origin(p)
+    begin_queue_drag(mut p,0,true,top + 8,0.0)
+    queue_motion(mut p,true,top + 11,100,0.01)
+    assert !p.drag_moved
+    queue_motion(mut p,false,top + 93,100,0.02)
+    assert p.drag_moved && p.side_scroll == 0
+    for i in 1..=100 { queue_motion(mut p,true,top + 93,100,0.02 + i.to_f64() / 1000.0) }
+    assert p.side_scroll >= 41 && p.side_scroll <= 42
+    for i in 1..=6 { queue_motion(mut p,true,top + 93,100,i.to_f64()) }
+    assert p.side_scroll == 92
+    for i in 7..=12 { queue_motion(mut p,true,top + 4,100,i.to_f64()) }
+    assert p.side_scroll == 0
+    p.lib.queue.clear()
+    queue_motion(mut p,true,top + 5,100,13.0)
+    assert p.drag.is_none()
+}
+
+test "returning from Now Playing cannot focus hidden search in mini mode" {
+    provide { Desk, std.sys.MemFs } {
+        for mini in [false,true] {
+            let p = Player { lib:initial(),query:"preserved" }
+            go(mut p,.Search)
+            go(mut p,.Playing)
+            p.mini = mini
+            let action = command_at(p,16)
+            assert action is .Back
+            dispatch(mut p,action)
+            assert p.page == .Search && p.query == "preserved"
+            assert p.editing == !mini
+            if mini { assert escape_action(mut p) is .Mini }
+        }
+    }
+}
+
+test "Escape dismisses one layer before leaving settings" {
+    provide { Desk, std.sys.MemFs } {
+        for tab in [4u64,11,12,13,14] {
+            let p = Player { lib:initial(),page:.Settings,settings_tab:tab }
+            dispatch(mut p,.Quick)
+            let first = escape_action(mut p)
+            assert first is .Dismiss
+            dispatch(mut p,first)
+            assert !p.quick && p.page == .Settings && p.settings_tab == tab
+            p.menu = .Some(0)
+            let second = escape_action(mut p)
+            dispatch(mut p,second)
+            assert p.menu.is_none() && p.settings_tab == tab
+            let third = escape_action(mut p)
+            dispatch(mut p,third)
+            assert p.settings_tab == (if tab == 4 { 0 } else if tab == 11 { 14 } else if tab == 13 { 2 } else { 1 })
+        }
+    }
+}

@@ -1,0 +1,26 @@
+namespace eargasm
+
+/// Presentation time only. The decoder owns the transport and all seeks.
+/// Accumulate in double precision even for long recordings.
+@derive(Copy)
+pub struct Playhead {
+    at: f64 = 0.0
+    stamp: f64 = -1.0
+}
+
+priv fn follow_playhead(last: Playhead, sample: f64, now: f64, speed: u64) -> Playhead {
+    let dt = now - last.stamp
+    let rate = speed.to_f64() / 100.0
+    let step = dt * rate
+    let predicted = last.at + step
+    let error = sample - predicted
+    // Resynchronize after occlusion, a clock discontinuity or a late frame.
+    if last.stamp < 0.0 || dt < 0.0 || dt > 0.1 || error > 0.1 * rate || error < -0.1 * rate {
+        return Playhead { at:sample,stamp:now }
+    }
+    // Ease out audio block jitter. The display can lead a stalled decoder
+    // by no more than one 40 ms prediction window at the current speed.
+    let correction = std.num.clamp(error * dt * 5.0,-0.08 * step,0.08 * step)
+    let limit = sample + 0.04 * rate
+    Playhead { at:std.num.min(predicted + correction,limit),stamp:now }
+}

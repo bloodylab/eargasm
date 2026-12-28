@@ -1,0 +1,59 @@
+namespace eargasm
+
+test "backup rotation keeps seven launch states and ignores unrelated names" {
+    provide { std.sys.MemFs } {
+        let path = "/profile/library.json"
+        let first = Revision {}
+        let seed = initial()
+        seed.volume = 0
+        assert save(path,seed,mut first)
+        assert !std.sys.Fs.exists("/profile/backups")?
+        std.sys.Fs.make_dir_all("/profile/backups")?
+        std.sys.write_text("/profile/backups/library-01.json","unrelated")?
+        for i in 1..=12 {
+            let revision = Revision {}
+            let .Some(lib) = restore(path,mut revision) else { assert false
+                return }
+            assert lib.volume == i - 1
+            assert save(path,lib,mut revision)
+            assert !revision.archived
+            lib.volume = 90
+            assert save(path,lib,mut revision)
+            lib.volume = i
+            assert save(path,lib,mut revision)
+        }
+        assert std.sys.Fs.list("/profile/backups")?.len() == 8
+        assert std.sys.Fs.read_text("/profile/backups/library-01.json")? == "unrelated"
+        for i in 6..=12 {
+            let revision = Revision {}
+            let .Some(lib) = restore("/profile/backups/library-$i.json",mut revision) else { assert false
+                return }
+            assert lib.volume == i - 1
+        }
+    }
+}
+
+test "backup failure or external edit leaves the primary untouched" {
+    provide { std.sys.MemFs } {
+        let path = "/profile/library.json"
+        let first = Revision {}
+        let seed = initial()
+        assert save(path,seed,mut first)
+        let revision = Revision {}
+        assert restore(path,mut revision).is_some()
+        let raw = std.sys.Fs.read_text(path)?
+        std.sys.write_text("/profile/backups","occupied")?
+        seed.volume = 2
+        assert !save(path,seed,mut revision)
+        assert std.sys.Fs.read_text(path)? == raw
+        std.sys.Fs.remove("/profile/backups")?
+        assert save(path,seed,mut revision)
+        assert std.sys.Fs.read_text("/profile/backups/library-1.json")? == raw
+        std.sys.write_text(path,"damaged")?
+        assert !save(path,seed,mut revision)
+        let failed = Revision {}
+        assert restore(path,mut failed).is_none()
+        assert !save(path,seed,mut failed)
+        assert std.sys.Fs.read_text(path)? == "damaged"
+    }
+}

@@ -1,0 +1,31 @@
+#!/bin/bash
+# Loopback fixture only. Never use a configured remote or a user's token.
+set -eu
+cd "$(dirname "$0")/.."
+mkdir -p target
+EARGASM_HOME="$(mktemp -d "$PWD/target/mock.XXXXXX")"
+export EARGASM_HOME
+export EARGASM_JELLYFIN=http://127.0.0.1:19882 EARGASM_JELLYFIN_TOKEN=fixture
+export EARGASM_SUBSONIC=http://127.0.0.1:19883 EARGASM_SUBSONIC_KEY=fixture
+export EARGASM_CIDER_PORT=19884 EARGASM_CIDER_TOKEN=fixture
+export EARGASM_FIXTURE=1 NO_PROXY=127.0.0.1 BLOOD_NO_VERDICT_CACHE=1
+cleanup() {
+    if [ -n "${fixture:-}" ]; then
+        kill "$fixture" 2>/dev/null || true
+        wait "$fixture" 2>/dev/null || true
+    fi
+    rm -rf "$EARGASM_HOME"
+}
+trap cleanup EXIT
+node scripts/fixture.cjs & fixture=$!
+for _ in {1..100}; do
+    if [ -f "$EARGASM_HOME/ready" ]; then break; fi
+    kill -0 "$fixture"
+    sleep 0.05
+done
+test -f "$EARGASM_HOME/ready"
+blood test --tag loopback --timeout 12
+grep -q 'X-Emby-Token: fixture' "$EARGASM_HOME/jelly.requests"
+grep -q 'apiKey=fixture' "$EARGASM_HOME/sub.requests"
+grep -q 'apptoken: fixture' "$EARGASM_HOME/cider.requests"
+grep -q 'POST /api/v1/playback/pause' "$EARGASM_HOME/cider.requests"

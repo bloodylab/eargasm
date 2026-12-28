@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+mkdir -p target
+case "$(uname -s)" in
+    Darwin) set -- -framework Security -framework QuartzCore -framework Cocoa -framework IOKit -framework CoreVideo -framework OpenGL -framework CoreFoundation -framework CoreAudio -framework AudioToolbox ;;
+    Linux) set -- -lm -pthread -ldl -lX11 -lGL ;;
+    *) exit 0 ;;
+esac
+clang -D_POSIX_C_SOURCE=200809L -std=c2x -O2 -Wall -Wextra -Werror -Wno-unused-function -Ivendor/include src/verify/artwork_test.c -Lvendor/lib -lraylib "$@" -o target/check-artwork
+target/check-artwork

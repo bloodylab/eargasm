@@ -1,0 +1,26 @@
+namespace eargasm
+
+/// The row body is one drag surface. Only the two visible trailing buttons
+/// intercept a press. Release on a different row never starts that row.
+priv fn row_pointer(i: u64, id: u64, right: i32, pressed: bool, released: bool, context: bool, source: Option<u64>) -> Action {
+    if !context && pressed && right > 49 && right <= 90 { return .Like(id) }
+    track_pointer(i,id,right <= 49,pressed,released,context,source)
+}
+
+priv fn track_pointer(i: u64, id: u64, menu: bool, pressed: bool, released: bool, context: bool, source: Option<u64>) -> Action {
+    if context || (pressed && menu) { return .Menu(id) }
+    if released && (pressed || source == .Some(i)) { return .Play(i) }
+    if pressed { return .Source(i) }
+    .Idle
+}
+
+/// The grip always owns the trailing 42 points. Remove has its own button
+/// immediately before it. A click on a grip alone never changes playback.
+priv fn queue_pointer(i: u64, id: u64, right: i32, active: bool, pressed: bool, released: bool, context: bool) -> Action {
+    if context { return .Menu(id) }
+    if !pressed { return .Idle }
+    if !active && right > 42 && right <= 74 { return .Remove(i) }
+    let handle = right <= 42
+    if released { return if handle { .Idle } else { .Select(i) } }
+    .Drag(i,handle)
+}

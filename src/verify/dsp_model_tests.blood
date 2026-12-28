@@ -1,0 +1,28 @@
+namespace eargasm
+
+/// Exact quarter-dB inputs. Search the control settings in ascending order
+/// using integer arithmetic, independently of the floating-point floor.
+test "normalization model selects the greatest feasible whole dB or maximum cut" {
+    for l in 0..353 {
+        let level = l.to_i64() - 280
+        for p in 0..369 {
+            let peak = p.to_i64() - 240
+            let expected: i64 = -30
+            let feasible = false
+            for i in 0..37 {
+                let setting = i.to_i64() - 30
+                if level + 4*setting <= -72 && peak + 4*setting <= -12 {
+                    expected = setting
+                    feasible = true
+                }
+            }
+            let db = level.to_f64()/4.0
+            let top = peak.to_f64()/4.0
+            let gain = normalization_gain(db,top)
+            assert gain == expected
+            assert feasible == (level <= 48 && peak <= 108)
+            assert normalization_gain(db + 0.25,top) <= gain
+            assert normalization_gain(db,top + 0.25) <= gain
+        }
+    }
+}

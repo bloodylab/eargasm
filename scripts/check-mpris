@@ -1,0 +1,48 @@
+#!/bin/sh
+# Use a private session bus, audio sink and X display.
+set -eu
+cd "$(dirname "$0")/.."
+if [ "${1:-}" != "--isolated" ]; then
+    exec dbus-run-session -- xvfb-run -a "$0" --isolated
+fi
+EARGASM_HOME="$(mktemp -d "$PWD/target/mpris.XXXXXX")"
+export EARGASM_HOME
+export ALSA_CONFIG_PATH="$EARGASM_HOME/alsa.conf"
+printf 'pcm.!default { type null }\n' >"$ALSA_CONFIG_PATH"
+target/eargasm --volume 0 &
+pid=$!
+trap 'kill "$pid" 2>/dev/null || true' EXIT
+invoke() {
+    gdbus call --session --dest org.mpris.MediaPlayer2.eargasm --object-path /org/mpris/MediaPlayer2 --method "$@"
+}
+player=org.mpris.MediaPlayer2.Player
+read_prop() { invoke org.freedesktop.DBus.Properties.Get "$player" "$1"; }
+expect() {
+    for _ in $(seq 1 50); do
+        if read_prop "$1" | grep -q "$2"; then return 0; fi
+        sleep .1
+    done
+    read_prop "$1" >&2
+    exit 1
+}
+gdbus wait --session --timeout 15 org.mpris.MediaPlayer2.eargasm
+invoke org.freedesktop.DBus.Properties.Get org.mpris.MediaPlayer2 Identity | grep -q Eargasm
+invoke org.mpris.MediaPlayer2.Raise
+# A null PCM runs faster than real time. Hold on one recording until paused.
+target/eargasm --repeat one >/dev/null
+invoke "$player.Play"
+expect PlaybackStatus Playing
+invoke "$player.Pause"
+expect PlaybackStatus Paused
+expect Metadata Vermilion
+track=$(read_prop Metadata | cut -d "'" -f4)
+invoke "$player.SetPosition" "$track" 2000000
+expect Position 'int64 2000000'
+invoke "$player.Seek" 3000000
+expect Position 'int64 5000000'
+target/eargasm --status | grep '"position":5,'
+invoke "$player.Stop"
+expect PlaybackStatus Stopped
+invoke org.mpris.MediaPlayer2.Quit
+wait "$pid"
+trap - EXIT

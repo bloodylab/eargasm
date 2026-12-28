@@ -1,0 +1,124 @@
+namespace eargasm
+
+test "CLI player searches preserve library and playlist order and skip missing files" {
+    let l = initial()
+    l.songs[0].missing = true
+    l.lists = [Playlist { name: "Night Mix", songs: [2,0,1,2] },Playlist { name: "Night Smart", rule: "genre:ambient" }]
+    assert player_matches(l,["--play-search","--kind","playlist","night"],0) == [2,1,2,2]
+    assert player_matches(l,["--play-search","--kind","artist","originals"],0) == [1,2]
+    assert player_matches(l,["--play-search","--kind","album","First","LIGHT"],0) == [1,2]
+    assert player_matches(l,["--play-search","--kind","song","First"],0).is_empty()
+    assert player_matches(l,["--play-search","--kind","song","Static","Bloom"],0) == [1]
+    assert player_matches(l,["--play-search","ambient"],0) == [2]
+    assert player_matches(l,["--queue-next","First","Light"],0) == [1]
+    assert player_matches(l,["--play-id","1"],0).is_empty()
+    assert player_matches(l,["--queue-id","3"],0) == [2]
+    assert player_matches(l,["--play-id","0"],0).is_empty()
+    assert player_matches(l,["--play-search"," "],0).is_empty()
+}
+
+test "CLI queue edits preserve the playing occurrence and reject unsafe indices" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { lib: initial() }
+        p.lib.queue = [1,2,1,0]
+        p.lib.cursor = 2
+        assert !control(mut p,["--queue-remove","3"])
+        assert !control(mut p,["--queue-jump","0"])
+        assert !control(mut p,["--queue-move","4","5"])
+        assert control(mut p,["--queue-move","3","3"])
+        assert !p.loaded && !p.dirty
+        assert control(mut p,["--queue-move","3","1"])
+        assert p.lib.queue == [1,1,2,0] && p.lib.cursor == 0
+        assert control(mut p,["--queue-move","1","4"])
+        assert control(mut p,["--queue-remove","1"])
+        assert p.lib.queue == [2,0,1] && p.lib.cursor == 2
+        assert control(mut p,["--queue-clear"])
+        assert p.lib.queue == [1] && p.lib.cursor == 0 && p.queue_ticket == 1
+        assert !control(mut p,["--play-search","unmatched"])
+        assert p.lib.queue == [1] && !p.loaded
+    }
+}
+
+test "CLI transport settings clamp volume and keep absolute switches idempotent" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { lib: initial() }
+        assert control(mut p,["--volume-up"]) && p.lib.volume == 70
+        assert control(mut p,["--volume-up","50"]) && p.lib.volume == 100
+        assert control(mut p,["--volume-down","100"]) && p.lib.volume == 0
+        assert control(mut p,["--volume-down"]) && p.lib.volume == 0
+        assert !control(mut p,["--volume-up","101"])
+        for _ in 0..2 {
+            assert control(mut p,["--mute","on"]) && p.lib.muted
+            assert control(mut p,["--pin","on"]) && p.lib.songs[0].pinned
+            assert control(mut p,["--rate","4"]) && p.lib.songs[0].stars == 4
+        }
+        assert control(mut p,["--mute","off"]) && !p.lib.muted
+        assert control(mut p,["--rate","0"]) && p.lib.songs[0].stars == 0
+        assert !control(mut p,["--rate","6"])
+        assert control(mut p,["--speed","50"]) && p.lib.speed == 50
+        assert control(mut p,["--speed","200"]) && p.lib.speed == 200
+        assert !control(mut p,["--speed","201"]) && p.lib.speed == 200
+        assert control(mut p,["--repeat","context"]) && p.lib.mode == 1
+        assert control(mut p,["--repeat","track"]) && p.lib.mode == 2
+        assert control(mut p,["--repeat","off"]) && p.lib.mode == 0
+        p.lib.queue.clear()
+        assert !control(mut p,["--pin"])
+        assert !control(mut p,["--rate","2"])
+        assert !control(mut p,["--seek-to","1:00"])
+    }
+}
+
+test "CLI seek distinguishes signed deltas and absolute times" {
+    assert player_seek("5",10.5,true) == .Some(15.5)
+    assert player_seek("+3",10.5,true) == .Some(13.5)
+    assert player_seek("-4",10.5,true) == .Some(6.5)
+    assert player_seek("-40",10.5,true) == .Some(0.0)
+    assert player_seek("1:30",10.5,false) == .Some(90.0)
+    assert player_seek("1:30",10.5,true).is_none()
+    assert player_seek("-1",10.5,false).is_none()
+    assert player_seek("864001",10.5,true).is_none()
+}
+
+test "CLI mailbox ignores pending files and expired commands and replies with raw queries" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { lib: initial() }
+        assert !pending_message("1-42.job",41)
+        assert !pending_message("1-42.job",42 + REQUEST_NS)
+        assert pending_message("1-42.job",41 + REQUEST_NS)
+        std.sys.Fs.make_dir_all("/control")?
+        let path = "/control/1-${std.perf.now_ns()}.job"
+        std.sys.write_text("$path.tmp","[")?
+        assert !accept(mut p,"/control")
+        assert std.sys.Fs.exists("$path.tmp")?
+        std.sys.Fs.remove("$path.tmp")?
+        assert publish_message("/control/1-18446744073709551615.job","[\"--mute\"]")
+        assert publish_message(path,"[\"--track\",\"2\"]")
+        assert !accept(mut p,"/control")
+        assert !p.lib.muted && !p.dirty
+        assert !std.sys.Fs.exists(path)? && !std.sys.Fs.exists("$path.reply.tmp")?
+        assert std.sys.Fs.read_text("$path.reply")? == (cli_read(p,["--track","2"]) ?? "")
+        let next = "/control/2-${std.perf.now_ns()}.job"
+        assert publish_message(next,"[\"--volume-up\"]")
+        assert accept(mut p,"/control")
+        assert std.sys.Fs.read_text("$next.reply")? == status(p) && p.lib.volume == 70
+    }
+}
+
+test "CLI mailbox distinguishes query errors and unchanged status from mutations" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { lib: initial() }
+        std.sys.Fs.make_dir_all("/control")?
+        let bad = "/control/1-${std.perf.now_ns()}.job"
+        let state = "/control/2-${std.perf.now_ns()}.job"
+        let cancelled = "/control/3-${std.perf.now_ns()}.job"
+        assert publish_message(bad,"[\"--track\",\"0\"]")
+        assert publish_message(state,"[\"--status\"]")
+        assert publish_message(cancelled,"[\"--mute\"]")
+        std.sys.Fs.remove(cancelled)?
+        assert !accept(mut p,"/control")
+        assert !p.dirty && !p.lib.muted
+        assert std.sys.Fs.read_text("$bad.reply")?.contains("one-based")
+        assert std.sys.Fs.read_text("$state.reply")? == status(p)
+        assert !std.sys.Fs.exists("$cancelled.reply")?
+    }
+}

@@ -1,0 +1,10 @@
+.build/
+vendor/
+dist/
+.DS_Store
+/eargasm
+/eargasm.exe
+*.pdb
+target/
+.blood/
+pkg/

@@ -1,0 +1,40 @@
+namespace eargasm
+
+test "artist releases retain exact artist names with unique IDs in descending release order" {
+    let data = r#"{"results":[{"artistName":"Band","collectionName":"A","collectionId":8,"releaseDate":"2024-06-11T00:00:00Z"},{"artistName":"Other Band","collectionName":"B","collectionId":3,"releaseDate":"2026-03-20"},{"artistName":"BAND","collectionName":"C","collectionId":9,"releaseDate":"2025-02-27"},{"artistName":"Band","collectionName":"D","collectionId":9,"releaseDate":"2025-02-27"}]}"#
+    let rows = release_rows("Band",data)?
+    assert rows.len() == 2 && rows[0].title == "C" && rows[1].album == "2024-06-11"
+    assert destination_url(rows[0]) == "https://music.apple.com/album/9"
+    let p = Player { lib: initial() }
+    p.lib.followed = ["Band","Other Band"]
+    show_releases(mut p,1)
+    assert browsing_releases(p) && p.server_query == "Other Band" && p.pending.len() == 1
+    go(mut p,.Followed)
+    assert !browsing_releases(p)
+}
+
+test "the release feed is opt-in, sequential and cancels outstanding results" {
+    let p = Player { lib: initial() }
+    p.lib.followed = ["One","Two","Three","Four","Five","Six"]
+    go(mut p,.Followed)
+    assert p.pending.is_empty()
+    more_news(mut p)
+    more_news(mut p)
+    let ticket = p.news.ticket
+    assert news_page(p) && p.pending.len() == 1 && p.news.stop == 5
+    let a = release_rows("One",r#"{"results":[{"artistName":"One","collectionName":"A","collectionId":3,"releaseDate":"2024-06-11"}]}"#)?
+    let b = release_rows("Two",r#"{"results":[{"artistName":"Two","collectionName":"B","collectionId":4,"releaseDate":"2026-03-20"}]}"#)?
+    receive_news(mut p,ticket,0,.Some(move a))
+    receive_news(mut p,ticket,1,.Some(move b))
+    assert p.remote.len() == 2 && p.remote[0].title == "B" && p.pending.len() == 3
+    receive_news(mut p,ticket,1,.None)
+    assert p.news.next == 2 && p.news.failures == 0
+    for i in 2..5 { receive_news(mut p,ticket,i,.None) }
+    assert p.news.failures == 3 && p.pending.len() == 5
+    more_news(mut p)
+    assert p.news.stop == 6 && p.pending.len() == 6
+    go(mut p,.Home)
+    more_news(mut p)
+    receive_news(mut p,ticket,0,.None)
+    assert p.news.next == 0 && p.news.failures == 0 && p.remote.is_empty()
+}

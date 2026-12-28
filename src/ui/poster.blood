@@ -1,0 +1,59 @@
+namespace eargasm
+
+/// Shape the entire line in both passes. A moving clip keeps the original
+/// kerning and never splits a UTF-8 code point into a separate draw call.
+priv fn poster_text(label: str, x: i32, cy: i32, w: i32, end: u64) needs { Desk } {
+    let px = std.num.clamp(w / 9,30,78)
+    let measure = Desk.measure(label,px)
+    if measure > w * 9 / 10 {
+        px = std.num.max(18,px * (w * 9 / 10) / measure)
+    }
+    let h = px + 20
+    Desk.caption(label,-1,x,cy - h / 2,w,h,px,1,1,WHITE)
+    if end == 0 { return }
+    let full = std.num.max(1,Desk.measure(label,px))
+    let length = std.num.min(w,full * 107 / 100)
+    let measured = Desk.measure(label[0..end],px)
+    let progress = std.num.min(1.0,measured.to_f32() / full.to_f32())
+    let clip = (w - length) / 2 + (length.to_f32() * progress).to_i32()
+    Desk.clip(x,cy - h / 2,clip,h)
+    Desk.caption(label,-1,x,cy - h / 2,w,h,px,1,1,PINK)
+    Desk.unclamp()
+}
+
+priv fn stage_poster(p: Player, id: u64, x: i32, y: i32, size: i32) needs { Desk } {
+    let w = size * 3 / 2
+    let cy = y + size / 2
+    let t = p.lib.songs[id]
+    let ms = (display_time(p) * 1000.0).to_u64()
+    let side = std.num.clamp(size / 5,42,110)
+    cover(p.lib,id,x + (w - side) / 2,cy - side - 56,side)
+    if !p.plain_lyrics && line_index(p.lyrics,ms) is .Some(i) && !p.lyrics[i].text.is_empty() {
+        let line = p.lyrics[i]
+        let rise = if p.lib.motion && !p.lib.battery { (std.num.min(220,ms - line.at) * 8 / 220).to_i32() } else { 8 }
+        poster_text(line.text,x,cy + 18 - rise,w,poster_end(line,ms))
+        let next = if !line.alternate.is_empty() { line.alternate.clone() }
+            else if i + 1 < p.lyrics.len() { p.lyrics[i + 1].text.clone() } else { "" }
+        Desk.caption(next,-1,x,cy + 68,w,30,18,0,1,DIM)
+        Desk.caption("${t.title}  ·  ${t.artist}",-1,x,y + size + 27,w,30,16,1,1,WHITE)
+    } else {
+        poster_text(t.title,x,cy + 10,w,0)
+        Desk.caption(t.artist,-1,x,cy + 66,w,30,19,0,1,DIM)
+    }
+}
+
+priv fn neighbor_sleeves(p: Player, mut a: Action, x: i32, y: i32, size: i32) needs { Desk } {
+    let side = std.num.min(size / 3,x - 48)
+    if side < 56 { return }
+    for i in 0..2 {
+        if i == 0 && p.lib.cursor == 0 { continue }
+        let pos = if i == 0 { p.lib.cursor - 1 } else { p.lib.cursor + 1 }
+        if pos >= p.lib.queue.len() { continue }
+        let left = if i == 0 { x - side - 24 } else { x + size * 3 / 2 + 24 }
+        let top = y + (size - side) / 2
+        let hot = hover(left,top,side,side)
+        cover(p.lib,p.lib.queue[pos],left,top,side)
+        Desk.box(left,top,side,side,10,if hot { 0x08030833 } else { 0x08030888 })
+        if link_hit(left,top,side,side) { a = .Select(pos) }
+    }
+}

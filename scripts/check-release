@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Run in CI or locally after collecting all four native archives.
+set -euo pipefail
+cd "${1:-dist}"
+archives=(Eargasm-macos-arm64.zip Eargasm-windows-x86_64.zip Eargasm-linux-{arm64,x86_64}.tar.gz)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+for archive in "${archives[@]}"; do
+    test -s "$archive"
+    case "$archive" in
+        *.tar.gz)
+            tar -tzf "$archive" >"$work/list"
+            root=${archive%.tar.gz}
+            grep -Fxq "$root/eargasm" "$work/list"
+            grep -Fxq "$root/install" "$work/list"
+            grep -Fxq "$root/eargasm.desktop" "$work/list"
+            ;;
+        *.zip)
+            unzip -tq "$archive"
+            unzip -Z1 "$archive" >"$work/list"
+            if [[ "$archive" == *macos* ]]; then
+                root=Eargasm.app/Contents/Resources
+                grep -Fxq "Eargasm.app/Contents/MacOS/Eargasm" "$work/list"
+                grep -Fxq "$root/Eargasm.icns" "$work/list"
+            else
+                root=${archive%.zip}
+                grep -Fxq "$root/Eargasm.exe" "$work/list"
+            fi
+            ;;
+    esac
+    if grep -E '(^/|(^|/)(\.\.|\.DS_Store|\._[^/]*|__MACOSX)(/|$))' "$work/list"; then
+        echo "Unexpected archive member in $archive" >&2
+        exit 1
+    fi
+    for asset in eargasm.png liquid.fs tide.vs tide.fs record.fs progress.fs glass.fs heart.fs shimmer.fs picker.fs icons.png flags.png Twemoji-LICENSE.txt body.ttf bold.ttf rtl.ttf {0,1,2}.mp3 Artwork-LICENSE.txt; do
+        grep -Fxq "$root/assets/$asset" "$work/list" || { echo "Missing $asset in $archive" >&2; exit 1; }
+    done
+done
+if command -v sha256sum >/dev/null; then hash=(sha256sum); else hash=(shasum -a 256); fi
+"${hash[@]}" "${archives[@]}" >"$work/SHA256SUMS"
+"${hash[@]}" -c "$work/SHA256SUMS"
+cp "$work/SHA256SUMS" SHA256SUMS

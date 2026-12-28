@@ -1,0 +1,104 @@
+namespace eargasm
+
+/// Do not display a misleading total if a duration is unknown.
+priv fn queue_seconds(l: Library) -> u64 {
+    if l.cursor + 1 >= l.queue.len() { return 0 }
+    let sum: u64 = 0
+    for i in l.cursor + 1..l.queue.len() {
+        let duration = l.songs[l.queue[i]].duration
+        if duration == 0 || duration > 864000 { return 0 }
+        sum += duration
+    }
+    sum
+}
+
+priv fn stage_panel(layout: u64) -> u64 {
+    if layout == 0 { 1 } else if layout == 2 { 2 } else { 0 }
+}
+
+priv fn stage_width(width: i32) -> i32 { std.num.min(540,width * 2 / 5) }
+
+priv fn stage_tabs_left(width: i32) -> i32 { width / 2 - 150 }
+
+priv fn stage_controls(p: Player, mut a: Action) needs { Desk } {
+    let w = Desk.width()
+    let x = stage_tabs_left(w)
+    let y = header_top()
+    back_control(p,mut a,x)
+    Desk.material(x,y,300,40,20,PANEL,BUTTON)
+    let labels = ["Visuals","Lyrics","Queue"]
+    let layouts: Vec<u64> = [1,2,0]
+    for i in 0..3 {
+        let (left,width) = segment_bounds(x,300,i.to_i32(),3)
+        if segment(labels[i],-1,left,y + 3,width,34,14,p.lib.stage == layouts[i]) && p.lib.stage != layouts[i] {
+            a = .Panel(if i == 2 { 1 } else if i == 1 { 2 } else { 0 })
+        }
+    }
+    Desk.material(w - 160,y,40,40,20,PANEL,BUTTON)
+    if icon_btn(IC_TUNE,w - 150,y + 10,20,WHITE) { a = .StagePicker }
+    for i in 0..2 {
+        let left = w - 112 + i.to_i32() * 48
+        Desk.material(left,y,40,40,20,PANEL,BUTTON)
+        if icon_btn(if i == 0 { IC_STAGE } else { IC_EXPAND },left + 10,y + 10,20,WHITE) { a = if i == 0 { .Stage } else { .Full } }
+    }
+}
+
+priv fn record_bounds(w: i32, bottom: i32, solo: bool) -> (i32,i32,i32) {
+    let area = w - if solo { 0 } else { stage_width(w) + 32 }
+    let size = std.num.min(640,std.num.min(bottom - 198,(area - 56) * 5 / 8))
+    let left = (area - size * 3 / 2) / 2
+    let top = (bottom - size - 20) / 2
+    (left,top,size)
+}
+
+priv fn record_stage(p: Player, mut a: Action, bottom: i32, id: u64) needs { Desk } {
+    let w = Desk.width()
+    let solo = p.lib.stage == 1
+    let (x,y,size) = record_bounds(w,transport_top(p),solo)
+    let t = p.lib.songs[id]
+    if !draw_scene(p,id,p.lib.visualizer,x,y,size,0,0) {
+        cover(p.lib,id,x + if p.lib.visualizer == 2 { 0 } else { size / 4 },y,size)
+    }
+    particles(p,0,0,w,Desk.height())
+    let span = size * 3 / 2
+    if p.lib.visualizer == 9 || p.lib.composition == 2 {
+        stage_poster(p,id,x,y,size)
+    } else {
+        if solo && p.lib.visualizer == 2 && p.lib.composition == 0 {
+            neighbor_sleeves(p,mut a,x,y,size)
+        }
+        Desk.caption(t.title,-1,x,y + size + 22,span,34,if size < 300 { 21 } else { 26 },1,1,WHITE)
+        Desk.caption(t.artist,-1,x,y + size + 57,span,24,16,0,1,DIM)
+    }
+    if solo { return }
+    let width = stage_width(w)
+    let left = w - width - stage_inset(w)
+    if p.lib.stage == 2 {
+        lyric_lines(p,mut a,left,84,width,bottom - 108)
+        return
+    }
+    let top = queue_origin(p)
+    let count = p.lib.queue.len() - p.lib.cursor - 1
+    let label = if count == 0 { "End of queue" } else if p.upcoming == 0 { "$count up next" } else { "$count up next  ·  ${listened_text(p.upcoming * 1000)}" }
+    Desk.system_text(label,left + 16,top - 22,14,0,DIM,width - 104)
+    if p.lib.queue.len() > 1 {
+        Desk.caption("Clear",-1,left + width - 68,top - 38,50,32,14,0,-1,PINK)
+        if link_hit(left + width - 70,top - 38,62,32) { a = .Clear }
+    }
+    queue_rows(p,mut a,left,top,width,bottom - top - 20,bottom)
+}
+
+priv fn stage_inset(width: i32) -> i32 { std.num.clamp(width / 28,24,64) }
+
+priv fn queue_origin(p: Player) -> i32 {
+    queue_top() + if p.page == .Playing { 24 } else { 0 }
+}
+
+priv fn side_left(p: Player) -> i32 needs { Desk } {
+    let w = Desk.width()
+    w - side_width(p) - if p.page == .Playing { stage_inset(w) } else { CHROME_GAP }
+}
+
+priv fn queue_visible(p: Player) -> bool {
+    if p.page == .Playing { p.lib.stage == 0 } else { p.panel == 1 }
+}

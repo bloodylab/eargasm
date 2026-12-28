@@ -1,0 +1,46 @@
+namespace eargasm
+
+/// GPU material roles. Preserve the supplied opaque color in solid mode.
+priv const PANE: i32 = 1
+priv const BUTTON: i32 = 2
+priv const TINTED: i32 = 3
+priv const SELECTED: i32 = 4
+priv const SHEET: i32 = 5
+priv const PLAYER_GLASS: i32 = 6
+
+/// A group shares one lens. Only a selected or hovered segment gets a fill.
+priv fn segment(s: str, icon: i32, x: i32, y: i32, w: i32, h: i32, px: i32, active: bool) -> bool needs { Desk } {
+    let hot = hover(x,y,w,h)
+    selection(x,y,w,h,h / 2,active,hot)
+    Desk.caption(s,icon,x,y,w,h,px,if active { 1 } else { 0 },1,if active { PINK } else if hot { WHITE } else { DIM })
+    hot && Desk.click(0)
+}
+
+priv const CHROME_RADIUS: i32 = 18
+priv const CHROME_GAP: i32 = 8
+
+/// All four surfaces start here. Reserve the frame controls on Windows and Linux.
+priv fn header_top() -> i32 { if std.os.target() == .MacOs { CHROME_GAP } else { 18 } }
+priv fn header_center() -> i32 { header_top() + 20 }
+priv fn queue_top() -> i32 { header_center() + 62 }
+
+/// Three points of glass around the group, four between adjacent segments.
+/// Divide at cumulative boundaries so odd widths leave no trailing gap.
+priv fn segment_bounds(x: i32, width: i32, index: i32, count: i32) -> (i32,i32) {
+    let span = width - 2
+    let start = span * index / count
+    (x + 3 + start,span * (index + 1) / count - start - 4)
+}
+
+/// Back belongs to the leading edge of Search or the centered stage tabs.
+priv const BACK_SLOT: i32 = 40 + CHROME_GAP
+
+priv fn back_control(p: Player, mut a: Action, anchor: i32) needs { Desk } {
+    let x = anchor - BACK_SLOT
+    let y = header_top()
+    let active = p.page != .Home || !p.visits.is_empty() || p.naming
+    let hot = active && hover(x,y,40,40)
+    surface(x,y,40,40,20,PANEL,HOVER,BUTTON,hot)
+    Desk.icon(IC_BACK,x + 10,y + 10,20,if !active { MUTED } else if hot { WHITE } else { DIM })
+    if hot && Desk.click(0) { a = if p.naming { .Dismiss } else { .Back } }
+}

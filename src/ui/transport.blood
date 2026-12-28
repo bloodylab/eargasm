@@ -1,0 +1,225 @@
+namespace eargasm
+
+priv fn vocal_label(role: Vocal) -> str {
+    match role {
+        .Solo => "",
+        .First => "V1",
+        .Second => "V2",
+        .Male => "M",
+        .Female => "F",
+        .Together => "Both",
+        .Backing => "BG",
+    }
+}
+
+priv fn vocal_ink(role: Vocal) -> u32 {
+    if role == .Second || role == .Male { return 0x7ddaffff }
+    if role == .Together { return 0xffd782ff }
+    if role == .Backing { return 0xcbb2ffff }
+    PINK
+}
+
+priv fn draw_verse(line: Line, ms: u64, lit: bool, hot: bool, x: i32, row: i32, w: i32, size: i32) needs { Desk } {
+    let ink = vocal_ink(line.vocal)
+    let label = vocal_label(line.vocal)
+    let left = x + 16
+    let right = x + w - 16
+    let px = size + if lit { 3 } else { 0 }
+    if !label.is_empty() {
+        let width = Desk.measure(label,12) + 14
+        Desk.material(left,row,width,20,6,if lit { ink } else { HOVER },BUTTON)
+        title(label,left + 7,row + 2,12,if lit { PANEL } else { ink },width - 10)
+        left += width + 8
+    }
+    let small = std.num.max(13,px - 4)
+    let font = if line.vocal == .Backing { small } else { px }
+    if line.harmony || (lit && !line.words.is_empty()) {
+        let main = left
+        let back = left
+        for part in line.words {
+            let at = if part.backing { back } else { main }
+            if at >= right { continue }
+            let word = line.text[part.start..part.end].clone()
+            let active = lit && singing(part,ms)
+            let accent = if part.backing { vocal_ink(.Backing) } else { ink }
+            let color = if active { if line.vocal == .Solo && !part.backing { RED } else { WHITE } } else if lit && part.at <= ms { accent } else if hot { WHITE } else { DIM }
+            if part.backing {
+                text(word,at,row + px + 3,small,color,right - at)
+                back += Desk.measure(word,small)
+            } else {
+                title(word,at,row - if active { 4 } else { 0 },font,color,right - at)
+                main += Desk.measure(word,font)
+            }
+        }
+    } else {
+        title(line.text,left,row,font,if lit { ink } else if hot { WHITE } else { DIM },right - left)
+    }
+    if !line.alternate.is_empty() {
+        let below = row + px + 5 + if line.harmony { small + 3 } else { 0 }
+        text(line.alternate,left,below,13,DIM,right - left)
+    }
+}
+
+/// The queue, lyric rail, transport and full-window stages share one clock.
+priv fn lyric_lines(p: Player, mut a: Action, x: i32, y: i32, w: i32, h: i32) needs { Desk } {
+    if p.lyrics.is_empty() {
+        if !p.lyric_request.is_empty() && current(p.lib) is .Some(track) && p.lyric_request == lyric_key(p.lib.songs[track]) {
+            lyric_skeleton(x,y,w,h)
+            return
+        }
+        title("No lyrics yet",x + 16,y + 44,18,WHITE,w - 32)
+        text("Place a matching .lrc file",x + 16,y + 79,15,DIM,w - 32)
+        text("beside the audio file.",x + 16,y + 101,15,DIM,w - 32)
+        if current(p.lib) is .Some(id) && (!p.lib.demos || id >= 3) && h >= 212 {
+            if button("Find on LRCLIB",IC_SEARCH,x + 16,y + 138,std.num.min(190,w - 32),false) { a = .FindLyrics }
+            text("Sends title and artist",x + 16,y + 183,13,DIM,w - 32)
+        }
+        return
+    }
+    if p.plain_lyrics {
+        text("Plain lyrics  ·  LRCLIB",x + 16,y + 4,14,DIM,w - 32)
+        Desk.clip(x,y + 34,w,h - 34)
+        defer Desk.unclamp()
+        let start = (p.lyric_scroll / 44).to_u64()
+        let end = std.num.min(p.lyrics.len(),start + (h / 44 + 2).to_u64())
+        for i in start..end {
+            let row = y + 38 + i.to_i32() * 44 - p.lyric_scroll
+            let hot = hover(x,row,w,44) && hover(x,y + 34,w,h - 34)
+            let selected = p.marked is .Some(anchor) && i >= std.num.min(anchor,p.mark_end) && i <= std.num.max(anchor,p.mark_end)
+            let line = p.lyrics[i]
+            title(line.text,x + 16,row,if w > 450 { 20 } else { 15 },if hot || selected { PINK } else { WHITE },w - 32)
+            if !line.alternate.is_empty() { text(line.alternate,x + 16,row + 24,13,DIM,w - 32) }
+            if hot && Desk.click(0) { a = .Copy(i) }
+        }
+        return
+    }
+    let ms = (p.elapsed * 1000.0).to_u64()
+    let active = line_index(p.lyrics,ms)
+    let center = active ?? 0
+    let start = if center > 5 { center - 5 } else { 0 }
+    let end = std.num.min(p.lyrics.len(), center + 12)
+    let step: i32 = if w > 450 { 60 } else { 48 }
+    let extra: i32 = if w > 450 { 26 } else { 18 }
+    let shift: i32 = 0
+    for i in start..center {
+        if p.lyrics[i].harmony { shift -= extra }
+    }
+    Desk.clip(x,y,w,h)
+    defer Desk.unclamp()
+    for i in start..end {
+        let row = y + h / 3 + (i.to_i32() - center.to_i32()) * step + shift
+        let height = step + if p.lyrics[i].harmony { extra } else { 0 }
+        shift += height - step
+        if p.lib.motion && active.is_some() {
+            let f = std.num.min(1.0,(ms - p.lyrics[center].at).to_f32() / 270.0)
+            let distance = step + if center > 0 && p.lyrics[center - 1].harmony { extra } else { 0 }
+            row += (distance.to_f32() * (1.0 - f) * (1.0 - f)).to_i32()
+        }
+        let lit = active.is_some() && p.lyrics[i].at == p.lyrics[center].at
+        let hot = hover(x,row,w,height) && hover(x,y,w,h)
+        let size: i32 = if w > 450 { 24 } else { 15 }
+        let line = p.lyrics[i]
+        if p.marked is .Some(anchor) && i >= std.num.min(anchor,p.mark_end) && i <= std.num.max(anchor,p.mark_end) {
+            Desk.box(x + 6,row - 5,w - 12,height - 1,7,0xff405732)
+        }
+        draw_verse(line,ms,lit,hot,x,row,w,size)
+        if hot && Desk.click(0) { a = if Desk.held(340) || Desk.held(344) { .Copy(i) } else { .Seek(p.lyrics[i].at.to_f32() / 1000.0) } }
+    }
+}
+
+priv fn sidebar(p: Player, mut a: Action, bottom: i32) needs { Desk } {
+    let w = side_width(p)
+    if w == 0 { return }
+    let x = Desk.width() - w - CHROME_GAP
+    Desk.material(x,header_top(),w,bottom - header_top() - CHROME_GAP,CHROME_RADIUS,PANEL,PANE)
+    Desk.system_text(if p.panel == 1 { "Queue" } else { "Lyrics" },x + 18,header_center(),22,1,WHITE,w - 84)
+    if close_button(x + w,header_top(),20) { a = .Panel(0) }
+    if p.panel == 2 {
+        lyric_lines(p,mut a,x,76,w,bottom - 100)
+        return
+    }
+    let top = queue_top()
+    let height = bottom - top - 20
+    if p.source is .Some(src) && src < p.visible.len() && hover(x,top,w,height) {
+        let pos = std.num.min(p.lib.queue.len(),((Desk.y() - top + p.side_scroll) / 64).to_u64())
+        Desk.box(x + 10,top + pos.to_i32() * 64 - p.side_scroll,w - 20,3,1,RED)
+        if Desk.up(0) { a = .Insert(p.visible[src],pos) }
+    }
+    let n = p.lib.queue.len()
+    let count = if n > 0 { n - p.lib.cursor - 1 } else { 0 }
+    Desk.system_text("$count up next",x + 18,top - 30,14,0,DIM,w - 90)
+    if n > 1 {
+        Desk.caption("Clear",-1,x + w - 68,top - 45,50,30,14,0,-1,PINK)
+        if link_hit(x + w - 70,top - 45,62,30) { a = .Clear }
+    }
+    Desk.box(x + 16,top - 9,w - 32,1,0,LINE)
+    queue_rows(p,mut a,x,top,w,height,bottom)
+}
+
+priv fn slider(x: i32, y: i32, w: i32, ratio: f32) -> Option<f32> needs { Desk } {
+    if w < 1 { return .None }
+    let filled = (std.num.clamp(ratio,0.0,1.0) * w.to_f32()).to_i32()
+    Desk.box(x,y,w,5,3,0x493940ff)
+    Desk.box(x,y,filled,5,3,RED)
+    let hot = hover(x - 3,y - 10,w + 6,24)
+    Desk.slider_handle(x,y,w,filled,hot,WHITE)
+    if hot && Desk.down(0) { return .Some(std.num.clamp((Desk.x() - x).to_f32() / w.to_f32(),0.0,1.0)) }
+    .None
+}
+
+
+priv fn stage(p: Player, mut a: Action, bottom: i32) needs { Desk } {
+    let w = Desk.width()
+    let id = current(p.lib) ?? p.lib.songs.len()
+    if p.lib.stage <= 2 && id < p.lib.songs.len() {
+        record_stage(p,mut a,bottom,id)
+        return
+    }
+    let phase = time_phase(p)
+    let video = p.lib.stage == 5 && !p.video_file.is_empty() &&
+        Desk.video(p.video_file,p.elapsed,p.lib.speed.to_f32()/100.0,if p.playing { 1 } else { 0 },w,bottom) == 1
+    if !video {
+        Desk.art(0,0,w,Desk.height(),background(p),phase,p.peak,0.0)
+        Desk.box(0,0,w,Desk.height(),0,backdrop_wash(p.lib.strength,false,false,p.lib.stage != 6))
+        particles(p,0,0,w,Desk.height())
+    }
+    if video { return }
+    if id >= p.lib.songs.len() {
+        Desk.caption("No track selected",-1,0,bottom / 2 - 20,w,40,22,1,1,WHITE)
+        return
+    }
+    let t = p.lib.songs[id]
+    let x = w / 13
+    if p.lib.stage == 5 {
+        if !p.video_file.is_empty() && Desk.now() < p.video_deadline {
+            Desk.shimmer(x,94,w - x * 2,6,3)
+            return
+        }
+        let reason = if p.video_file.is_empty() { "Place a matching MP4 or WebM beside the audio file" } else { "Video unavailable  ·  Check the file and libmpv 2" }
+        text(reason,x,94,15,WHITE,w - x * 2)
+    }
+    if p.lib.stage == 4 && !p.lib.queue.is_empty() {
+        let side = std.num.min(w / 4,(bottom - 268))
+        for i in 0..3 {
+            let at = (p.lib.cursor + p.lib.queue.len() + i - 1) % p.lib.queue.len()
+            let left = w / 2 - side / 2 + (i.to_i32() - 1) * (side + 22)
+            let top = (bottom - side - 116) / 2
+            cover(p.lib,p.lib.queue[at],left,top,side)
+            if i != 1 { Desk.box(left,top,side,side,13,0x08030877) }
+            if link_hit(left,top,side,side) { a = .Select(at) }
+        }
+    }
+    if p.lib.stage == 3 {
+        for i in 0..96 {
+            let frac = i.to_f32() / 96.0
+            let wave = 0.65 + 0.35 * std.f32.sin(phase * 3.0 + frac * 36.0)
+            let h = (wave * (18.0 + p.peak * 210.0) * std.f32.sin(3.14 * frac)).to_i32()
+            let step = (w - x * 2) / 96
+            Desk.box(x + i.to_i32() * step,bottom / 2 - h / 2,step - 3,h,4,RED)
+        }
+    }
+    let y = if p.lib.stage != 6 { bottom - 165 } else { bottom / 2 - 60 }
+    title("NOW PLAYING",x,y,13,PINK,200)
+    title(t.title,x,y + 29,52,WHITE,w / 2 - x - 12)
+    text("${t.artist}  •  ${t.album}",x,y + 108,20,WHITE,w / 2 - x)
+}

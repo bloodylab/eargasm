@@ -1,0 +1,94 @@
+namespace eargasm
+
+priv fn market_ok(code: str) -> bool {
+    if code.len() != 2 { return false }
+    for i in 0..2 {
+        if code.byte(i) < 97 || code.byte(i) > 122 { return false }
+    }
+    true
+}
+
+priv fn catalog_rows(provider: Server, data: str) -> Vec<Remote> fails { std.json.Bad } {
+    let root = std.json.Cursor.new(data)
+    let items = if provider == .Chart { root.field("feed")?.field("results")? }
+        else if provider == .Cider { root.field("data")?.field("results")?.field("library-songs")?.field("data")? }
+        else { root.field("results")? }
+    let out: Vec<Remote> = []
+    while out.len() < 100 {
+        let .Some(item) = items.next_elem()? else { break }
+        let attrs = if provider == .Cider { item.field("attributes")? } else { item }
+        let artist = attrs.str_or("artistName","")?
+        let album = attrs.str_or(if provider == .Cider { "albumName" } else { "collectionName" },"")?
+        let name = if provider == .Artist { artist.clone() } else if provider == .Album { album.clone() }
+            else { attrs.str_or(if provider == .Chart || provider == .Cider { "name" } else { "trackName" },"")? }
+        let id = if provider == .Chart || provider == .Cider { item.field("id")?.as_str()? }
+            else if provider == .Podcast { "${item.field("collectionId")?.as_u64()?}" }
+            else { name.clone() }
+        if name.is_empty() || id.is_empty() || id.len() > 256 { continue }
+        out.push(Remote { server: provider,id: move id,title: move name,artist: move artist,album: move album })
+    }
+    out
+}
+
+priv fn catalog(provider: Server, query: str, market: str) -> Option<Vec<Remote>> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    if !market_ok(market) { return .None }
+    let term = encode_part(query)
+    if provider == .Cider {
+        let path = "/v1/me/library/search?term=$term&types=library-songs&limit=25"
+        let result = cider("amapi/run-v3","{\"path\":${std.json.encode(path)}}") ?? return .None
+        return .Some(catalog_rows(provider,result) ?? return .None)
+    }
+    if provider == .Releases { return releases(query,market) }
+    if provider == .Episode { return episodes(query,market) }
+    if provider != .Chart && provider != .Podcast { return music_search(provider,query) }
+    let kind = "podcast"
+    let url = if provider == .Chart { "https://rss.marketingtools.apple.com/api/v2/$market/music/most-played/50/songs.json" }
+        else { "https://itunes.apple.com/search?term=$term&country=$market&entity=$kind&limit=50" }
+    let cmd = std.sys.argv_command(["curl","--disable","--proto","=https","-fsS","--max-filesize","2097152","--max-time","12",url.clone()])
+    cmd.timeout_ns = 14000000000
+    cmd.stdout = .Capture
+    let reply = service_reply(routed(move cmd,"")) ?? return .None
+    .Some(catalog_rows(provider,reply) ?? return .None)
+}
+
+/// Only contact an explicitly configured local Cider instance.
+priv fn cider(route: str, body: str) -> Option<str> needs { std.sys.Process, std.sys.Env } {
+    let record = active_account(3) ?? return .None
+    let port = std.num.parse_u64(record.address) ?? return .None
+    if port < 1 || port > 65535 { return .None }
+    let args: Vec<str> = ["curl","--disable","--noproxy","*","-fsS","--max-time","6","--max-filesize","2097152","-H","Content-Type: application/json","--data-raw",body.clone()]
+    if !record.secret.is_empty() {
+        for v in ["--variable","%EARGASM_CIDER_TOKEN","--expand-header","apptoken: {{EARGASM_CIDER_TOKEN}}"] { args.push(v.clone()) }
+    }
+    args.push("http://127.0.0.1:$port/api/v1/$route")
+    let cmd = std.sys.argv_command(args)
+    account_environment(mut cmd,3,record.secret)
+    cmd.stdout = .Capture
+    cmd.timeout_ns = 8000000000
+    let reply = service_reply(move cmd) ?? return .None
+    .Some(reply)
+}
+
+priv fn destination_url(t: Remote) -> str {
+    if t.server == .Catalog || t.server == .Video {
+        return "https://music.youtube.com/watch?v=${encode_part(t.id)}"
+    }
+    if t.server == .Artist || t.server == .Album || t.server == .Playlist {
+        return "https://music.youtube.com/browse/${encode_part(t.id)}"
+    }
+    if t.server == .Releases {
+        let id = std.num.parse_u64(t.id) ?? return ""
+        if id == 0 { return "" }
+        return "https://music.apple.com/album/$id"
+    }
+    if t.server == .Episode {
+        let id = std.num.parse_u64(t.id) ?? return ""
+        if id == 0 || t.show_id == 0 { return "" }
+        return "https://podcasts.apple.com/podcast/id${t.show_id}?i=$id"
+    }
+    if t.server == .Podcast {
+        let id = std.num.parse_u64(t.id) ?? return ""
+        return "https://podcasts.apple.com/podcast/id$id"
+    }
+    "https://music.youtube.com/search?q=${encode_part("${t.artist} ${t.title}")}"
+}

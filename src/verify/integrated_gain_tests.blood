@@ -1,0 +1,40 @@
+namespace eargasm
+
+test "integrated loudness bounds gain and rejects missing or silent measurements" {
+    let header = "Integrated loudness:\n"
+    assert loudness_summary("${header}  I: -15.1 LUFS\r\n  Peak: -4.1 dBFS\r\n") == .Some(-3)
+    assert loudness_summary("${header}I: -32.0 LUFS\nPeak: -12.0 dBFS") == .Some(6)
+    assert loudness_summary("${header}I: -32.0 LUFS\nPeak: -0.2 dBFS") == .Some(-3)
+    assert loudness_summary("${header}I: 14.0 LUFS\nPeak: 10.0 dBFS") == .Some(-30)
+    assert loudness_summary("${header}I: -70.0 LUFS\nPeak: -inf dBFS").is_none()
+    assert loudness_summary("${header}I: -70.0 LUFS\nPeak: -5.0 dBFS").is_none()
+    assert loudness_summary("${header}I: -12.0 LUFS").is_none()
+    assert loudness_summary("${header}I: invalid LUFS\nPeak: -1.0 dBFS").is_none()
+}
+
+@tag("device")
+test "integrated loudness hears a sustained tone between silent rhythm windows" {
+    provide { std.sys.Host } {
+        let path = "target/loudness ${std.sys.Process.pid()}-${std.perf.now_ns()}.wav"
+        let cmd = std.sys.argv_command([media_tool("ffmpeg"),"-nostdin","-v","error","-f","lavfi",
+            "-i","sine=frequency=1000:duration=6","-af","volume=4,adelay=12000,apad=pad_dur=12",path.clone()])
+        defer { std.sys.Fs.remove(path) ?? () }
+        let _ = std.sys.Process.run(cmd)?
+        let a = analyze_local(path,true)
+        assert a.ready && a.start_energy == 0 && a.end_energy == 0
+        assert a.gain_db >= -10 && a.gain_db <= -8
+    }
+}
+
+test "a zero dB tag skips loudness scans but still permits rhythm analysis" {
+    let p = Player { lib: initial() }
+    p.lib.songs[0].gain_tag = true
+    p.lib.songs[0].gain_db = 0
+    p.lib.beats = false
+    p.lib.adaptive = false
+    request_analysis(mut p,0)
+    assert p.pending.is_empty() && p.analysis.is_empty()
+    p.lib.beats = true
+    request_analysis(mut p,0)
+    assert p.pending[0] is .Analyze(0,_,_,false)
+}

@@ -1,0 +1,49 @@
+namespace eargasm
+
+test "playhead moves every display frame between block updates at each playback speed" {
+    for hz in [30u64,60,90,120,144,240] {
+        for speed in [50u64,100,150,200] {
+            let rate = speed.to_f64() / 100.0
+            let clock = Playhead {}
+            let last: f32 = 0.0
+            for i in 0..=hz * 2 {
+                let now = i.to_f64() / hz.to_f64()
+                let sample = 50.0 + (i * 30 / hz).to_f64() / 30.0 * rate
+                let next = follow_playhead(clock,sample,now,speed)
+                let head = played_width(next.at,240.0,336)
+                if i > 0 {
+                    let step = (next.at - clock.at) * hz.to_f64() / rate
+                    assert step >= 0.919 && step <= 1.081
+                    assert head > last
+                }
+                assert next.at >= sample - 0.04 * rate && next.at <= sample + 0.04 * rate
+                clock = next
+                last = head
+            }
+        }
+    }
+}
+
+test "playhead bounds prediction on stall and resynchronizes after discontinuities" {
+    let c = follow_playhead(Playhead {},5.0,1.0,100)
+    for i in 1..=120 {
+        let next = follow_playhead(c,5.0,1.0 + i.to_f64() / 120.0,100)
+        assert next.at >= c.at && next.at <= 5.04
+        c = next
+    }
+    assert c.at == 5.04
+    assert follow_playhead(c,2.0,2.01,100).at == 2.0
+    assert follow_playhead(c,50.0,2.01,100).at == 50.0
+    assert follow_playhead(c,5.0,20.0,100).at == 5.0
+    let p = Player { lib:initial(),playhead:c,elapsed:5.0,loaded:true,playing:true }
+    assert display_time(p) == c.at
+    p.playing = false
+    assert display_time(p) == 5.0
+    p.playing = true
+    p.loaded = false
+    assert display_time(p) == 5.0
+    assert played_width(1.0,0.0,336) == 0.0
+    assert played_width(-1.0,180.0,336) == 0.0
+    assert played_width(180.05,180.0,336) == 336.0
+    assert played_width(9000.01,18000.0,336) > played_width(9000.0,18000.0,336)
+}

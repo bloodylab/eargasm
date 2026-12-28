@@ -1,0 +1,139 @@
+namespace eargasm
+
+// Album tracks sometimes omit their artist column. A playlist owner is not
+// an artist credit, so trust only a link explicitly identifying an artist.
+priv fn album_credit(root: std.json.Cursor) -> str {
+    let tabs = root.field("tabs") ?? return ""
+    let .Some(first) = tabs.next_elem() ?? return "" else { return "" }
+    let tab = first.field("tabRenderer") ?? return ""
+    let body = tab.field("content") ?? return ""
+    let section = body.field("sectionListRenderer") ?? return ""
+    let items = section.field("contents") ?? return ""
+    let .Some(head) = items.next_elem() ?? return "" else { return "" }
+    let header = head.field("musicResponsiveHeaderRenderer") ?? return ""
+    let credit = header.field("straplineTextOne") ?? return ""
+    let runs = credit.field("runs") ?? return ""
+    let .Some(run) = runs.next_elem() ?? return "" else { return "" }
+    let endpoint = run.field("navigationEndpoint") ?? return ""
+    let browse = endpoint.field("browseEndpoint") ?? return ""
+    let config = browse.field("browseEndpointContextSupportedConfigs") ?? return ""
+    let music = config.field("browseEndpointContextMusicConfig") ?? return ""
+    if (music.str_or("pageType","") ?? "") != "MUSIC_PAGE_TYPE_ARTIST" { return "" }
+    label_runs(credit,0)
+}
+
+// Credits may be split across runs. Keep their punctuation, stopping at
+// the separator before the album or duration in a combined metadata field.
+priv fn label_runs(label: std.json.Cursor, part: u64) -> str {
+    let runs = label.field("runs") ?? return ""
+    let current: u64 = 0
+    let value = ""
+    loop {
+        let .Some(run) = runs.next_elem() ?? return "" else { break }
+        let piece = run.str_or("text","") ?? return ""
+        if piece.trim() == "•" || piece.trim() == "·" {
+            if current == part { break }
+            current += 1
+        } else if current == part { value.push(piece) }
+    }
+    value
+}
+
+priv fn column_label(col: std.json.Cursor, part: u64) -> str {
+    let renderer = col.field("musicResponsiveListItemFlexColumnRenderer") ?? return ""
+    let label = renderer.field("text") ?? return ""
+    label_runs(label,part)
+}
+
+/// Keep the continuation separate from playable rows. A collection can
+/// intentionally repeat the same song, so deduplicate tokens, never IDs.
+priv struct TrackPage {
+    rows: Vec<Remote> = []
+    next: str = ""
+    credit: str = ""
+}
+
+priv fn catalog_tracks(data: str) -> TrackPage fails { std.json.Bad } {
+    let contents = std.json.Cursor.new(data).field("contents")?
+    if contents.get_field("twoColumnBrowseResultsRenderer")? is .Some(root) {
+        return track_shelf(root.field("secondaryContents")?,album_credit(root))?
+    }
+    let tabs = contents.field("singleColumnBrowseResultsRenderer")?.field("tabs")?
+    let .Some(tab) = tabs.next_elem()? else { return TrackPage {} }
+    track_shelf(tab.field("tabRenderer")?.field("content")?,"")?
+}
+
+priv fn track_shelf(body: std.json.Cursor, credit: str) -> TrackPage fails { std.json.Bad } {
+    let sections = body.field("sectionListRenderer")?.field("contents")?
+    loop {
+        let .Some(section) = sections.next_elem()? else { break }
+        let album = section.get_field("musicShelfRenderer")?
+        let shelf = if album is .Some(songs) { songs }
+            else { section.field("musicPlaylistShelfRenderer") ?? continue }
+        let tracks = shelf.field("contents") ?? continue
+        let page = if album.is_some() { track_items(move tracks,credit)? } else { track_items(move tracks,"")? }
+        if !page.rows.is_empty() {
+            if page.next.is_empty() { page.next = shelf_token(shelf) }
+            return page
+        }
+    }
+    TrackPage {}
+}
+
+priv fn shelf_token(shelf: std.json.Cursor) -> str {
+    let list = shelf.field("continuations") ?? return ""
+    let .Some(first) = list.next_elem() ?? return "" else { return "" }
+    let data = first.field("nextContinuationData") ?? return ""
+    bounded_token(data.str_or("continuation","") ?? "")
+}
+
+priv fn bounded_token(token: str) -> str {
+    if token.len() > 4096 { return "" }
+    for c in token.chars() { if c < 33 || c > 126 { return "" } }
+    token.clone()
+}
+
+priv fn track_continuation(data: str, credit: str) -> TrackPage fails { std.json.Bad } {
+    let root = std.json.Cursor.new(data)
+    if root.get_field("continuationContents")? is .Some(contents) {
+        let shelf = if contents.get_field("musicShelfContinuation")? is .Some(songs) { songs }
+            else { contents.field("musicPlaylistShelfContinuation")? }
+        let page = track_items(shelf.field("contents")?,credit)?
+        if page.next.is_empty() { page.next = shelf_token(shelf) }
+        return page
+    }
+    let actions = root.field("onResponseReceivedActions")?
+    loop {
+        let .Some(item) = actions.next_elem()? else { break }
+        let action = item.field("appendContinuationItemsAction") ?? continue
+        return track_items(action.field("continuationItems")?,credit)?
+    }
+    TrackPage {}
+}
+
+priv fn track_items(move tracks: std.json.Cursor, credit: str) -> TrackPage fails { std.json.Bad } {
+    let rows: Vec<Remote> = []
+    let next = ""
+    loop {
+        let .Some(item) = tracks.next_elem()? else { break }
+        if item.get_field("continuationItemRenderer")? is .Some(more) {
+            let endpoint = more.field("continuationEndpoint") ?? continue
+            let command = endpoint.field("continuationCommand") ?? continue
+            next = bounded_token(command.str_or("token","") ?? "")
+            continue
+        }
+        if rows.len() >= 500 { next = ""; break }
+        let row = item.field("musicResponsiveListItemRenderer") ?? continue
+        let info = row.field("playlistItemData") ?? continue
+        let id = info.str_or("videoId","") ?? continue
+        if id.is_empty() || id.len() > 200 || id == "." || id == ".." { continue }
+        let columns = row.field("flexColumns") ?? continue
+        let .Some(first) = columns.next_elem() ?? continue else { continue }
+        let name = column_label(first,0)
+        if name.trim().is_empty() { continue }
+        let artist = if columns.next_elem()? is .Some(second) { column_label(second,0) } else { "" }
+        if artist.trim().is_empty() { artist = credit.clone() }
+        rows.push(Remote { server: .Catalog, id: move id, title: move name, artist: move artist, album: "" })
+    }
+    TrackPage { rows: move rows, next: move next, credit: credit.clone() }
+}

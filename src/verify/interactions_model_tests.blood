@@ -1,0 +1,92 @@
+namespace eargasm
+
+// Use different occurrence and song IDs so the action payload is observable.
+// Exercise every horizontal point at minimum library width with a panel open.
+test "interaction model routes track presses and releases including stale sources" {
+    let sources: Vec<Option<u64>> = [.None,.Some(2),.Some(3)]
+    for x in 0..474 {
+        let right = 474 - x.to_i32()
+        for source in sources {
+            for pressed in [false,true] {
+                for released in [false,true] {
+                    let menu = row_pointer(3,19,right,pressed,released,true,source)
+                    assert menu is .Menu(19)
+                    let action = row_pointer(3,19,right,pressed,released,false,source)
+                    if pressed && x >= 425 {
+                        assert action is .Menu(19)
+                    } else if pressed && x >= 384 {
+                        assert action is .Like(19)
+                    } else if pressed && !released {
+                        assert action is .Source(3)
+                    } else if released && (pressed || source == .Some(3)) {
+                        assert action is .Play(3)
+                    } else {
+                        assert action is .Idle
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "interaction model preserves queue occurrence identity across every pointer state" {
+    for width in [236i32,280,336,540] {
+        for x in 6..(width - 6).to_u64() {
+            let right = width - x.to_i32()
+            for active in [false,true] {
+                for pressed in [false,true] {
+                    for released in [false,true] {
+                        assert queue_pointer(3,19,right,active,pressed,released,true) is .Menu(19)
+                        let action = queue_pointer(3,19,right,active,pressed,released,false)
+                        if !pressed { assert action is .Idle }
+                        else if x.to_i32() >= width - 42 {
+                            if released { assert action is .Idle }
+                            else { assert action is .Drag(3,true) }
+                        } else if x.to_i32() >= width - 74 && !active { assert action is .Remove(3) }
+                        else if released { assert action is .Select(3) }
+                        else { assert action is .Drag(3,false) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "queue grip preview equals the committed order, including duplicates and scrolled gaps" {
+    provide { Desk, std.sys.MemFs } {
+        for from in 0..8 {
+            for to in 0..8 {
+                for current_at in 0..8 {
+                    let p = Player { lib:initial(),side_scroll:15,playing:true }
+                    p.lib.queue = [0,2,1,1,2,0,1,2]
+                    p.lib.cursor = current_at
+                    let before = p.lib.queue.clone()
+                    begin_queue_drag(mut p,from,true,queue_top() + from.to_i32() * 64 + 14,0.0)
+                    assert p.drag_offset == 29 && !p.dirty
+                    assert queue_release(p,from.to_i32() * 64 + 14,true) is .Idle
+                    p.drag_moved = true
+                    let y = to.to_i32() * 64 + 48
+                    assert queue_release(p,y,false) is .Idle
+                    let action = queue_release(p,y,true)
+                    if from == to { assert action is .Idle }
+                    else { assert action is .Drop(dest) && dest == to }
+                    dispatch(mut p,action)
+                    assert p.playing && p.lib.cursor == relocate(current_at,from,to)
+                    for slot in 0..8 { assert p.lib.queue[slot] == before[relocate(slot,to,from)] }
+                }
+            }
+        }
+    }
+}
+
+test "queue body click selects and grip drags can reach the last slot without selecting" {
+    let p = Player { lib:initial() }
+    begin_queue_drag(mut p,1,false,queue_top() + 96,0.0)
+    assert queue_release(p,96,true) is .Select(1)
+    begin_queue_drag(mut p,1,true,queue_top() + 96,0.0)
+    assert queue_release(p,96,true) is .Idle
+    p.drag_moved = true
+    assert queue_release(p,400,true) is .Drop(2)
+    p.lib.queue.clear()
+    assert queue_release(p,400,true) is .Idle
+}

@@ -1,0 +1,53 @@
+namespace eargasm
+
+/// Queue positions are distinct from library IDs. Duplicates are allowed.
+priv fn current(l: Library) -> Option<u64> { l.queue.get_cloned(l.cursor) }
+
+// None denotes a stopped transport. Explicit skips ignore repeat-one.
+priv fn advance(n: u64, pos: u64, mode: u64, automatic: bool, back: bool) -> Option<u64> {
+    if pos >= n { return .None }
+    if automatic && mode == 2 { return .Some(pos) }
+    if back {
+        if pos > 0 { return .Some(pos - 1) }
+        return .Some(if mode == 1 { n - 1 } else { 0 })
+    }
+    if pos + 1 < n { return .Some(pos + 1) }
+    if mode == 1 { return .Some(0) }
+    .None
+}
+
+priv fn destination(l: Library, automatic: bool, back: bool, entropy: u64) -> Option<u64> {
+    let n = l.queue.len()
+    let pos = l.cursor
+    if n == 0 { return .None }
+    if l.shuffle && !back && n > 1 && !(automatic && l.mode == 2) {
+        pos = (pos + entropy % (n - 1)) % n
+        for _ in 0..n {
+            pos = (pos + 1) % n
+            let song = l.songs[l.queue[pos]]
+            if pos != l.cursor && !song.blocked && !song.missing { return .Some(pos) }
+        }
+        return .None
+    }
+    for _ in 0..n {
+        let .Some(next) = advance(n, pos, l.mode, automatic, back) else { return .None }
+        let song = l.songs[l.queue[next]]
+        if !song.missing && (!automatic || !song.blocked) { return .Some(next) }
+        pos = next
+    }
+    .None
+}
+
+priv fn relocate(pos: u64, src: u64, dst: u64) -> u64 {
+    if pos == src { return dst }
+    if src < pos && pos <= dst { return pos - 1 }
+    if dst <= pos && pos < src { return pos + 1 }
+    pos
+}
+
+priv fn reorder(mut l: Library, src: u64, dst: u64) {
+    if src >= l.queue.len() || dst >= l.queue.len() { return }
+    let id = l.queue.remove(src) ?? return
+    l.queue.insert(dst, id) ?? return
+    l.cursor = relocate(l.cursor, src, dst)
+}

@@ -1,0 +1,82 @@
+namespace eargasm
+
+/// Preserve the parent rows, including their original order and scroll
+/// position, until Back or a new search. No second request is needed.
+priv struct CatalogParent {
+    next: str = ""
+    credit: str = ""
+    seen: Vec<str> = []
+    rows: Vec<Remote> = []
+    selected: u64 = 0
+    term: str = ""
+    scroll: i32 = 0
+}
+
+priv fn has_tracks(source: Server) -> bool {
+    source == .Album || source == .Playlist || source == .Artist
+}
+
+priv fn in_tracks(p: Player) -> bool {
+    p.page == .Search && p.provider == .TrackList && p.parent.selected < p.parent.rows.len()
+}
+
+priv fn open_tracks(mut p: Player, i: u64) {
+    if p.page != .Search || !has_tracks(p.provider) || i >= p.remote.len() || p.remote[i].server != p.provider { return }
+    let id = p.remote[i].id.clone()
+    if id.is_empty() || id.len() > 200 { return }
+    p.parent = CatalogParent { selected: i, term: p.server_query.clone(), scroll: p.scroll }
+    std.mem.swap(mut p.parent.rows,mut p.remote)
+    lookup(mut p,.TrackList,id,0)
+}
+
+priv fn parent_results(mut p: Player) {
+    if !in_tracks(p) { return }
+    p.provider = p.parent.rows[p.parent.selected].server
+    p.scroll = p.parent.scroll
+    p.server_query = p.parent.term.clone()
+    std.mem.swap(mut p.parent.rows,mut p.remote)
+    reset_lookup(mut p)
+    p.lookup.state = .Ready
+}
+
+priv fn playable_match(p: Player, i: u64) -> Option<u64> {
+    let id = p.local_hits.lookup(i) ?? return .None
+    if id >= p.lib.songs.len() || p.lib.songs[id].missing || p.lib.songs[id].blocked { return .None }
+    .Some(id)
+}
+
+priv fn can_play_matches(p: Player) -> bool {
+    if !remote_view(p) || (p.provider != .TrackList && p.provider != .Chart && p.provider != .Catalog) { return false }
+    for i in p.local_hits.keys_view() {
+        if i < p.remote.len() && playable_match(p,i).is_some() { return true }
+    }
+    false
+}
+
+priv fn matched_queue(p: Player) -> Vec<u64> {
+    let ids: Vec<u64> = []
+    if !can_play_matches(p) { return ids }
+    for i in 0..p.remote.len() {
+        if playable_match(p,i) is .Some(id) { ids.push(id) }
+    }
+    ids
+}
+
+/// Only the pending request owns the cursor. Keep the last good page and
+/// scroll position on a timeout, and permit an explicit retry of that token.
+priv fn receive_tracks(mut p: Player, ticket: u64, move reply: Option<TrackPage>) {
+    if !in_tracks(p) || p.lookup.ticket != ticket || p.lookup.state != .Pending { return }
+    let .Some(page) = move reply else {
+        p.lookup.state = .Unavailable
+        return
+    }
+    if !p.parent.next.is_empty() { p.parent.seen.push(p.parent.next.clone()) }
+    p.parent.next = ""
+    if !page.rows.is_empty() && p.parent.seen.len() < 49 && !p.parent.seen.contains(page.next) {
+        p.parent.next = page.next.clone()
+    }
+    p.parent.credit = page.credit.clone()
+    for row in move page.rows { p.remote.push(move row) }
+    p.local_hits = local_matches(p.lib,p.remote)
+    p.lookup.state = if p.remote.is_empty() { .Empty } else { .Ready }
+}

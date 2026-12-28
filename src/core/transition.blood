@@ -1,0 +1,50 @@
+namespace eargasm
+
+priv fn clock_minute(value: str) -> Option<u64> {
+    if value.len() != 5 || value.byte(2) != 58 { return .None }
+    for i in [0u64,1,3,4] {
+        if value.byte(i) < 48 || value.byte(i) > 57 { return .None }
+    }
+    let hours = std.num.parse_u64(value[0..2]) ?? return .None
+    let minutes = std.num.parse_u64(value[3..5]) ?? return .None
+    if hours > 23 || minutes > 59 { return .None }
+    .Some(hours * 60 + minutes)
+}
+
+/// At most 40% of a short song may overlap. The quiet-tail mode begins
+/// earlier for a fading outro and leaves loud endings mostly intact.
+priv fn transition_seconds(l: Library, length: f32, peak: f32) -> f32 {
+    if length <= 1.0 { return 0.0 }
+    let duration = l.fade.to_f32()
+    if l.adaptive {
+        duration = if l.muted { 2.0 } else if peak < 0.03 { 5.0 } else if peak < 0.09 { 2.5 } else { 0.6 }
+    }
+    std.num.min(length * 0.4,duration)
+}
+
+/// Freeze a paused scene after the last interaction. Input wakes the host
+/// immediately, and playback keeps its full animation budget.
+priv fn moving(motion: bool, playing: bool, now: f64, last_input: f64) -> bool {
+    motion && (playing || now - last_input < 4.0)
+}
+
+/// Overlap in source milliseconds. Match the first incoming transient to
+/// an actual outgoing beat. Unrelated or uncertain grids use the energy mix.
+priv fn blend_ms(a: Analysis, b: Analysis, limit: u64, beats: bool, fallback: u64) -> u64 {
+    if !a.ready || !b.ready { return std.num.min(limit,fallback) }
+    let period = a.end_period_ms
+    let other = b.start_period_ms
+    let diff = std.num.max(period,other) - std.num.min(period,other)
+    if beats && a.end_confidence >= 50 && b.start_confidence >= 50 &&
+        period >= 300 && period <= 1000 && diff <= period / 20 {
+        let phase = a.last_beat_ms + b.first_beat_ms
+        let cap = std.num.min(limit,period * 8)
+        if phase <= cap {
+            let span = phase + (cap - phase) / period * period
+            if span >= period * 2 { return span }
+        }
+    }
+    let energy = std.num.max(a.end_energy,b.start_energy)
+    let overlap: u64 = if energy < 55 { 5000 } else if energy < 130 { 3000 } else { 1200 }
+    std.num.min(limit,overlap)
+}

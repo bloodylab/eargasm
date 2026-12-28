@@ -1,0 +1,103 @@
+namespace eargasm
+
+test "demo source restores a legacy disabled profile without duplicate bundled paths" {
+    let l = std.json.decode<Library>("{\"demos\":false}")?
+    assert show_demos(mut l)
+    assert l.demos && l.songs.len() == 3 && l.queue == [0,1,2] && valid(l)
+    l.hidden_demos.push(local_track("stale.mp3"))
+    hide_demos(mut l)
+    assert !l.demos && l.songs.is_empty() && l.queue.is_empty() && valid(l)
+    l.songs.push(local_track("assets/1.mp3"))
+    l.songs[0].liked = true
+    l.queue = [0]
+    assert show_demos(mut l)
+    assert l.songs.len() == 3 && l.songs[1].liked && l.queue == [1] && valid(l)
+}
+
+test "demo source preserves imported playback and restores mixed collections across saves" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { lib:initial(), page:.Settings, loaded:true, playing:true, elapsed:17.5, length:90.0 }
+        p.lib.songs.push(local_track("/music/a.mp3"))
+        p.lib.songs.push(local_track("/music/b.mp3"))
+        p.lib.songs[1].liked = true
+        p.lib.songs[3].liked = true
+        p.lib.queue = [0,3,1,4,3,2]
+        p.lib.cursor = 4
+        p.lib.resume = 17
+        p.lib.history = [4,0,3]
+        p.lib.lists.push(Playlist { name:"Mix", songs:[2,4,1,4] })
+        for _ in 0..2 {
+            dispatch(mut p,.ToggleDemos)
+            assert p.dirty && p.page == .Settings && !p.lib.demos && valid(p.lib) && p.lib.songs.len() == 2
+            assert p.lib.queue == [0,1,0] && p.lib.cursor == 2 && p.lib.resume == 17
+            assert p.lib.history == [1,0] && p.lib.lists[0].songs == [1,1]
+            assert p.lib.songs[0].liked && p.paths.lookup("/music/a.mp3") == .Some(0)
+            assert p.loaded && p.playing && p.elapsed == 17.5 && p.length == 90.0
+            let revision = Revision {}
+            let path = "/profile/library.json"
+            let _ = restore(path,mut revision)
+            assert save(path,p.lib,mut revision)
+            p.lib = restore(path,mut revision) ?? initial()
+            assert !p.lib.demos
+            dispatch(mut p,.ToggleDemos)
+            assert p.lib.demos && valid(p.lib) && p.lib.songs.len() == 5
+            assert p.lib.queue == [0,3,1,4,3,2] && p.lib.cursor == 4 && p.lib.resume == 17
+            assert p.lib.history == [4,0,3] && p.lib.lists[0].songs == [2,4,1,4]
+            assert p.lib.songs[1].liked && p.lib.songs[3].liked && p.paths.lookup("/music/a.mp3") == .Some(3)
+            assert p.loaded && p.playing && p.elapsed == 17.5 && p.length == 90.0
+        }
+    }
+}
+
+test "demo source drops old orders after edits and clears the removed track resume" {
+    let l = initial()
+    l.songs.push(local_track("/music/a.mp3"))
+    l.queue = [3,0,3]
+    l.cursor = 1
+    l.resume = 7
+    l.lists.push(Playlist { name:"Mix", songs:[2,3] })
+    hide_demos(mut l)
+    assert l.resume == 0 && l.cursor == 1
+    l.songs.push(local_track("/music/b.mp3"))
+    l.queue = [1,0]
+    l.lists[0].songs = [1]
+    assert show_demos(mut l)
+    assert l.queue == [4,3] && l.cursor == 1 && l.lists[0].songs == [4] && valid(l)
+}
+
+test "demo source stops a removed demo and leaves the next import selected" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { lib:initial(), loaded:true, playing:true, elapsed:7.0, length:26.0 }
+        p.lib.songs.push(local_track("/music/a.mp3"))
+        p.lib.queue = [0,3]
+        p.lib.resume = 7
+        dispatch(mut p,.ToggleDemos)
+        assert !p.loaded && !p.playing && p.elapsed == 0.0 && p.length == 0.0 && p.lib.resume == 0
+        assert p.lib.queue == [0] && current(p.lib) == .Some(0)
+        dispatch(mut p,.ToggleDemos)
+        assert !p.playing && p.lib.queue == [0,3] && current(p.lib) == .Some(3)
+    }
+}
+
+test "demo source refuses overflow without changing a full library" {
+    let l = Library { demos:false, songs:Vec.filled(LIMIT,local_track("/music/a.mp3")), queue:[1,0] }
+    assert !show_demos(mut l)
+    assert !l.demos && l.songs.len() == LIMIT && l.queue == [1,0] && valid(l)
+}
+
+test "empty home opens music sources and rejects corrupt hidden references" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { lib: Library { demos:false } }
+        dispatch(mut p,.MusicSources)
+        assert p.page == .Settings && p.settings_tab == 13
+        dispatch(mut p,.ToggleDemos)
+        assert p.lib.demos && p.lib.songs.len() == 3 && current(p.lib) == .Some(0)
+        dispatch(mut p,.ToggleDemos)
+        assert valid(p.lib)
+        p.lib.demo_queue.push(3)
+        assert !valid(p.lib)
+        p.lib.demo_queue.clear()
+        p.lib.lists.push(Playlist { name:"Invalid", demo_order:[std.u64.MAX] })
+        assert !valid(p.lib)
+    }
+}

@@ -1,0 +1,13 @@
+namespace eargasm
+
+/// Only publisher episodes participate. A tag or genre match is insufficient.
+/// A replaced file may have a shorter duration than the stored version.
+priv fn episode_position(t: Track, seconds: u64) -> u64 {
+    if !t.server_origin.starts_with("episode:") || seconds >= t.duration { return 0 }
+    seconds
+}
+
+priv fn bookmark(mut l: Library, seconds: u64, finished: bool) {
+    let .Some(id) = current(l) else { return }
+    l.songs[id].bookmark = if finished { 0 } else { episode_position(l.songs[id],seconds) }
+}

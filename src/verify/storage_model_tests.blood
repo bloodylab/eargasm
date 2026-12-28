@@ -1,0 +1,72 @@
+namespace eargasm
+
+test "storage model keeps the newest ranks after interrupted pruning" {
+    provide { std.sys.MemFs } {
+        for count in 0..=16 {
+            let parent = "/profile-$count"
+            let dir = "$parent/backups"
+            std.sys.Fs.make_dir_all(dir)?
+            // Gaps, reverse creation order and two-digit generations exercise numeric sorting.
+            for i in 0..count {
+                let n = (count - i) * 3
+                std.sys.write_text("$dir/library-$n.json","old-$n")?
+            }
+            std.sys.write_text("$dir/library-099.json","other")?
+            assert archive(parent,"launch")
+            let next = count * 3 + 1
+            assert std.sys.Fs.read_text("$dir/library-$next.json")? == "launch"
+            assert std.sys.Fs.read_text("$dir/library-099.json")? == "other"
+            assert std.sys.Fs.list(dir)?.len() == std.num.min(count + 1,7) + 1
+            for i in 0..count {
+                let n = (count - i) * 3
+                let path = "$dir/library-$n.json"
+                if i < 6 { assert std.sys.Fs.read_text(path)? == "old-$n" }
+                else { assert !std.sys.Fs.exists(path)? }
+            }
+        }
+    }
+}
+
+test "storage model refuses exhausted generations and nonfiles before pruning" {
+    provide { std.sys.MemFs } {
+        let dir = "/profile/backups"
+        std.sys.Fs.make_dir_all(dir)?
+        for i in 1..=8 { std.sys.write_text("$dir/library-$i.json","old")? }
+        let last = "$dir/library-18446744073709551615.json"
+        std.sys.write_text(last,"last")?
+        assert !archive("/profile","launch")
+        assert std.sys.Fs.read_text(last)? == "last"
+        assert std.sys.Fs.read_text("$dir/library-1.json")? == "old"
+        std.sys.Fs.remove(last)?
+        std.sys.Fs.make_dir_all("$dir/library-9.json")?
+        assert !archive("/profile","launch")
+        assert std.sys.Fs.list(dir)?.len() == 9
+        assert std.sys.Fs.read_text("$dir/library-1.json")? == "old"
+    }
+}
+
+test "storage model checks ownership before any snapshot or primary write" {
+    provide { std.sys.MemFs } {
+        let path = "/profile/library.json"
+        let revision = Revision {}
+        let .Some(lib) = restore(path,mut revision) else { assert false; return }
+        let other = Revision {}
+        assert save(path,lib,mut other)
+        let raw = std.sys.Fs.read_text(path)?
+        lib.volume = 13
+        assert !save(path,lib,mut revision)
+        assert std.sys.Fs.read_text(path)? == raw
+        assert restore(path,mut revision).is_some()
+        assert !revision.archived && revision.stamp.is_some()
+        std.sys.Fs.remove(path)?
+        assert !save(path,lib,mut revision)
+        assert !std.sys.Fs.exists(path)?
+        std.sys.write_text(path,"changed")?
+        assert !save(path,lib,mut revision)
+        assert std.sys.Fs.read_text(path)? == "changed"
+        assert !std.sys.Fs.exists("/profile/backups")?
+        assert restore(path,mut other).is_none()
+        assert !other.archived && other.stamp.is_none()
+        assert !save(path,lib,mut other)
+    }
+}

@@ -1,0 +1,38 @@
+namespace eargasm
+
+/// Finder launches omit Homebrew's prefix from the default PATH.
+priv fn media_tool(name: str) -> str needs { std.sys.Fs } {
+    if std.os.target() == .MacOs {
+        for dir in ["/opt/homebrew/bin","/usr/local/bin"] {
+            let file = std.path.join(dir,name)
+            if std.sys.Fs.exists(file) ?? false { return file }
+        }
+    }
+    name.clone()
+}
+
+/// Cache locally decoded media outside the source folder. Publish only
+/// complete conversions. FFmpeg never needs network access for these files.
+priv fn convert(path: str, picture: bool) -> Option<str> needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let base = std.path.join(std.path.parent(state_path()) ?? return .None,"decoded")
+    std.sys.Fs.make_dir_all(base) ?? return .None
+    let name = std.enc.hex_32(std.hash.blake3(path))
+    let ext = if picture { "jpg" } else { "flac" }
+    let output = std.path.join(base,"$name.$ext")
+    let tmp = "$output.${std.sys.Process.pid()}.$ext"
+    let args: Vec<str> = [media_tool("ffmpeg"),"-nostdin","-v","error","-y","-protocol_whitelist","file","-i",path.clone()]
+    if picture {
+        for v in ["-map","0:v:0","-frames:v","1","-vf","scale=640:640:force_original_aspect_ratio=decrease","-q:v","3"] { args.push(v.clone()) }
+    } else {
+        for v in ["-map","0:a:0","-vn","-ac","2","-c:a","flac","-compression_level","2"] { args.push(v.clone()) }
+    }
+    args.push(tmp.clone())
+    let cmd = std.sys.argv_command(args)
+    cmd.timeout_ns = 120000000000
+    let _ = std.sys.Process.run(cmd) ?? {
+        std.sys.Fs.remove(tmp) ?? return .None
+        return .None
+    }
+    std.sys.Fs.rename(tmp,output) ?? return .None
+    .Some(output)
+}

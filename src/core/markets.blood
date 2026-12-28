@@ -1,0 +1,71 @@
+namespace eargasm
+
+/// Supported country charts. Worldwide (ZZ) has no corresponding country storefront.
+/// Keep the two-byte code beside its label so filtering never detaches a name.
+priv fn chart_markets() -> Vec<str> {
+    [
+        "ar Argentina","au Australia","at Austria","be Belgium",
+        "bo Bolivia","br Brazil","ca Canada","cl Chile",
+        "co Colombia","cr Costa Rica","cz Czechia","dk Denmark",
+        "do Dominican Republic","ec Ecuador","eg Egypt","sv El Salvador",
+        "ee Estonia","fi Finland","fr France","de Germany",
+        "gt Guatemala","hn Honduras","hk Hong Kong","hu Hungary",
+        "is Iceland","in India","id Indonesia","ie Ireland",
+        "il Israel","it Italy","jp Japan","ke Kenya",
+        "lu Luxembourg","my Malaysia","mx Mexico","nl Netherlands",
+        "nz New Zealand","ni Nicaragua","ng Nigeria","no Norway",
+        "pa Panama","py Paraguay","pe Peru","ph Philippines",
+        "pl Poland","pt Portugal","ro Romania","ru Russia",
+        "sa Saudi Arabia","rs Serbia","sg Singapore","za South Africa",
+        "kr South Korea","es Spain","se Sweden","ch Switzerland",
+        "tw Taiwan","tz Tanzania","th Thailand","tr Turkey",
+        "ug Uganda","ua Ukraine","ae United Arab Emirates","gb United Kingdom",
+        "us United States","uy Uruguay","vn Vietnam","zw Zimbabwe"
+    ]
+}
+
+/// Each two-letter code starts on a three-byte boundary in the atlas index.
+priv fn market_flag(code: str) -> i32 {
+    if code.len() != 2 { return -1 }
+    let pos = FLAG_CODES.find(code) ?? return -1
+    if pos % 3 != 0 { return -1 }
+    (pos / 3).to_i32()
+}
+
+priv fn market_name(code: str) -> str {
+    let key = std.text.lower(code)
+    for row in chart_markets() {
+        if row[0..2] == key { return row[3..row.len()].clone() }
+    }
+    std.text.upper(code)
+}
+
+priv fn market_results(filter: str) -> Vec<str> {
+    let query = std.text.lower(filter.trim())
+    let rows = chart_markets()
+    if query.is_empty() { return rows }
+    let found: Vec<str> = []
+    for row in rows {
+        if row[0..2] == query { found.push(row.clone()) }
+    }
+    // Preserve direct entry for storefronts outside the curated list.
+    if market_ok(query) && found.is_empty() {
+        found.push("$query Use country code")
+    }
+    for row in rows {
+        if row[0..2] != query && std.text.lower(row[3..row.len()]).contains(query) {
+            found.push(row.clone())
+        }
+    }
+    found
+}
+
+priv fn market_choice(filter: str, rank: u64) -> Option<str> {
+    let rows = market_results(filter)
+    if rank >= rows.len() { return .None }
+    .Some(rows[rank][0..2].clone())
+}
+
+priv fn market_focus(rank: i32, count: u64) -> i32 {
+    std.num.clamp(rank,0,std.num.max(0,count.to_i32() - 1))
+}

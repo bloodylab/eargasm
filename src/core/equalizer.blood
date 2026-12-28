@@ -1,0 +1,62 @@
+namespace eargasm
+
+// Half-decibel steps, from 31.25 Hz through 16 kHz.
+@derive(std.Json)
+pub struct Equalizer {
+    active: bool = false
+    gains: Vec<i64> = [0,0,0,0,0,0,0,0,0,0]
+}
+
+@derive(std.Json)
+pub struct EqPreset {
+    name: str
+    gains: Vec<i64>
+}
+
+priv fn valid_gains(gains: Vec<i64>) -> bool {
+    if gains.len() != 10 { return false }
+    for g in gains { if g < -24 || g > 24 { return false } }
+    true
+}
+
+priv fn valid_eq_name(name: str) -> bool {
+    if name.is_empty() || name.len() > 64 || name.trim() != name { return false }
+    for c in name.chars() { if c < 32 || c == 127 { return false } }
+    true
+}
+
+priv fn valid_equalizer(l: Library) -> bool {
+    if !valid_gains(l.eq.gains) || l.eq_presets.len() > 32 { return false }
+    let names: Set<str> = Set.new()
+    for preset in l.eq_presets {
+        if !valid_gains(preset.gains) || !valid_eq_name(preset.name) || !names.insert(preset.name.clone()) { return false }
+    }
+    true
+}
+
+priv fn eq_adjust(mut eq: Equalizer, band: u64, step: i64) {
+    if band >= 10 { return }
+    eq.gains[band] = std.num.clamp(step,-24,24)
+    eq.active = true
+}
+
+// One atomic publication. Bit 60 distinguishes all cuts from bypass.
+priv fn eq_word(gains: Vec<i64>) -> u64 {
+    let word: u64 = 1
+    for i in 0..10 { word = word * 64 + (gains[9 - i] + 24).to_u64() }
+    word
+}
+
+priv fn eq_selection(l: Library) -> Option<u64> {
+    for i in 0..l.eq_presets.len() {
+        if l.eq_presets[i].gains == l.eq.gains { return .Some(i) }
+    }
+    .None
+}
+
+priv fn save_eq(mut l: Library, name: str) -> bool {
+    if !valid_eq_name(name) || l.eq_presets.len() >= 32 || eq_selection(l).is_some() { return false }
+    for preset in l.eq_presets { if preset.name == name { return false } }
+    l.eq_presets.push(EqPreset { name: name.clone(), gains: l.eq.gains.clone() })
+    true
+}

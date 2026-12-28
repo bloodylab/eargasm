@@ -1,0 +1,285 @@
+namespace eargasm
+
+priv const DOCK_HEIGHT: i32 = 78
+priv const DESKTOP_DOCK_HEIGHT: i32 = 102
+
+priv fn transport_top(p: Player) -> i32 needs { Desk } {
+    if p.mini { if p.lib.shape == 0 { 0 } else { Desk.height() - 102 } }
+    else { Desk.height() - if p.page == .Playing { DOCK_HEIGHT } else { DESKTOP_DOCK_HEIGHT } }
+}
+
+priv fn side_bottom(p: Player) -> i32 needs { Desk } {
+    if p.page == .Playing { transport_top(p) } else { Desk.height() }
+}
+
+@derive(Copy)
+priv struct Dock {
+    left: i32
+    right: i32
+    play: i32
+    start: i32
+    end: i32
+    volume: i32
+    stacked: bool = false
+    compact: bool = false
+    split: bool = false
+}
+
+priv fn stage_dock(width: i32) -> Dock {
+    let w = std.num.clamp(width * 86 / 100,808,1024)
+    let left = (width - w) / 2
+    let play = left + 206 + w / 5 - 64
+    let right = left + w
+    let volume = std.num.min(84,42 + (w - 808) / 5)
+    Dock { left: left,right: right,play: play,start: play + 146,end: right - 206 - volume,volume: volume }
+}
+
+/// Desktop glass shares the exact horizontal bounds of the content above it.
+/// As space shrinks, first widen the timeline below the artwork, then move
+/// shuffle and repeat to its ends. The primary controls stay centered.
+priv fn desktop_dock(width: i32, stage: bool, side: i32) -> Dock {
+    if stage { return stage_dock(width) }
+    let left = rail_size(width) + 24
+    let right = width - side - 28
+    let span = right - left
+    let center = (left + right) / 2
+    if span < 892 {
+        let split = span < 648
+        let pad: i32 = if split { 102 } else { 68 }
+        let volume = std.num.min(72,span / 2 - if split { 205 } else { 260 })
+        return Dock { left,right,play:center,start:left + pad,end:right - pad,volume,stacked:true,compact:true,split }
+    }
+    let half = std.num.min(360,std.num.min(center - left - 347,span * 183 / 1000))
+    Dock { left,right,play:center,start:center - half,end:center + half,volume:75,stacked:true }
+}
+
+priv fn volume_start(d: Dock) -> i32 {
+    d.right - (if d.compact { 42 } else if d.stacked { 58 } else { 48 }) - d.volume
+}
+
+priv fn volume_center(d: Dock, bottom: i32) -> i32 {
+    bottom + if d.compact { 34 } else if d.stacked { 47 } else { 32 }
+}
+
+priv fn dock_heart(d: Dock) -> i32 {
+    if d.compact { std.num.min(d.left + 222,d.play - if d.split { 93 } else { 138 }) }
+    else { d.left + 258 }
+}
+
+priv fn dock_cover_bounds(d: Dock, bottom: i32) -> (i32,i32,i32) {
+    if d.compact { (d.left + 14,bottom + 13,42) }
+    else if d.stacked { (d.left + 18,bottom + 18,58) }
+    else { (d.left + 12,bottom + 10,44) }
+}
+
+priv fn seek_fraction(pointer: i32, start: i32, width: i32) -> f32 {
+    if width <= 0 { return 0.0 }
+    std.num.clamp((pointer - start).to_f32() / width.to_f32(),0.0,1.0)
+}
+
+/// Integrate in seconds. A long sleep must not sweep through missed beats.
+priv fn advance_pulse(mut p: Player, dt: f32) {
+    if !p.playing || !p.lib.motion { return }
+    let step = std.num.clamp(dt,0.0,0.05)
+    p.wave_phase = (p.wave_phase + step * 0.52) % 1.0
+    p.wave_level += (std.num.clamp(p.peak,0.0,1.0) - p.wave_level) * (step * 8.0)
+}
+
+priv fn wave_height(motion: bool, dragging: bool, peak: f32) -> f32 {
+    if !motion || dragging { 0.0 } else { 3.4 + std.num.clamp(peak,0.0,1.0) }
+}
+
+priv fn display_time(p: Player) -> f64 {
+    if p.playing && p.loaded && p.playhead.stamp >= 0.0 { p.playhead.at } else { p.elapsed.to_f64() }
+}
+
+priv fn played_width(seconds: f64, length: f32, width: i32) -> f32 {
+    if length <= 0.0 || width <= 0 { return 0.0 }
+    (std.num.clamp(seconds / length.to_f64(),0.0,1.0) * width.to_f64()).to_f32()
+}
+
+priv fn rail_ink(p: Player) -> u32 {
+    if !p.lib.custom_accent && p.lib.palette == 1 && p.page != .Playing { 0x36111b44 } else { 0xffffff42 }
+}
+
+priv fn progress_track(p: Player, mut a: Action, x: i32, y: i32, w: i32, length: f32) needs { Desk } {
+    let hot = !p.volume_drag && length > 0.0 && hover(x - 5,y - 12,w + 10,24)
+    let dragging = p.scrub.is_some() && Desk.down(0)
+    let preview = seek_fraction(Desk.x(),x,w)
+    let pos = if dragging { preview * w.to_f32() } else { played_width(display_time(p),length,w) }
+    let ink = rail_ink(p)
+    let amplitude = wave_height(p.lib.motion,dragging,p.wave_level)
+    Desk.progress(x,y,w,pos,p.wave_phase,amplitude,if hot || dragging { 1 } else { 0 },p.lib.progress_style.to_i32(),ink,WHITE)
+    if length <= 0.0 { return }
+    if hot || dragging {
+        let px = x + (preview * w.to_f32()).to_i32()
+        if !p.mini {
+            let top = transport_top(p) - 36
+            Desk.box(px - 33,top,66,28,10,0x130c12f8)
+            Desk.caption(clock_text((length * preview).to_u64()),-1,px - 33,top,66,28,13,1,1,0xffffffff)
+        }
+        if dragging || Desk.click(0) { a = .Scrub(length * preview) }
+    }
+}
+
+priv fn dock_phase(p: Player, start: f64) -> f32 {
+    if !p.lib.motion || p.lib.battery || start < 0.0 { return 1.0 }
+    std.num.clamp((p.frame_time - start) / 0.18,0.0,1.0).to_f32()
+}
+
+priv fn update_dock(mut p: Player, dt: f32, checking: bool) -> bool needs { Desk } {
+    let motion = !checking && p.lib.motion && !p.lib.battery
+    if p.play_glyph != p.playing {
+        p.play_glyph = p.playing
+        p.play_changed = if motion { p.frame_time } else { -1.0 }
+    }
+    let animated = dock_phase(p,p.play_changed) < 1.0 || (p.menu.is_some() && dock_phase(p,p.menu_start) < 1.0)
+    if p.mini || checking || p.stage_picker || !Desk.focused() || controls_hidden(p) || p.menu.is_some() || p.quick || p.accounts.open ||
+        p.server_lists.open || editing_rule(p) || p.market_picker || p.drag.is_some() || p.scrub.is_some() || p.source.is_some() || p.column_drag.is_some() {
+        p.volume_drag = false
+        p.volume_focus = 0.0
+        return animated
+    }
+    let stage = p.page == .Playing
+    let d = desktop_dock(Desk.width(),stage,side_width(p))
+    let cy = volume_center(d,transport_top(p))
+    let x = volume_start(d)
+    let hot = hover(x - 3,cy - 14,d.volume + 6,28)
+    p.volume_drag = Desk.down(0) && (p.volume_drag || (hot && Desk.click(0)))
+    if d.stacked {
+        p.volume_focus = 1.0
+        return animated
+    }
+    let expand = p.volume_drag || hot || hover(x - 36,cy - 16,33,32)
+    let step = if motion { dt * 7.5 } else { 1.0 }
+    p.volume_focus = std.num.clamp(p.volume_focus + (if expand { step } else { -step }),0.0,1.0)
+    animated || p.volume_focus != (if expand { 1.0 } else { 0.0 })
+}
+
+// Expand around the thumb. Its position and the input mapping stay fixed.
+priv fn volume_span(width: i32, filled: i32, focus: f32) -> (i32,i32) {
+    let trim = ((1.0 - ease(focus)) * width.to_f32() * 0.32).to_i32()
+    (trim * filled / width,width - trim)
+}
+
+priv fn volume_control(p: Player, mut a: Action, d: Dock, cy: i32) needs { Desk } {
+    let x = volume_start(d)
+    let filled = if p.lib.muted { 0 } else { (p.lib.volume.to_i32() * d.volume + 50) / 100 }
+    let (shift,span) = volume_span(d.volume,filled,if d.stacked { 1.0 } else { p.volume_focus })
+    let hot = p.volume_drag || hover(x - 3,cy - 14,d.volume + 6,28)
+    let ink = rail_ink(p)
+    Desk.box(x + shift,cy - 2,span,4,2,ink)
+    if filled > shift { Desk.box(x + shift,cy - 2,filled - shift,4,2,RED) }
+    Desk.slider_handle(x,cy - 2,d.volume,filled,hot,WHITE)
+    if p.volume_drag { a = .Volume((seek_fraction(Desk.x(),x,d.volume) * 100.0 + 0.5).to_u64()) }
+}
+
+priv fn play_transition(playing: bool, t: f32) -> (i32,f32) {
+    if t < 0.32 { return (if playing { IC_PLAY } else { IC_PAUSE },1.0 - 0.42 * ease(t / 0.32)) }
+    let scale = if t < 0.74 { 0.58 + 0.5 * ease((t - 0.32) / 0.42) }
+        else { 1.08 - 0.08 * ease((t - 0.74) / 0.26) }
+    (if playing { IC_PAUSE } else { IC_PLAY },scale)
+}
+
+priv fn playback(mut a: Action, p: Player, mid: i32, cy: i32, mini: bool) needs { Desk } {
+    let gap: i32 = if mini { 54 } else { 44 }
+    let r: i32 = if mini { 23 } else { 21 }
+    if icon_btn(IC_PREVIOUS,mid - gap - 10,cy - 10,20,WHITE) { a = .Prev }
+    if icon_btn(IC_NEXT,mid + gap - 10,cy - 10,20,WHITE) { a = .Next }
+    let hot = hover(mid - r,cy - r,r * 2,r * 2)
+    let scale = Desk.response(mid - r,cy - r,r * 2,r * 2,r,RED,0xff6174ff,TINTED,hot)
+    let (glyph,zoom) = play_transition(p.playing,dock_phase(p,p.play_changed))
+    Desk.symbol(glyph,mid - 12,cy - 12,24,ON_ACCENT,scale * zoom)
+    if hot && Desk.click(0) { a = .Toggle }
+}
+
+priv fn transport(p: Player, mut a: Action, bottom: i32) needs { Desk } {
+    let w = Desk.width()
+    let id = current(p.lib)
+    let length = if p.loaded { p.length } else if id is .Some(i) { p.lib.songs[i].duration.to_f32() } else { 0.0 }
+    if p.mini {
+        Desk.material(CHROME_GAP,bottom,w - 16,Desk.height() - bottom - 8,CHROME_RADIUS,0x191419ff,PLAYER_GLASS)
+        let y = bottom + if bottom == 0 { 33 } else { 10 }
+        if w >= 440 && id is .Some(i) {
+            cover(p.lib,i,20,y,58)
+            title(p.lib.songs[i].title,92,y + 7,16,WHITE,w - 342)
+            text(p.lib.songs[i].artist,92,y + 33,14,DIM,w - 342)
+            if link_hit(15,y,w - 266,58) { a = .Mini }
+        }
+        playback(mut a,p,if w < 440 { w / 2 } else { w - 141 },y + 29,true)
+        if icon_btn(IC_MINI,w - 40,y + 18,22,DIM) { a = .Mini }
+        progress_track(p,mut a,20,Desk.height() - 22,w - 40,length)
+        return
+    }
+    let stage = p.page == .Playing
+    let d = desktop_dock(w,stage,side_width(p))
+    if d.stacked {
+        wide_transport(p,mut a,d,bottom,length)
+        return
+    }
+    let cy = volume_center(d,bottom)
+    let mid = d.play
+    let x = d.left
+    let r = d.right
+    Desk.material(x,cy - 32,r - x,64,28,0x191419ff,PLAYER_GLASS)
+    let room = mid - x - 206
+    if id is .Some(i) {
+        let t = p.lib.songs[i]
+        let (cx,sy,size) = dock_cover_bounds(d,bottom)
+        cover(p.lib,i,cx,sy,size)
+        Desk.system_text(t.title,x + 68,cy - 10,15,1,WHITE,room)
+        Desk.system_text(t.artist,x + 68,cy + 11,13,0,DIM,room)
+        if link_hit(x + 10,cy - 24,room + 58,48) { a = .Back }
+        if like_button(p,i,mid - 128,cy - 10,20,DIM) { a = .Like(i) }
+    } else { Desk.system_text("No track selected",x + 16,cy,14,0,DIM,room + 52) }
+    playback(mut a,p,mid,cy,false)
+    if icon_btn(IC_SHUFFLE,mid - 90,cy - 10,20,if p.lib.shuffle { RED } else { DIM }) { a = .Shuffle }
+    if icon_btn(if p.lib.mode == 2 { IC_REPEAT_ONE } else { IC_REPEAT },mid + 70,cy - 10,20,if p.lib.mode > 0 { RED } else { DIM }) { a = .Repeat }
+    Desk.caption(clock_text((p.scrub ?? p.elapsed).to_u64()),-1,d.start - 49,cy - 12,44,24,12,0,1,WHITE)
+    Desk.caption(clock_text(length.to_u64()),-1,d.end + 5,cy - 12,44,24,12,0,1,DIM)
+    let right = d.end + 58
+    let panel = stage_panel(p.lib.stage)
+    if icon_btn(IC_LYRICS,right,cy - 10,20,if panel == 2 { RED } else { DIM }) { a = .Panel(2) }
+    if icon_btn(IC_QUEUE,right + 35,cy - 10,20,if panel == 1 { RED } else { DIM }) { a = .Panel(1) }
+    if icon_btn(if p.lib.muted { IC_MUTE } else { IC_VOLUME },right + 70,cy - 10,20,DIM) { a = .Mute }
+    volume_control(p,mut a,d,cy)
+    if icon_btn(IC_MINI,r - 34,cy - 10,20,DIM) { a = .Mini }
+    progress_track(p,mut a,d.start,cy,d.end - d.start,length)
+}
+
+priv fn wide_transport(p: Player, mut a: Action, d: Dock, bottom: i32, length: f32) needs { Desk } {
+    let cy = volume_center(d,bottom)
+    let py = bottom + 34
+    let sy = bottom + 72
+    let mid = d.play
+    let heart_x = dock_heart(d)
+    Desk.material(d.left,bottom,d.right - d.left,DESKTOP_DOCK_HEIGHT - CHROME_GAP,CHROME_RADIUS,0x191419ff,PLAYER_GLASS)
+    if current(p.lib) is .Some(i) {
+        let t = p.lib.songs[i]
+        let (x,y,size) = dock_cover_bounds(d,bottom)
+        let label = x + size + if d.compact { 9 } else { 14 }
+        cover(p.lib,i,x,y,size)
+        Desk.system_text(t.title,label,cy - 10,if d.compact { 14 } else { 16 },1,WHITE,heart_x - label - 10)
+        Desk.system_text(t.artist,label,cy + 11,if d.compact { 13 } else { 14 },0,DIM,heart_x - label - 10)
+        if link_hit(x,y,heart_x - x - 10,size) { a = .Go(.Playing) }
+        if like_button(p,i,heart_x,cy - 11,22,DIM) { a = .Like(i) }
+    } else { Desk.system_text("No track selected",d.left + 16,cy,14,0,DIM,heart_x - d.left + 6) }
+    playback(mut a,p,mid,py,false)
+    let mode_y = if d.split { sy } else { py }
+    let shuffle = if d.split { d.left + 26 } else { mid - 89 }
+    let repeat = if d.split { d.right - 26 } else { mid + 89 }
+    if icon_btn(IC_SHUFFLE,shuffle - 10,mode_y - 10,20,if p.lib.shuffle { RED } else { DIM }) { a = .Shuffle }
+    if icon_btn(if p.lib.mode == 2 { IC_REPEAT_ONE } else { IC_REPEAT },repeat - 10,mode_y - 10,20,if p.lib.mode > 0 { RED } else { DIM }) { a = .Repeat }
+    Desk.caption(clock_text((p.scrub ?? p.elapsed).to_u64()),-1,d.start - 54,sy - 12,44,24,13,0,1,WHITE)
+    Desk.caption(clock_text(length.to_u64()),-1,d.end + 10,sy - 12,44,24,13,0,1,DIM)
+    let mute = volume_start(d) - if d.compact { 20 } else { 21 }
+    let queue = mute - if d.compact { 33 } else { 55 }
+    let lyrics = queue - if d.compact { 33 } else { 38 }
+    if icon_btn(IC_LYRICS,lyrics - 10,cy - 10,20,if p.panel == 2 { RED } else { DIM }) { a = .Panel(2) }
+    if icon_btn(IC_QUEUE,queue - 10,cy - 10,20,if p.panel == 1 { RED } else { DIM }) { a = .Panel(1) }
+    if !d.compact { Desk.box(mute - 28,cy - 10,1,20,0,rail_ink(p)) }
+    if icon_btn(if p.lib.muted { IC_MUTE } else { IC_VOLUME },mute - 10,cy - 10,20,DIM) { a = .Mute }
+    volume_control(p,mut a,d,cy)
+    if icon_btn(IC_MINI,d.right - (if d.compact { 32 } else { 39 }),cy - 10,20,DIM) { a = .Mini }
+    progress_track(p,mut a,d.start,sy,d.end - d.start,length)
+}

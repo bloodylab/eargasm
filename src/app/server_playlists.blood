@@ -1,0 +1,146 @@
+namespace eargasm
+
+@derive(Copy)
+priv enum ServerListAction {
+    Open, Close, Browse(Server), Read(u64), Page(u64), Track(u64,bool),
+    Source, Preview(u64), Confirm, Cancel
+}
+
+priv struct ServerLists {
+    open: bool = false
+    busy: bool = false
+    server: Server = .Jellyfin
+    op: ServerListOp = .Browse
+    prefix: str = ""
+    id: str = ""
+    title: str = ""
+    rows: Vec<Remote> = []
+    offset: u64 = 0
+    selecting: bool = false
+    draft: Option<ServerListRequest> = .None
+    user: str = ""
+    problem: str = ""
+    skipped: u64 = 0
+    status: str = "Choose a connected library."
+}
+
+priv fn playlist_draft(p: Player, index: u64, songs: Vec<u64>) -> Option<ServerListRequest> {
+    let v = p.server_lists
+    if index >= p.lib.lists.len() || v.prefix.is_empty() { return .None }
+    let ids: Vec<str> = []
+    for i in songs {
+        if i >= p.lib.songs.len() { continue }
+        let origin = p.lib.songs[i].server_origin
+        if !origin.starts_with(v.prefix) { continue }
+        let id = origin[v.prefix.len()..origin.len()]
+        if playlist_track(v.server,id) { ids.push(id.clone()) }
+    }
+    .Some(ServerListRequest { server:v.server,op:if v.id.is_empty() { .Create } else { .Append },
+        prefix:v.prefix.clone(),id:v.id.clone(),name:p.lib.lists[index].name.clone(),ids:move ids })
+}
+
+priv fn start_server_list(mut p: Player, move req: ServerListRequest) {
+    p.server_lists.busy = true
+    p.server_lists.op = req.op
+    p.server_lists.selecting = false
+    p.server_lists.draft = .None
+    p.server_lists.offset = 0
+    p.server_lists.status = ""
+    p.pending.push(.ServerLists(move req))
+}
+
+priv fn server_list_action(mut p: Player, op: ServerListAction) needs { Desk, std.sys.Fs } {
+    if op is .Open { p.server_lists.open = true; return }
+    if !p.server_lists.open { return }
+    if op is .Close {
+        p.server_lists.open = false
+        p.server_lists.selecting = false
+        p.server_lists.draft = .None
+        return
+    }
+    if p.server_lists.busy { return }
+    match op {
+        .Browse(server) => {
+            if server != .Jellyfin && server != .Subsonic { return }
+            p.server_lists = ServerLists { open:true,server }
+            start_server_list(mut p,ServerListRequest { server,op:.Browse })
+        },
+        .Read(i) => {
+            if !p.server_lists.id.is_empty() || i >= p.server_lists.rows.len() { return }
+            let row = p.server_lists.rows[i]
+            let req = ServerListRequest { server:row.server,op:.Read,id:row.id.clone(),prefix:p.server_lists.prefix.clone() }
+            p.server_lists.title = row.title.clone()
+            p.server_lists.id = req.id.clone()
+            p.server_lists.rows.clear()
+            p.server_lists.prefix = ""
+            start_server_list(mut p,move req)
+        },
+        .Track(i,now) => {
+            if p.server_lists.id.is_empty() { return }
+            std.mem.swap(mut p.server_lists.rows,mut p.remote)
+            choose_server(mut p,i,if now { .Play } else { .Queue })
+            std.mem.swap(mut p.server_lists.rows,mut p.remote)
+        },
+        .Page(offset) => p.server_lists.offset = offset,
+        .Source => {
+            if p.server_lists.prefix.is_empty() { return }
+            p.server_lists.selecting = true
+            p.server_lists.offset = 0
+            p.server_lists.status = ""
+        },
+        .Cancel => {
+            p.server_lists.selecting = false
+            p.server_lists.draft = .None
+            p.server_lists.offset = 0
+            p.server_lists.status = ""
+        },
+        .Preview(index) => {
+            if !p.server_lists.selecting || index >= p.lib.lists.len() { return }
+            let songs = list_rows(p.lib,index,p.today)
+            let draft = playlist_draft(p,index,songs) ?? return
+            p.server_lists.problem = playlist_problem(draft,p.server_lists.user)
+            p.server_lists.skipped = songs.len() - draft.ids.len()
+            p.server_lists.draft = .Some(move draft)
+        },
+        .Confirm => {
+            if !p.server_lists.selecting { return }
+            let draft: Option<ServerListRequest> = .None
+            std.mem.swap(mut draft,mut p.server_lists.draft)
+            let .Some(req) = move draft else { return }
+            p.server_lists.problem = playlist_problem(req,p.server_lists.user)
+            if !p.server_lists.problem.is_empty() {
+                p.server_lists.draft = .Some(move req)
+                return
+            }
+            start_server_list(mut p,move req)
+        },
+        .Open | .Close => {},
+    }
+}
+
+priv fn server_list_finish(mut p: Player, move reply: ServerListReply) needs { Desk } {
+    if !p.server_lists.busy { return }
+    p.server_lists.busy = false
+    let op = p.server_lists.op
+    if op == .Create || op == .Append {
+        p.server_lists.prefix = ""
+        p.server_lists.rows.clear()
+        if !reply.problem.is_empty() {
+            p.server_lists.status = "Not sent. ${reply.problem}"
+        } else if reply.ok {
+            p.server_lists.status = "Saved. Select the library to refresh."
+            announce(mut p,IC_CHECK,"Server playlist saved")
+        } else {
+            p.server_lists.status = "Write unconfirmed. Refresh before trying again."
+            notify(mut p,"Check the server playlist before trying again.")
+        }
+        return
+    }
+    if !reply.ok {
+        p.server_lists.status = "Could not load playlists. Check the connection and permissions."
+        return
+    }
+    std.mem.swap(mut p.server_lists.user,mut reply.user)
+    std.mem.swap(mut p.server_lists.rows,mut reply.rows)
+    std.mem.swap(mut p.server_lists.prefix,mut reply.prefix)
+}

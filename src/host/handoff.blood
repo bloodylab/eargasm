@@ -1,0 +1,74 @@
+namespace eargasm
+
+@derive(Copy)
+priv struct Handoff {
+    chosen: bool = false
+    pos: Option<u64> = .None
+    armed: bool = false
+    failed: bool = false
+}
+
+priv fn audio_path(t: Track) -> str {
+    if t.decoded.is_empty() { t.path.clone() } else { t.decoded.clone() }
+}
+
+/// Analysis is opt-in. The in-memory cache is bounded by the track count.
+/// The worker returns both identifiers so replacing a file invalidates its job.
+priv fn request_analysis(mut p: Player, id: u64) {
+    if p.analysis.lookup(id).is_some() { return }
+    let t = p.lib.songs[id]
+    let measure = !t.gain_tag && t.gain_db == 0
+    if !measure && !p.lib.beats && !p.lib.adaptive { return }
+    let _ = p.analysis.insert(id,Analysis {})
+    p.pending.push(.Analyze(id,audio_path(t),t.revision.clone(),measure))
+}
+
+priv fn analyzed(p: Player, id: u64) -> Analysis {
+    if p.analysis.lookup(id) is .Some(value) { value } else { Analysis {} }
+}
+
+priv fn plan_handoff(mut p: Player) needs { Desk } {
+    let .Some(id) = current(p.lib) else { return }
+    let smart = p.lib.beats || p.lib.adaptive
+    if !p.handoff.chosen {
+        p.handoff.chosen = true
+        p.handoff.pos = destination(p.lib,true,false,Desk.rng(0,1000000000).to_u64())
+        if smart || p.lib.level { request_analysis(mut p,id) }
+        if (smart || p.lib.level) && p.handoff.pos is .Some(pos) {
+            let next = p.lib.queue[pos]
+            request_analysis(mut p,next)
+        }
+    }
+    if p.handoff.armed || p.handoff.failed { return }
+    let .Some(pos) = p.handoff.pos else { return }
+    let .Some(next) = p.lib.queue.get_cloned(pos) else { return }
+    let song = p.lib.songs[next]
+    if song.missing || song.blocked { return }
+    // A prepared deck starts at zero. Use the seek-aware start path for
+    // bookmarked episodes so no opening audio leaks through a crossfade.
+    if song.bookmark > 0 { return }
+    let span = if song.duration > 0 { std.num.min(p.length,song.duration.to_f32()) } else { p.length }
+    let seconds = transition_seconds(p.lib,span,p.peak)
+    let remaining = p.length - p.elapsed
+    let rate = p.lib.speed.to_f32() / 100.0
+    if smart {
+        let left = analyzed(p,id)
+        let right = analyzed(p,next)
+        let fallback = if p.lib.beats { 2500 } else { (seconds*1000.0).to_u64() }
+        seconds = blend_ms(left,right,(span*400.0).to_u64(),p.lib.beats,fallback).to_f32()/1000.0
+        if (!left.ready || !right.ready) && remaining > seconds + 0.4*rate { return }
+    }
+    if remaining > seconds + 1.25*rate { return }
+    p.handoff.armed = Desk.prepare(audio_path(song),seconds/rate) == 1
+    p.handoff.failed = !p.handoff.armed
+}
+
+/// Resolve a boundary that landed after the last UI update before mutating
+/// queue positions. Otherwise invalidate the pending decoder without seeking.
+priv fn cancel_handoff(mut p: Player) needs { Desk, std.sys.Fs } {
+    if p.handoff.armed && Desk.unprepare() == 1 && p.handoff.pos is .Some(pos) {
+        bookmark(mut p.lib,0,true)
+        adopt(mut p,pos)
+    }
+    p.handoff = Handoff {}
+}

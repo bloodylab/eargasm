@@ -1,0 +1,28 @@
+namespace eargasm
+
+/// GLFW key code plus 512 for Ctrl or Command and 1024 for Shift.
+priv fn default_keys() -> Vec<u64> {
+    let first: Vec<u64> = [32,774,775,587,591,590,563,0,0,0,0,588,601,83,82,77,300,589,70,0,66,0,556,290,561,564,262,263,1286,1287,777,776,0,0,1616,0]
+    let out: Vec<u64> = []
+    for key in first { out.push(key)
+        out.push(0) }
+    out
+}
+
+priv fn valid_bindings(keys: Vec<u64>) -> bool {
+    if keys.is_empty() { return true }
+    if keys.len() != 72 { return false }
+    let used: Set<u64> = Set.new()
+    for key in keys {
+        if key == 0 { continue }
+        if key >= 2048 || key % 512 > 314 || key % 512 < 32 || !used.insert(key) { return false }
+    }
+    true
+}
+
+priv fn assign_key(mut keys: Vec<u64>, slot: u64, key: u64) {
+    if keys.is_empty() { keys = default_keys() }
+    if slot >= keys.len() { return }
+    for value in mut keys { if value == key { value = 0 } }
+    keys[slot] = key
+}

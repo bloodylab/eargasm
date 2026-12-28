@@ -1,0 +1,112 @@
+namespace eargasm
+
+/// Integration test using the real decoder and output clock at zero gain.
+@tag("device")
+test "seek before play, while playing and paused" {
+    provide { Desk, std.sys.Host } {
+        let p = Player { lib: initial() }
+        p.lib.muted = true
+        defer Desk.close_audio()
+        dispatch(mut p,.Seek(12.0))
+        assert p.loaded && !p.playing
+        pump(mut p)
+        assert p.lib.history.is_empty() && p.lib.songs[0].plays == 0
+        assert p.elapsed == 12.0
+        assert Desk.time(0) > 11.5 && Desk.time(0) < 12.5
+        dispatch(mut p,.Toggle)
+        pump(mut p)
+        assert p.playing
+        assert p.lib.history == [0] && p.lib.songs[0].plays == 1
+        dispatch(mut p,.Seek(22.0))
+        pump(mut p)
+        assert p.elapsed > 21.5 && p.elapsed < 22.5
+        dispatch(mut p,.Toggle)
+        dispatch(mut p,.Seek(5.0))
+        assert !p.playing
+        dispatch(mut p,.Toggle)
+        pump(mut p)
+        assert p.elapsed > 4.5 && p.elapsed < 5.5
+        assert p.lib.songs[0].plays == 1
+        dispatch(mut p,.Next)
+        pump(mut p)
+        assert current(p.lib) == .Some(1) && p.elapsed < 1.0
+        dispatch(mut p,.Seek(999.0))
+        assert p.elapsed < p.length
+    }
+}
+
+/// Alternate +/- 50% DC for a worst-case full-scale jump. Only the probe
+/// sees this signal. The final callback zeros the device output.
+priv fn polarity() -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_str("RIFF")
+    b.push_u32_le(384036)
+    b.push_str("WAVEfmt ")
+    b.push_u32_le(16)
+    b.push_u16_le(1)
+    b.push_u16_le(2)
+    b.push_u32_le(48000)
+    b.push_u32_le(192000)
+    b.push_u16_le(4)
+    b.push_u16_le(16)
+    b.push_str("data")
+    b.push_u32_le(384000)
+    for i in 0..96000 {
+        let v: u16 = if i < 48000 { 16384 } else { 49152 }
+        b.push_u16_le(v)
+        b.push_u16_le(v)
+    }
+    std.bytes.Bytes.into_vec(move b)
+}
+
+@tag("device")
+test "real mixer bounds discontinuities across opposite polarity seeks" {
+    provide { Desk, std.sys.Host } {
+        std.sys.Fs.make_dir_all("target")?
+        let path = "target/polarity.wav"
+        std.sys.Fs.write(path,polarity())?
+        let _ = Desk.probe(1)
+        defer Desk.close_audio()
+        assert Desk.load(path,0) == 1
+        let positions: Vec<f32> = [0.2,1.3,0.5,1.6]
+        for sec in positions {
+            Desk.seek(sec)
+            assert Desk.pump(1.0,1.0,0,1.0) == 1
+            Desk.wait(80)
+        }
+        Desk.tone(0,0,0,-12)
+        Desk.wait(60)
+        Desk.stop()
+        Desk.wait(40)
+        Desk.tone(0,0,0,0)
+        let peak = Desk.probe(2)
+        let step = Desk.probe(0)
+        std.sys.Stdio.write_out("Peak per thousand $peak, max step per million $step\n")?
+        assert peak > 300
+        assert step < peak * 5
+    }
+}
+
+@tag("device")
+test "overlap preserves the live equalizer history of the outgoing deck" {
+    provide { Desk, std.sys.Host } {
+        std.sys.Fs.make_dir_all("target")?
+        let path = "target/overlap.wav"
+        std.sys.Fs.write(path,polarity())?
+        let _ = Desk.probe(1)
+        defer Desk.close_audio()
+        defer Desk.tone(0,0,0,0)
+        Desk.tone(6,0,1,0)
+        assert Desk.load(path,0) == 1
+        assert Desk.pump(0.35,1.0,0,1.0) == 1
+        Desk.wait(180)
+        let _ = Desk.probe(1)
+        assert Desk.load(path,1) == 1
+        assert Desk.pump(0.35,1.0,0,0.0) == 1
+        Desk.wait(60)
+        let peak = Desk.probe(2)
+        let step = Desk.probe(0)
+        std.sys.Stdio.write_out("Overlap peak per thousand $peak, max step per million $step\n")?
+        assert peak > 150 && step < peak * 5
+    }
+}

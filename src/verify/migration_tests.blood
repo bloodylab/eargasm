@@ -1,0 +1,82 @@
+namespace eargasm
+
+test "Legacy JSON import preserves playlist repeats and maps history, likes, plays and queue" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/music")?
+        std.sys.write_text("/music/a.wav","test")?
+        let l = initial()
+        l.queue.clear()
+        let song = "{\"localPath\":\"/music/a.wav\",\"title\":\"A\",\"artist\":\"Band\"}"
+        let match_row = "{\"title\":\"a\",\"artist\":\" BAND \",\"at\":172800}"
+        let demo = "{\"title\":\"Vermilion\",\"artist\":\"Eargasm Originals\"}"
+        let doc = "{\"localTracks\":[$song,$song],\"favorites\":[$match_row],\"plays\":[$match_row,$song],\"history\":[$demo,$song,$demo],\"queue\":[$demo,$song],\"index\":1,\"position\":85854,\"playlists\":[{\"title\":\"Mix\",\"tracks\":[$song,$demo,$song]}]}"
+        assert merge_legacy(mut l,doc) == .Some(0)
+        assert l.songs.len() == 4 && l.songs[3].liked && l.songs[3].plays == 2 && l.songs[3].heard == 2
+        assert l.lists[0].songs == [3,0,3]
+        assert l.history == [3,0] && l.queue == [0,3] && l.cursor == 1 && l.resume == 85
+        l.resume = 60
+        let saved = std.json.encode(l)
+        assert merge_legacy(mut l,doc) == .Some(1)
+        assert saved == std.json.encode(l)
+    }
+}
+
+test "Legacy JSON import skips ambiguous catalog matches and relative paths and rejects malformed files" {
+    provide { std.sys.MemFs } {
+        let l = initial()
+        l.songs[1].title = "Vermilion"
+        let data = "{\"favorites\":[{\"title\":\"Vermilion\",\"artist\":\"Eargasm Originals\"}],\"localTracks\":[{\"localPath\":\"test.wav\"}]}"
+        assert merge_legacy(mut l,data) == .Some(2)
+        assert !l.songs[0].liked && !l.songs[1].liked
+        assert merge_legacy(mut l,"{}") == .None
+        assert merge_legacy(mut l,"{\"favorites\":[]") == .None
+        assert merge_legacy(mut l,"{\"favorites\":[]} extra") == .None
+    }
+}
+
+test "Legacy JSON import keeps folder names and evaluates smart lists against current tracks" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/music")?
+        std.sys.write_text("/music/x.wav","fixture")?
+        let l = initial()
+        let doc = """
+            {"localTracks":[{"localPath":"/music/x.wav","artist":"Red and Blue","album":"Light","genre":"Jazz","year":2024,"stars":4,"explicit":true,"duration":"1:02:03"}],
+             "favorites":[{"localPath":"/music/x.wav"}],
+             "plays":[{"localPath":"/music/x.wav","at":172800}],
+             "playlists":[{"folder":"Sets","title":"A","tracks":[{"localPath":"/music/x.wav"}]},
+                          {"folder":"Sets","title":"B","tracks":[],"rules":{"artist":"Blue Red","album":"Light","genre":"jazz","liked":true,"stars":4,"from_year":2023,"plays_least":1}}],
+             "smart":[{"title":"A","rules":{"any":false,"title":"","source":null,"order":"Title","unheard":"Never","most":null}}]}
+            """
+        assert merge_legacy(mut l,doc) == .Some(0)
+        assert l.songs[3].explicit && l.songs[3].duration == 3723
+        assert l.lists[0].name == "Sets/A" && l.lists[0].songs == [3]
+        assert l.lists[1].name == "Sets/B" && l.lists[1].songs.is_empty()
+        assert list_rows(l,1,3) == [3] && list_rows(l,2,3) == [2,1,0]
+        let saved = std.json.encode(l)
+        assert merge_legacy(mut l,doc) == .Some(3)
+        assert saved == std.json.encode(l)
+        l.songs[3].liked = false
+        assert list_rows(l,1,3).is_empty()
+    }
+}
+
+test "Legacy JSON import skips entire unsupported rules without reserving their names" {
+    provide { std.sys.MemFs } {
+        let l = initial()
+        let doc = """
+            {"playlists":[
+              {"title":"Mix","rules":{"liked":true,"any":[]}},
+              {"title":"Union","rules":{"any":true,"artist":12,"liked":true}},
+              {"title":"Limit","rules":{"liked":true,"most":65536}},
+              {"title":"Bad","rules":{"liked":true,"stars":6}},
+              {"title":"Unknown","rules":{"liked":true,"future":false}},
+              {"title":"Source","rules":{"source":"AppleMusic"}},
+              {"title":"Age","rules":{"unheard":{"Days":30,"extra":true}}},
+              {"title":"Colon","rules":{"genre":"pop liked:yes"}},
+              {"title":"Mix","rules":{"plays_most":0}}]}
+            """
+        assert merge_legacy(mut l,doc) == .Some(8)
+        assert merge_legacy(mut l,doc) == .Some(9)
+        assert l.lists.len() == 1 && l.lists[0].name == "Mix" && l.lists[0].rule == "maxplays:0 order:title"
+    }
+}

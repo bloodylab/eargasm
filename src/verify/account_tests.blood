@@ -1,0 +1,182 @@
+namespace eargasm
+
+test "accounts reject ambiguous addresses and unsafe headers" {
+    for s in ["https://example.test","https://[::1]:4000/music","http://127.0.0.1:8080","http://localhost:9000/sub"] {
+        assert account_address(0,s)
+    }
+    for s in ["","https://","http://example.test","https://user:test@host","https://example.test:0","https://example.test:65536","https://x..y","https://host/path?token=x","https://host/#x","https://host/../x","https://host/%2F","https://host/abc\n","https://host\\evil","http://localhost:81@bad","https://127.1"] {
+        assert !account_address(1,s)
+    }
+    assert account_address(3,"19884") && !account_address(3,"//host")
+    assert !account_address(3,"0001") && !account_address(3,"65536")
+    let a = Account { kind: 1, address: "https://music.test", secret: "fixture" }
+    assert valid_account(a)
+    assert decode_account(0,std.json.encode(a)).is_none()
+    assert decode_account(1,std.json.encode(a)).is_some()
+    a.secret = "x\r\nAuthorization: test"
+    assert !valid_account(a)
+    a.secret = ""
+    assert !valid_account(a)
+    assert valid_account(Account { kind: 3, address: "19884", secret: "" })
+    assert !valid_account(Account { kind: 2, address: "https://example.test", secret: "fixture" })
+}
+
+test "accounts store only private regular files" {
+    if std.os.target() == .Windows { return }
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("accounts")?
+        defer { let _ = try std.r#test.TempDir.close(move tmp) }
+        let path = std.path.join(tmp.path(),"account-0")
+        assert read_account_file(path).is_none()
+        assert account_file(path,"first")
+        assert (std.sys.Fs.stat(path)?.mode & 0o777) == 0o600
+        assert account_file(path,"second")
+        assert read_account_file(path) == .Some("second")
+        let link = std.path.join(tmp.path(),"link")
+        std.sys.Fs.symlink(path,link)?
+        assert read_account_file(link).is_none()
+        assert !account_file(link,"replacement")
+        assert std.sys.Fs.read_text(path)? == "second"
+    }
+}
+
+test "accounts replace and clear the whole session atomically" {
+    provide { Vault, AccountFixture, AccountEnv } {
+        let a = Account { kind: 1, address: "https://first.test", secret: "first" }
+        publish_account(1,std.json.encode(a))
+        defer publish_account(1,"")
+        let .Some(first) = active_account(1) else { assert false
+            return }
+        assert first.address == a.address && first.secret == a.secret
+        a.address = "https://second.test"
+        a.secret = "fixture-key"
+        publish_account(1,std.json.encode(a))
+        let .Some(second) = active_account(1) else { assert false
+            return }
+        assert second.address == a.address && second.secret == a.secret
+        assert authenticated(request(.Subsonic,first.address,"search",""),.Subsonic,first.address).is_none()
+        let .Some(cmd) = authenticated(request(.Subsonic,a.address,"search",""),.Subsonic,a.address) else { assert false
+            return }
+        assert cmd.env == .Some(["EARGASM_SUBSONIC_KEY=fixture-key"])
+        for arg in cmd.args { assert !arg.contains("fixture-key") }
+        let jelly = Account { kind: 0, address: "https://another.test", secret: "fixture-key" }
+        publish_account(0,std.json.encode(jelly))
+        defer publish_account(0,"")
+        assert active_account(0).is_none()
+        publish_account(1,"")
+        assert active_account(1).is_none()
+    }
+}
+
+test "accounts never retain a key after editing its destination" {
+    let draft = Accounts { address: "https://host.test", secret: "fixture" }
+    assert account_mask(draft.secret) == account_mask("x")
+    assert account_mask("").is_empty()
+    account_edit(mut draft,"/music",false,false)
+    assert draft.secret.is_empty() && draft.address == "https://host.test/music"
+    draft.focus_key = true
+    account_edit(mut draft,"fixture",false,false)
+    account_edit(mut draft,"\nunsafe",false,false)
+    assert draft.secret == "fixture" && !draft.message.is_empty()
+    draft.focus_key = false
+    account_edit(mut draft,"",true,false)
+    assert draft.secret.is_empty()
+}
+
+/// Supply only a host override. An absent key must never fall back to a
+/// session credential, even when the session is otherwise valid.
+priv layer AccountFixture: std.sys.Env {
+    fn var(name: str) -> Option<str> {
+        if name == "EARGASM_JELLYFIN" { .Some("https://override.test") } else { .None }
+    }
+    fn var_bytes(_name: str) -> Option<std.bytes.Bytes> { .None }
+    fn vars_bytes() -> Vec<std.sys.EnvEntryBytes> { [] }
+    fn arg(_i: u64) -> Option<str> { .None }
+    fn arg_bytes(_i: u64) -> Option<std.bytes.Bytes> { .None }
+    fn hostname() -> str fails { std.sys.IoError } { "localhost" }
+}
+
+test "accounts discard draft credentials on cancel and never prefill old keys" {
+    let p = Player { lib: initial() }
+    for i in 0..4 { p.accounts.status.push(AccountStatus { enabled: i == 0, address: "https://fixture.test" }) }
+    account_action(mut p,0)
+    assert p.accounts.open && p.accounts.secret.is_empty()
+    account_edit(mut p.accounts,"fixture-key",false,false)
+    assert !std.json.encode(p.lib).contains("fixture-key")
+    account_action(mut p,2)
+    assert p.accounts.secret.is_empty()
+    account_action(mut p,1)
+    account_action(mut p,10)
+    assert p.accounts.confirm && p.accounts.pending == 0
+    account_action(mut p,10)
+    assert p.accounts.pending == 10
+    account_action(mut p,5)
+    assert !p.accounts.open && p.accounts.pending == 0 && p.accounts.secret.is_empty()
+}
+
+test "accounts apply and remove optional Cider credentials without touching disk" {
+    provide { Desk, Vault, AccountFixture, AccountEnv, std.sys.MemFs } {
+        let p = Player { lib: initial() }
+        for i in 0..4 { p.accounts.status.push(AccountStatus { enabled: i == 0 }) }
+        defer publish_account(3,"")
+        account_action(mut p,0)
+        account_action(mut p,4)
+        account_edit(mut p.accounts,"19884",false,false)
+        account_action(mut p,7)
+        account_edit(mut p.accounts,"fixture-key",false,false)
+        account_action(mut p,9)
+        apply_account(mut p)
+        assert p.cider_enabled && p.accounts.secret.is_empty()
+        let .Some(cider_account) = active_account(3) else { assert false
+            return }
+        assert cider_account.address == "19884" && cider_account.secret == "fixture-key"
+        account_action(mut p,6)
+        account_edit(mut p.accounts,"",false,true)
+        account_edit(mut p.accounts,"19885",false,false)
+        account_action(mut p,9)
+        apply_account(mut p)
+        let .Some(changed) = active_account(3) else { assert false
+            return }
+        assert changed.address == "19885" && changed.secret.is_empty()
+        account_action(mut p,10)
+        account_action(mut p,10)
+        apply_account(mut p)
+        assert !p.cider_enabled && active_account(3).is_none()
+        assert !std.sys.Fs.exists(account_path(3))?
+    }
+}
+
+test "replacing a server account waits for writes and clears previous playlist rows" {
+    provide { Desk, Vault, AccountFixture, AccountEnv, std.sys.MemFs } {
+        let p = Player { lib: initial() }
+        for i in 0..4 { p.accounts.status.push(AccountStatus {}) }
+        go(mut p,.Liked)
+        go(mut p,.Search)
+        lookup(mut p,.Jellyfin,"old",0)
+        receive_lookup(mut p,p.lookup.ticket,.Some([Remote { server:.Jellyfin,id:"1",title:"Old",artist:"",album:"" }]))
+        go(mut p,.Settings)
+        defer publish_account(1,"")
+        account_action(mut p,0)
+        account_action(mut p,2)
+        account_edit(mut p.accounts,"https://music.example.org",false,false)
+        account_action(mut p,7)
+        account_edit(mut p.accounts,"fixture-key",false,false)
+        p.server_lists = ServerLists { busy: true, prefix: "old" }
+        account_action(mut p,9)
+        apply_account(mut p)
+        assert !p.connected && p.server_lists.busy
+        p.server_lists.busy = false
+        p.server_reports = 1
+        account_action(mut p,9)
+        apply_account(mut p)
+        assert !p.connected && p.server_lists.prefix == "old"
+        assert p.visits.len() == 3
+        p.server_reports = 0
+        account_action(mut p,9)
+        apply_account(mut p)
+        assert p.connected && p.server_lists.prefix.is_empty()
+        assert p.visits.len() == 2
+        return_page(mut p)
+        assert p.page == .Liked && p.remote.is_empty()
+    }
+}

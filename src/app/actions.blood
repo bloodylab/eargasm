@@ -1,0 +1,620 @@
+namespace eargasm
+
+priv fn clear_editors(mut p: Player) {
+    if p.accounts.open { close_accounts(mut p) }
+    p.server_lists.open = false
+    p.server_lists.selecting = false
+    p.server_lists.draft = .None
+    p.market_picker = false
+    p.stage_picker = false
+    p.menu = .None
+    if p.naming { p.query = "" }
+    p.editing = false
+    p.naming = false
+    p.edit_mode = 0
+    p.seed = .None
+    p.binding = .None
+    p.quick = false
+    p.source = .None
+    p.column_drag = .None
+    p.drag = .None
+    p.scrub = .None
+}
+
+priv fn toggle_like(mut p: Player, id: u64, now: f64) {
+    if id >= p.lib.songs.len() { return }
+    p.lib.songs[id].liked = !p.lib.songs[id].liked
+    p.heart_track = if p.lib.motion && !p.lib.battery { .Some(id) } else { .None }
+    p.heart_start = now
+    if p.page == .Liked || p.page == .Playlist { refresh(mut p) }
+}
+
+/// Route both key bindings and pointer actions through the same transport.
+priv fn dispatch(mut p: Player, a: Action) needs { Desk, std.sys.Fs } {
+    if a is .Idle { return }
+    if !(a is .Eq(_)) { p.eq_drag = false; p.eq_compare = false }
+    // Mini has no visible text inputs. Native and CLI navigation restore
+    // the full window before dispatching editor actions.
+    if p.mini {
+        match a {
+            .Search | .NewList | .Edit(_) | .Go(.Search) | .StopAt | .Proxy(2) | .Markets |
+            .Bind(_) | .Quick | .Account(_) | .ServerLists(_) => return,
+            _ => {},
+        }
+    }
+    if a is .Drag(i,handle) {
+        begin_queue_drag(mut p,i,handle,Desk.y(),Desk.now())
+        return
+    }
+    if !(a is .Drop(_)) { p.drag = .None }
+    if a is .Account(op) {
+        account_action(mut p,op)
+        return
+    }
+    if p.accounts.open { close_accounts(mut p) }
+    if p.server_lists.open && !(a is .ServerLists(_)) { server_list_action(mut p,.Close) }
+    if a is .ColumnDrag(field) {
+        p.column_drag = .Some(field)
+        return
+    }
+    if a is .DismissNotice {
+        p.notice = Notice {}
+        return
+    }
+    if p.market_picker && !(a is .Market(_)) {
+        p.market_picker = false
+        if a is .Dismiss { return }
+    }
+    if p.quick {
+        p.quick = false
+        p.query = ""
+        if a is .Dismiss { return }
+    }
+    match a {
+        .Play(_) | .Select(_) | .Next | .Prev | .Mix | .Shuffle | .Repeat | .Seek(_) | .Block(_) |
+        .Insert(_,_) | .Add(_,_) | .Remove(_) | .Drop(_) | .Clear | .ToggleDemos | .ChooseOutput(_) |
+        .Native(34) | .Fade | .Level | .Speed => cancel_handoff(mut p),
+        _ => {},
+    }
+    match a {
+        .PlayMatches | .Matched(_) | .Play(_) | .Select(_) | .Toggle | .Next | .Prev | .Mix | .Seek(_) | .Drop(_) |
+        .Cider(_) | .Native(30) | .Native(31) | .Native(33) | .Native(34) => p.server_ticket += 1,
+        .Clear | .ToggleDemos => {
+            p.server_ticket += 1
+            p.queue_ticket += 1
+        },
+        _ => {},
+    }
+    let from_menu = p.menu
+    p.menu = .None
+    if !(a is .Tint(_,_)) && !(a is .Eq(_)) { p.dirty = true }
+    match a {
+        .RuleChoice(row,col) => if editing_rule(p) { p.query = change_rule(p.query,row,col) },
+        .ClearRule => if editing_rule(p) { p.query = "" },
+        .ApplyRule => if editing_rule(p) && valid_rule(p.query) {
+            if commit_edit(mut p) is .List(index) {
+                p.list = index
+                go(mut p,.Playlist)
+            }
+        },
+        .Span(span) => p.span = span,
+        .Calendar(day) => p.calendar_day = if p.calendar_day == day { 0 } else { day },
+        .Columns(mask) => if mask <= 255 { p.lib.columns = mask },
+        .ColumnDrag(_) => {},
+        .MoveColumn(from,to) => move_song_column(mut p.lib,from,to),
+        .FindLyrics => request_lyrics(mut p),
+        .Idle | .DismissNotice => {},
+        .Bind(slot) => p.binding = .Some(slot),
+        .KeysPage(i) => {
+            p.key_page = i
+            p.binding = .None
+        },
+        .Defaults => {
+            p.lib.bindings.clear()
+            p.binding = .None
+        },
+        .Quick => {
+            if !p.mini {
+                p.quick = true
+                p.query = ""
+                p.naming = false
+                p.editing = false
+            }
+        },
+        .Favorite => if current(p.lib) is .Some(id) { toggle_like(mut p,id,Desk.now()) },
+        .Background => p.lib.background = !p.lib.background,
+        .Awake => p.lib.awake = !p.lib.awake,
+        .Alerts => p.lib.alerts = !p.lib.alerts,
+        .Proxy(mode) => {
+            if mode == 2 {
+                p.naming = true
+                p.edit_mode = 5
+                p.query = if p.proxy.contains("://") { p.proxy.clone() } else { "" }
+            } else {
+                p.pending_proxy = if mode == 0 { "system" } else { "direct" }
+                p.naming = false
+                p.edit_mode = 0
+                p.query = ""
+            }
+        },
+        .StopAt => {
+            p.naming = true
+            p.edit_mode = 4
+            p.query = ""
+        },
+        .Markets => {
+            p.market_picker = true
+            p.market_scroll = 0
+            p.market_filter = ""
+        },
+        .Market(rank) => {
+            if !p.market_picker { return }
+            let .Some(code) = market_choice(p.market_filter,rank) else { return }
+            p.market_picker = false
+            p.market = code.clone()
+            p.lib.chart_country = move code
+            dispatch(mut p,.Explore(0))
+        },
+        .Explore(i) => {
+            let terms = explore_terms()
+            if i >= terms.len() { return }
+            p.query = terms[i].clone()
+            go(mut p,.Search)
+            let kind = if i == 0 { Server.Chart } else { Server.Playlist }
+            if i == 0 { p.query = p.market.clone() }
+            let term = p.query.clone()
+            lookup(mut p,kind,term,0)
+        },
+        .Native(code) => {
+            if (code == 30 && !p.playing) || (code == 31 && p.playing) { toggle(mut p) }
+            if code == 33 { halt(mut p) }
+            else if code == 34 { jump(mut p,Desk.requested().to_f32()) }
+            else if code == 35 && p.lib.background { Desk.window(32) }
+            else if code == 3 || code == 35 { p.quitting = true }
+            else if code == 25 || code == 26 { Desk.window(code) }
+            else if code == 27 { Desk.show() }
+            else if code == 28 && !p.mini && Desk.popup() == 0 { p.quick = true
+                p.query = "" }
+        },
+        .Shelf(n) => {
+            p.category = n
+            p.expanded = .None
+            p.scroll = 0
+            refresh(mut p)
+        },
+        .Expand(i) => {
+            if i < p.tiles.len() {
+                p.expanded = if p.expanded == .Some(i) { .None } else { .Some(i) }
+                refresh(mut p)
+                if p.expanded.is_some() {
+                    let layout = shelf_layout(p)
+                    p.scroll = (i.to_i32() / layout.columns) * layout.step
+                }
+            }
+        },
+        .Go(page) => go(mut p,page),
+        .Back => {
+            if in_tracks(p) { parent_results(mut p)
+                return }
+            if browsing_episodes(p) { back_to_shows(mut p)
+                return }
+            if p.page == .Settings {
+                if p.settings_tab == 11 { dispatch(mut p,.Tab(14)); return }
+                if p.settings_tab >= 4 || !p.outputs.is_empty() {
+                    let tab = settings_section(p.settings_tab)
+                    dispatch(mut p,.Tab(tab))
+                    return
+                }
+            }
+            if p.page == .Library && p.expanded.is_some() {
+                p.expanded = .None
+                refresh(mut p)
+                return
+            }
+            return_page(mut p)
+        },
+        .Dismiss => {
+            if from_menu.is_some() { return }
+            p.seed = .None
+            p.edit_mode = 0
+            p.query = ""
+            p.naming = false
+            p.editing = false
+            if p.page == .Search { return_page(mut p) }
+        },
+        .Search => {
+            p.query = ""
+            go(mut p,.Search)
+        },
+        .Edit(mode) => {
+            if p.list < p.lib.lists.len() {
+                p.query = if mode == 1 { p.lib.lists[p.list].name.clone() } else if mode == 2 { p.lib.lists[p.list].rule.clone() } else { "" }
+                p.edit_mode = mode
+                p.naming = true
+                p.editing = false
+            }
+        },
+        .Folder(i) => {
+            p.section = if i < p.lib.lists.len() { folder_name(p.lib.lists[i].name) } else { "" }
+            p.rail_scroll = 0
+        },
+        .NewList => {
+            if p.page == .Playing { go(mut p,.Home) }
+            p.seed = from_menu
+            p.edit_mode = 0
+            p.query = ""
+            p.editing = false
+            p.naming = true
+        },
+        .List(i) => {
+            if i >= p.lib.lists.len() { return }
+            if p.page != .Playlist || p.list != i { remember_page(mut p) }
+            p.list = i
+            enter_page(mut p,.Playlist)
+        },
+        .Import => p.pending.push(.Path("")),
+        .News => more_news(mut p),
+        .MoreTracks => if in_tracks(p) && !fetching(p) && !p.parent.next.is_empty() { retry_lookup(mut p) },
+        .RetryLookup => retry_lookup(mut p),
+        .Releases(i) => show_releases(mut p,i),
+        .Subscriptions => saved_shows(mut p),
+        .Subscribe(i) => subscribe(mut p,i),
+        .Account(_) => {},
+        .ServerLists(op) => server_list_action(mut p,op),
+        .Episode(i,now) => choose_episode(mut p,i,if now { .Play } else { .Queue }),
+        .Episodes(i) => open_episodes(mut p,i),
+        .Shows => back_to_shows(mut p),
+        .OpenShow => if browsing_episodes(p) {
+            let link = destination_url(p.shows[p.show_index])
+            if !link.is_empty() { Desk.link(link) }
+        },
+        .Find(provider) => {
+            if provider == .Podcast && p.query.trim().is_empty() {
+                saved_shows(mut p)
+                return
+            }
+            let market = std.text.lower(p.query.trim())
+            if provider == .Chart && market_ok(market) {
+                p.market = market.clone()
+                p.lib.chart_country = market.clone()
+            }
+            if provider == .Chart { p.query = p.market.clone() }
+            if p.query.trim().is_empty() {
+                notify(mut p,"Enter a search term first")
+                return
+            }
+            let term = p.query.clone()
+            lookup(mut p,provider,term,0)
+        },
+        .OpenMusic => {
+            if !p.query.trim().is_empty() { Desk.link("https://music.youtube.com/search?q=${encode_part(p.query)}") }
+        },
+        .Cider(play) => {
+            if play && p.playing { toggle(mut p) }
+            p.pending.push(.Cider(if play { "play" } else { "pause" },"{}"))
+        },
+        .More(back) => {
+            let offset = if back { std.num.max(p.offset,25) - 25 } else { p.offset + 25 }
+            if fetching(p) { return }
+            let term = p.server_query.clone()
+            lookup(mut p,.Jellyfin,term,offset)
+        },
+        .Browse => {
+            if !p.query.trim().is_empty() {
+                let term = p.query.clone()
+                lookup(mut p,.Jellyfin,term,0)
+            } else { notify(mut p,"Enter a title or artist first") }
+        },
+        .ServerTrack(i,now) => choose_server(mut p,i,if now { .Play } else { .Queue }),
+        .Download(i) => {
+            if i < p.remote.len() {
+                let t = p.remote[i]
+                if t.server == .Cider {
+                    let href = "/v1/me/library/songs/${encode_part(t.id)}"
+                    p.server_ticket += 1
+                    if p.playing { toggle(mut p) }
+                    p.pending.push(.Cider("play-item-href","{\"href\":${std.json.encode(href)}}"))
+                    return
+                }
+                if t.server != .Jellyfin && t.server != .Subsonic {
+                    let link = destination_url(t)
+                    if !link.is_empty() { Desk.link(link) }
+                    return
+                }
+                choose_server(mut p,i,.Library)
+            }
+        },
+        .Tracks(i) => open_tracks(mut p,i),
+        .OpenParent => if in_tracks(p) {
+            let link = destination_url(p.parent.rows[p.parent.selected])
+            if !link.is_empty() { Desk.link(link) }
+        },
+        .PlayMatches => {
+            let ids = matched_queue(p)
+            if ids.is_empty() { notify(mut p,"No available local songs")
+                return }
+            cancel_handoff(mut p)
+            p.lib.queue = move ids
+            p.lib.cursor = 0
+            start(mut p,0)
+        },
+        .Matched(i) => {
+            let id = p.local_hits.lookup(i) ?? return
+            if !remote_view(p) || i >= p.remote.len() || id >= p.lib.songs.len() || p.lib.songs[id].missing { return }
+            apply_library_action(mut p,id,.Play)
+        },
+        .Play(i) => {
+            if i < p.visible.len() {
+                if p.lib.songs[p.visible[i]].missing {
+                    notify(mut p,"File missing. Reconnect its folder and rescan.")
+                    return
+                }
+                p.lib.queue = p.visible.clone()
+                p.lib.cursor = i
+                start(mut p,i)
+            }
+        },
+        .Select(i) => start(mut p,i),
+        .Toggle => toggle(mut p),
+        .Next => skip(mut p,false,false),
+        .Prev => skip(mut p,false,true),
+        .Shuffle => p.lib.shuffle = !p.lib.shuffle,
+        .Repeat => p.lib.mode = (p.lib.mode + 1) % 3,
+        .Mix => {
+            if !p.visible.is_empty() {
+                p.lib.shuffle = true
+                let queue: Vec<u64> = []
+                for id in p.visible {
+                    if !p.lib.songs[id].blocked && !p.lib.songs[id].missing { queue.push(id) }
+                }
+                if queue.is_empty() { notify(mut p,"All songs in this view are excluded")
+                    return }
+                p.lib.queue = move queue
+                let pos = Desk.rng(0,p.lib.queue.len().to_i32() - 1).to_u64()
+                p.lib.cursor = pos
+                start(mut p,pos)
+            }
+        },
+        .Scrub(seconds) => p.scrub = .Some(seconds),
+        .Seek(seconds) => {
+            if !p.loaded && !p.lib.queue.is_empty() {
+                let pos = p.lib.cursor
+                start(mut p,pos)
+                if p.playing { toggle(mut p) }
+            }
+            jump(mut p,seconds)
+        },
+        .Volume(v) => {
+            p.lib.volume = std.num.min(100,v)
+            p.lib.muted = false
+        },
+        .Mute => p.lib.muted = !p.lib.muted,
+        .Like(id) => {
+            toggle_like(mut p,id,Desk.now())
+            if from_menu == .Some(id) { p.menu = from_menu }
+        },
+        .Pin(id) => {
+            p.lib.songs[id].pinned = !p.lib.songs[id].pinned
+            if p.page == .Pinned || p.page == .Home && p.order == 0 { refresh(mut p) }
+        },
+        .Block(id) => {
+            p.lib.songs[id].blocked = !p.lib.songs[id].blocked
+            refresh(mut p)
+        },
+        .Rate(id,stars) => {
+            p.lib.songs[id].stars = if p.lib.songs[id].stars == stars { 0 } else { stars }
+            if p.page == .Rated || p.page == .Playlist { refresh(mut p) }
+        },
+        .Album(id) => open_detail(mut p,.Album,id),
+        .Artist(id) => open_detail(mut p,.Artist,id),
+        .Genre(id) => open_detail(mut p,.Genre,id),
+        .Menu(id) => {
+            p.menu_scroll = 0
+            p.menu_start = p.frame_time
+            p.menu = .Some(id)
+        },
+        .Explicit(id) => {
+            p.lib.songs[id].explicit = !p.lib.songs[id].explicit
+            p.lib.songs[id].explicit_override = true
+            refresh(mut p)
+        },
+        .Follow(id) => {
+            let artist = p.lib.songs[id].artist.clone()
+            if p.lib.followed.contains(artist) { p.lib.followed.retain { v => v != artist } }
+            else { p.lib.followed.push(move artist) }
+            refresh(mut p)
+        },
+        .Source(i) => p.source = .Some(i),
+        .Insert(id,pos) => {
+            let n = p.lib.queue.len()
+            if n < LIMIT && pos <= n {
+                p.lib.queue.insert(pos,id) ?? return
+                if n > 0 && pos <= p.lib.cursor { p.lib.cursor += 1 }
+            }
+        },
+        .Column => p.lib.column = (p.lib.column + 1) % 6,
+        .Order(i) => {
+            p.reverse = p.order == i && !p.reverse
+            p.order = i
+            refresh_order(mut p)
+        },
+        .Add(id,next) => {
+            if p.lib.queue.len() < LIMIT {
+                if next && !p.lib.queue.is_empty() {
+                    let at = p.lib.cursor + 1
+                    p.lib.queue.insert(at,id) ?? return
+                } else { p.lib.queue.push(id) }
+                p.panel = 1
+                announce(mut p,IC_CHECK,"Added to queue")
+            }
+        },
+        .Include(i,id) => {
+            if i < p.lib.lists.len() {
+                if !p.lib.lists[i].rule.is_empty() {
+                    notify(mut p,"Edit the smart rule to change membership")
+                    return
+                }
+                let songs = p.lib.lists[i].songs
+                if songs.contains(id) { p.lib.lists[i].songs.retain { v => v != id } }
+                else if songs.len() < LIMIT { p.lib.lists[i].songs.push(id) }
+                if p.page == .Playlist { refresh(mut p) }
+            }
+        },
+        .Remove(i) => {
+            if i != p.lib.cursor && i < p.lib.queue.len() {
+                let _ = p.lib.queue.remove(i) ?? return
+                if i < p.lib.cursor { p.lib.cursor -= 1 }
+            }
+        },
+        .Drag(_,_) => {},
+        .Drop(i) => {
+            if p.drag is .Some(src) {
+                reorder(mut p.lib,src,i)
+            }
+            p.drag = .None
+        },
+        .Clear => {
+            let keep = current(p.lib)
+            p.lib.demo_queue.clear()
+            p.lib.queue.clear()
+            p.lib.cursor = 0
+            if keep is .Some(id) { p.lib.queue.push(id) }
+        },
+        .Panel(n) => {
+            if p.page == .Playing {
+                if p.lib.composition == 5 { p.lib.composition = 0 }
+                p.lib.stage = if n == stage_panel(p.lib.stage) || n == 0 { 1 } else if n == 1 { 0 } else { 2 }
+            } else { p.panel = if p.panel == n { 0 } else { n } }
+            p.side_scroll = 0
+        },
+        .Sort => {
+            p.order = (p.order + 1) % 10
+            p.reverse = false
+            refresh_order(mut p)
+        },
+        .Tab(i) => {
+            p.outputs.clear()
+            if p.edit_mode == 5 || p.edit_mode == 6 { p.naming = false
+                p.edit_mode = 0
+                p.query = "" }
+            p.accent_draft = .None
+            p.accent_drag = .None
+            p.settings_tab = i
+        },
+        .Eq(op) => eq_action(mut p,op),
+        .Pitch(value) => p.lib.pitch = std.num.clamp(value,-12,12),
+        .Correction(band,value) => correct_band(mut p.lib.calibration,band,value),
+        .Compare(on) => p.lib.calibration.active = on,
+        .ResetCalibration => p.lib.calibration = Calibration {},
+        .Outputs => {
+            p.outputs = list_outputs()
+            p.output_page = 0
+        },
+        .OutputPage(page) => if page * 5 < p.outputs.len() { p.output_page = page },
+        .ChooseOutput(index) => choose_output(mut p,index),
+        .StagePicker => p.stage_picker = !p.mini && p.page == .Playing && !p.stage_picker,
+        .Compose(i) => if i <= 5 {
+            p.lib.composition = i
+            if i == 5 { p.lib.stage = 5 }
+            else if p.lib.stage > 2 { p.lib.stage = 1 }
+        },
+        .Atmosphere(i) => if i <= 3 {
+            p.lib.atmosphere = i
+            if i == 3 && p.lib.scenery.is_empty() { notify(mut p,"Drop a JPG or PNG here to set the background") }
+        },
+        .Sensitivity(i) => p.lib.sensitivity = std.num.min(i,100),
+        .Drift(i) => p.lib.drift = std.num.min(i,100),
+        .Visualizer(i) => if i < SCENE_COUNT {
+            p.lib.visualizer = i
+            if p.lib.stage > 2 { p.lib.stage = 1 }
+            if p.lib.composition == 5 { p.lib.composition = 0 }
+        },
+        .ProgressStyle(i) => if i <= 2 { p.lib.progress_style = i },
+        .VisualSettings => {
+            go(mut p,.Settings)
+            p.settings_tab = 12
+        },
+        .PreviewStage => {
+            p.lib.stage = if p.lib.composition == 5 { 5 } else { 1 }
+            go(mut p,.Playing)
+        },
+        .Palette => {
+            p.lib.palette = if p.lib.custom_accent { 0 } else { next_palette(p.lib.palette) }
+            p.lib.custom_accent = false
+        },
+        .Theme(i) => if i <= ALBUM_COLOR {
+            p.lib.palette = i
+            p.lib.custom_accent = false
+        },
+        .Tint(draft,drag) => if p.settings_tab == 11 {
+            p.accent_draft = .Some(draft)
+            p.accent_drag = drag
+        },
+        .ApplyAccent => if p.settings_tab == 11 {
+            if p.accent_draft is .Some(draft) { p.lib.accent_rgb = draft_rgb(draft) }
+            p.lib.palette = 0
+            p.lib.custom_accent = true
+            p.accent_draft = .None
+            p.accent_drag = .None
+            p.settings_tab = 14
+        },
+        .Backdrop => p.lib.backdrop = (p.lib.backdrop + 1) % 4,
+        .Strength(value) => p.lib.strength = std.num.min(value,100),
+        .Season => p.lib.season = (p.lib.season + 1) % 5,
+        .Wallpaper => p.lib.wallpaper = !p.lib.wallpaper,
+        .Hide => p.lib.hide = !p.lib.hide,
+        .Shape => p.lib.shape = (p.lib.shape + 1) % 4,
+        .Level => p.lib.level = !p.lib.level,
+        .Room => p.lib.space = (p.lib.space + 1) % 4,
+        .Bass => p.lib.bass = if p.lib.bass >= 6 { -6 } else { p.lib.bass + 2 },
+        .Treble => p.lib.treble = if p.lib.treble >= 6 { -6 } else { p.lib.treble + 2 },
+        .Battery => p.lib.battery = !p.lib.battery,
+        .Duration => p.lib.timer = match p.lib.timer { 15 => 30, 30 => 45, 45 => 60, 60 => 90, 90 => 120, _ => 15 },
+        .Glass => p.lib.glass = !p.lib.glass,
+        .GlassLevels(transparency,blur) => {
+            p.lib.transparency = std.num.min(transparency,100)
+            p.lib.blur = std.num.min(blur,100)
+        },
+        .Motion => p.lib.motion = !p.lib.motion,
+        .Speed => p.lib.speed = if p.lib.speed >= 200 { 50 } else { std.num.min(200,p.lib.speed + 25) },
+        .Watch => {
+            p.lib.watch = !p.lib.watch
+            p.watch_at = 0.0
+        },
+        .Fade => {
+            if p.lib.beats { p.lib.beats = false
+                p.lib.fade = 0 }
+            else if p.lib.adaptive { p.lib.adaptive = false
+                p.lib.beats = true
+                p.lib.fade = 0 }
+            else if p.lib.fade >= 10 { p.lib.adaptive = true }
+            else { p.lib.fade = std.num.min(10,p.lib.fade + 2) }
+        },
+        .Effect => p.lib.effect = (p.lib.effect + 1) % 5,
+        .Timer => p.sleep_end = if p.sleep_end > 0.0 { 0.0 } else { Desk.now() + p.lib.timer.to_f64() * 60.0 },
+        .Stage => {
+            p.lib.stage = (p.lib.stage + 1) % 7
+            if p.lib.stage == 5 { p.lib.composition = 5 }
+            else if p.lib.composition == 5 { p.lib.composition = 0 }
+        },
+        .Mini => {
+            p.mini = !p.mini
+            if p.mini { clear_editors(mut p) }
+            Desk.compact(if p.mini { 1 + p.lib.shape.to_i32() } else { 0 })
+        },
+        .Full => Desk.full(),
+        .Copy(i) => {
+            if i < p.lyrics.len() {
+                if p.marked.is_none() { p.marked = .Some(i) }
+                p.mark_end = i
+                Desk.copy(lyric_range(p.lyrics,p.marked ?? i,i))
+                announce(mut p,IC_CHECK,"Lyrics copied")
+            }
+        },
+        .MusicSources => {
+            go(mut p,.Settings)
+            p.settings_tab = 13
+        },
+        .ToggleDemos => toggle_demos(mut p),
+    }
+}

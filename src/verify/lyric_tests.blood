@@ -1,0 +1,83 @@
+namespace eargasm
+
+priv fn lyric_fixture() -> Track {
+    Track { path: "/music/secret.ogg", title: "Test & Probe",artist: "Fixture",album: "Private",duration: 182 }
+}
+
+priv fn mock_lyric(body: str) -> str {
+    "{\"trackName\":\"Test & Probe\",\"artistName\":\"Fixture\",\"duration\":182,$body}"
+}
+
+test "lyrics disclose only encoded title and artist on request" {
+    let .Some(q) = lyric_query(lyric_fixture()) else { assert false
+        return }
+    assert lyric_url(q) == "https://lrclib.net/api/search?track_name=test%20%26%20probe&artist_name=fixture"
+    assert q.key.len() == 64
+    let invalid = lyric_fixture()
+    invalid.artist = "Local files"
+    assert lyric_query(invalid).is_none()
+    invalid.artist = "Fixture"
+    invalid.duration = 0
+    assert lyric_query(invalid).is_none()
+}
+
+test "lyrics prefer synchronized recordings, reject unrelated tracks and fall back to plain lines" {
+    let .Some(q) = lyric_query(lyric_fixture()) else { assert false
+        return }
+    let plain = mock_lyric("\"syncedLyrics\":null,\"plainLyrics\":\"Fixture one\\n\\nFixture two\"")
+    let timed = mock_lyric("\"syncedLyrics\":\"[00:02.30]Trial\\n[05:00]Too late\"").replace("182","183.4")
+    let instrumental = plain.replace("\"syncedLyrics\":null","\"instrumental\":true")
+    assert find_words(q,"[$instrumental]").is_none()
+    assert find_words(q,"[$plain]".replace("182","185")).is_none()
+    assert find_words(q,"[$plain]".replace("Fixture","Wrong")).is_none()
+    assert find_words(q,"[$plain]".replace("Test","Different")).is_none()
+    assert find_words(q,"[").is_none()
+    let .Some(item) = find_words(q,"[{},$plain,$timed]") else { assert false
+        return }
+    let synced = parse_words(std.json.Cursor.new(item),q.duration)
+    assert !synced.plain && synced.lines.len() == 1 && synced.lines[0].at == 2300
+    let .Some(fallback) = find_words(q,"[$plain]") else { assert false
+        return }
+    let words = parse_words(std.json.Cursor.new(fallback),q.duration)
+    assert words.plain && words.lines.len() == 2 && words.lines[1].text == "Fixture two"
+}
+
+test "lyric cache is offline, bounded by recording identity and subordinate to sidecars" {
+    provide { Desk, std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/cache")?
+        std.sys.Fs.make_dir_all("/music")?
+        let .Some(q) = lyric_query(lyric_fixture()) else { assert false
+            return }
+        let item = mock_lyric("\"plainLyrics\":\"Saved\"")
+        assert cache_words("/cache/lyrics",q.key,item)
+        let p = Player { lib: Library { songs:[lyric_fixture()],queue:[0],demos:false }, lyric_dir: "/cache/lyrics" }
+        select_lyrics(mut p,0)
+        assert p.plain_lyrics && p.lyrics.len() == 1 && p.lyrics[0].text == "Saved"
+        assert p.pending.is_empty()
+        std.sys.write_text("/music/secret.lrc","[00:01]Local")?
+        select_lyrics(mut p,0)
+        assert !p.plain_lyrics && p.lyrics.len() == 1 && p.lyrics[0].text == "Local"
+        p.lyrics.clear()
+        request_lyrics(mut p)
+        request_lyrics(mut p)
+        assert p.pending.len() == 1
+        receive_lyrics(mut p,"older request",.Missing)
+        assert p.lyric_request == q.key
+        p.lib.songs[0].title = "Now playing"
+        receive_lyrics(mut p,q.key,.Found(parse_words(std.json.Cursor.new(item),182),true))
+        assert p.lyrics.is_empty() && p.lyric_request.is_empty()
+    }
+}
+
+test "reading aids are dictionary free and preserve supplied translations" {
+    assert latin_line("한국") == "hanguk"
+    assert latin_line("ショット") == "shotto"
+    assert latin_line("きょう") == "kyou"
+    assert latin_line("Мир") == "Mir"
+    assert latin_line("κόσμος") == "kosmos"
+    assert latin_line("かな字").is_empty()
+    assert latin_line("Local").is_empty()
+    let lines: Vec<Line> = [Line { at: 0,text: "한국",alternate: "Manual" }]
+    annotate_lyrics(mut lines)
+    assert lines[0].alternate == "Manual"
+}

@@ -1,0 +1,90 @@
+namespace eargasm
+
+@derive(Copy, std.Json)
+pub struct Calibration {
+    active: bool = false
+    balance: i64 = 0
+    low: i64 = 0
+    warmth: i64 = 0
+    middle: i64 = 0
+    presence: i64 = 0
+    air: i64 = 0
+}
+
+priv fn band_value(c: Calibration, band: u64) -> i64 {
+    match band {
+        0 => c.balance, 1 => c.low, 2 => c.warmth, 3 => c.middle,
+        4 => c.presence, 5 => c.air, _ => 0
+    }
+}
+
+priv fn valid_calibration(c: Calibration) -> bool {
+    for i in 0..6 {
+        let v = band_value(c,i)
+        if v < -6 || v > 6 { return false }
+    }
+    true
+}
+
+priv fn correct_band(mut c: Calibration, band: u64, value: i64) {
+    let v = std.num.clamp(value,-6,6)
+    match band {
+        0 => c.balance = v, 1 => c.low = v, 2 => c.warmth = v,
+        3 => c.middle = v, 4 => c.presence = v, 5 => c.air = v,
+        _ => return
+    }
+    c.active = true
+}
+
+/// The active settings stay in Library, including for old profiles. Only
+/// inactive routes need snapshots. An empty key follows the system output.
+@derive(std.Json)
+pub struct SoundProfile {
+    calibration: Calibration = Calibration {}
+    eq: Equalizer = Equalizer {}
+    key: str
+    bass: i64 = 0
+    treble: i64 = 0
+    effect: u64 = 0
+    space: u64 = 0
+    level: bool = false
+}
+
+priv fn valid_outputs(l: Library) -> bool {
+    if !valid_equalizer(l) || !valid_calibration(l.calibration) { return false }
+    if !l.output.is_empty() && l.output.len() != 64 { return false }
+    if l.output_name.len() > 255 || l.output_name.contains("\0") || l.profiles.len() > 128 { return false }
+    let used: Set<str> = Set.new()
+    for profile in l.profiles {
+        if !valid_gains(profile.eq.gains) || !valid_calibration(profile.calibration) { return false }
+        if profile.key == l.output || !used.insert(profile.key.clone()) { return false }
+        if !profile.key.is_empty() && profile.key.len() != 64 { return false }
+        if profile.effect > 4 || profile.space > 3 || profile.bass < -6 || profile.bass > 6 ||
+            profile.treble < -6 || profile.treble > 6 { return false }
+    }
+    true
+}
+
+priv fn activate_profile(mut l: Library, key: str, name: str) {
+    if key == l.output { return }
+    let next = SoundProfile { key: key.clone() }
+    for i in 0..l.profiles.len() {
+        if l.profiles[i].key == key {
+            next = l.profiles.remove(i) ?? return
+            break
+        }
+    }
+    if l.profiles.len() >= 128 { let _ = l.profiles.remove(0) ?? return }
+    l.profiles.push(SoundProfile { key: l.output.clone(), bass: l.bass, treble: l.treble,
+        calibration: l.calibration, eq: Equalizer { active: l.eq.active, gains: l.eq.gains.clone() },
+        effect: l.effect, space: l.space, level: l.level })
+    l.output = key.clone()
+    l.output_name = if key.is_empty() { "" } else { name.clone() }
+    l.calibration = next.calibration
+    l.eq = Equalizer { active: next.eq.active, gains: next.eq.gains.clone() }
+    l.bass = next.bass
+    l.treble = next.treble
+    l.effect = next.effect
+    l.space = next.space
+    l.level = next.level
+}

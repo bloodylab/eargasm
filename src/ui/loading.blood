@@ -1,0 +1,84 @@
+namespace eargasm
+
+/// Stable widths make consecutive frames identical apart from the shader.
+priv fn skeleton_width(available: i32, index: u64) -> i32 {
+    let widths: Vec<i32> = [74,54,86,62,47,69,57]
+    std.num.min(available,360) * widths[index % 7] / 100
+}
+
+priv fn row_skeleton(x: i32, y: i32, w: i32, index: u64, local: bool, provider: Server) needs { Desk } {
+    let left = if local { 68 } else if provider == .Jellyfin { 46 } else if provider == .Podcast || provider == .Episode { 44 } else { 54 }
+    let right = if provider == .Podcast || provider == .Episode { 190 } else if local || provider == .Jellyfin { 148 } else { 128 }
+    let available = w - left - right - 12
+    if local { Desk.shimmer(x + 10,y + 8,44,44,8) }
+    else { Desk.shimmer(x + 12,y + 21,18,18,9) }
+    Desk.shimmer(x + left,y + 13,skeleton_width(available,index),12,6)
+    Desk.shimmer(x + left,y + 37,skeleton_width(available,index + 2)*2/3,9,5)
+    if !local && provider == .Podcast {
+        Desk.shimmer(x + w - 186,y + 14,106,32,16)
+        Desk.shimmer(x + w - 74,y + 14,70,32,16)
+    } else if !local && provider == .Episode {
+        Desk.shimmer(x + w - 186,y + 14,54,32,16)
+        Desk.shimmer(x + w - 128,y + 14,62,32,16)
+        Desk.shimmer(x + w - 62,y + 14,58,32,16)
+    } else if !local && provider == .Jellyfin {
+        Desk.shimmer(x + w - 136,y + 14,67,32,16)
+        Desk.shimmer(x + w - 64,y + 14,60,32,16)
+    } else if local {
+        Desk.shimmer(x + w - 133,y + 25,36,10,5)
+    } else { Desk.shimmer(x + w - 103,y + 25,64,10,5) }
+}
+
+priv fn skeleton_rows(x: i32, top: i32, w: i32, bottom: i32, local: bool, provider: Server) needs { Desk } {
+    if bottom <= top { return }
+    Desk.clip(x,top,w,bottom - top)
+    defer Desk.unclamp()
+    for i in 0..((bottom - top + 61) / 62).to_u64() {
+        row_skeleton(x,top + 62 * i.to_i32(),w,i,local,provider)
+    }
+}
+
+priv fn lyric_skeleton(x: i32, y: i32, w: i32, h: i32) needs { Desk } {
+    let step = if w > 450 { 60 } else { 48 }
+    for i in 0..(h / step).to_u64() {
+        let size = if w > 450 { 20 } else { 13 }
+        let width = skeleton_width(w - 32,i)
+        Desk.shimmer(x + 16,y + step * i.to_i32() + 16,width,size,size / 2)
+    }
+}
+
+priv fn scan_view(p: Player) -> bool {
+    p.scanning && (p.page == .Home || p.page == .Library || p.page == .Discover || p.page == .Artist || p.page == .Search || p.page == .Unplayed)
+}
+
+/// Empty views belong to the requested provider even when no rows arrive.
+/// Refreshing a populated view keeps its content and scroll position intact.
+priv fn result_status(p: Player, mut a: Action, x: i32, w: i32, bottom: i32) -> bool needs { Desk } {
+    let busy = fetching(p)
+    let failed = p.lookup.state == .Unavailable || p.lookup.state == .Busy ||
+        (news_page(p) && !busy && p.news.failures > 0 && p.news.failures == p.news.next)
+    if !p.remote.is_empty() {
+        if busy { Desk.shimmer(x,201,w,3,1) }
+        return false
+    }
+    if busy {
+        skeleton_rows(x,208,w,bottom,false,p.provider)
+        return true
+    }
+    let message = if p.lookup.state == .Busy { "The library is busy" }
+        else if failed { "Couldn’t load results" }
+        else if p.provider == .Episode { "No episodes available" }
+        else if p.provider == .Releases { "No releases found" }
+        else if p.provider == .Podcast && p.server_query.is_empty() { "No subscriptions yet" }
+        else if p.provider == .Chart { "No chart available for this country" }
+        else { "No matches found" }
+    let help = if failed { "Try again or check your connection." }
+        else if p.provider == .Chart { "Choose another country above." }
+        else if p.provider == .Episode || p.provider == .Releases { "Check back later." }
+        else { "Try another search or source." }
+    let cy = 208 + (bottom - 208) / 3
+    Desk.caption(message,-1,x,cy - 28,w,30,18,1,1,WHITE)
+    Desk.caption(help,-1,x,cy + 6,w,24,14,0,1,DIM)
+    if failed && tab("Try again",x + (w - 112) / 2,cy + 44,112,34,14,false) { a = .RetryLookup }
+    true
+}

@@ -1,0 +1,30 @@
+namespace eargasm
+
+/// Numbers match the menu entries in the OS bridge.
+priv fn menu_action(code: i32) -> Action {
+    match code {
+        1 => .Go(.Settings),
+        2 => .Go(.Keys),
+        4 => .Import,
+        5 => .NewList,
+        6 | 15 => .Search,
+        7 => .Toggle,
+        8 => .Prev,
+        9 => .Next,
+        10 => .Shuffle,
+        11 => .Repeat,
+        12 => .Mute,
+        13 => .Timer,
+        14 => .Go(.Home),
+        16 => .Go(.Library),
+        17 => .Go(.Discover),
+        18 => .Go(.Playing),
+        19 => .Panel(1),
+        20 => .Panel(2),
+        21 => .Mini,
+        22 => .Full,
+        23 => .Stage,
+        24 => .Backdrop,
+        _ => .Native(code),
+    }
+}

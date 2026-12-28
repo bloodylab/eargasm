@@ -1,0 +1,31 @@
+; The validated RGB24 input and eight-bit replacement fit unsigned 64-bit
+; arithmetic. Shift, mask and multiply are division, mod and scaling by 256^n.
+(set-logic QF_BV)
+(declare-const rgb (_ BitVec 64))
+(declare-const value (_ BitVec 64))
+(assert (bvule rgb #x0000000000ffffff))
+(assert (bvule value #x00000000000000ff))
+(define-fun component ((x (_ BitVec 64)) (shift (_ BitVec 64))) (_ BitVec 64)
+  (bvand (bvlshr x shift) #x00000000000000ff))
+(define-fun replace ((shift (_ BitVec 64))) (_ BitVec 64)
+  (bvadd (bvsub rgb (bvshl (component rgb shift) shift)) (bvshl value shift)))
+(define-fun r () (_ BitVec 64) (replace (_ bv16 64)))
+(define-fun g () (_ BitVec 64) (replace (_ bv8 64)))
+(define-fun b () (_ BitVec 64) (replace (_ bv0 64)))
+(push)
+(check-sat) ; assumptions
+(assert (bvugt (bvor r (bvor g b)) #x0000000000ffffff))
+(check-sat)
+(pop)
+(push)
+(check-sat) ; assumptions
+(assert (not (= (component r (_ bv16 64)) (component g (_ bv8 64)) (component b (_ bv0 64)) value)))
+(check-sat)
+(pop)
+(push)
+(check-sat) ; assumptions
+(assert (not (and (= (bvand r #x000000000000ffff) (bvand rgb #x000000000000ffff))
+                  (= (bvand g #x0000000000ff00ff) (bvand rgb #x0000000000ff00ff))
+                  (= (bvand b #x0000000000ffff00) (bvand rgb #x0000000000ffff00)))))
+(check-sat)
+(pop)

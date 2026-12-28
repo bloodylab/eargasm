@@ -1,0 +1,76 @@
+namespace eargasm
+
+priv fn server_list_panel(p: Player, mut a: Action, x: i32, y: i32, w: i32, h: i32) needs { Desk } {
+    let v = p.server_lists
+    let jelly = v.server == .Jellyfin
+    let tracks = !v.id.is_empty()
+    let active = !v.prefix.is_empty() || v.busy
+    if tab("Jellyfin",x,y,104,34,14,active && jelly) { a = .ServerLists(.Browse(.Jellyfin)) }
+    if tab("OpenSubsonic",x + 112,y,144,34,14,active && !jelly) { a = .ServerLists(.Browse(.Subsonic)) }
+    let size = (std.num.max(42,h - 138) / 42).to_u64()
+    if v.busy {
+        title(if tracks { v.title.clone() } else { "Server playlists" },x,y + 54,17,WHITE,w - 170)
+        Desk.shimmer(x + w - 152,y + 48,152,34,17)
+        for i in 0..size {
+            let top = y + 92 + i.to_i32() * 42
+            if tracks {
+                Desk.shimmer(x,top + 3,skeleton_width(w - 168,i),12,6)
+                Desk.shimmer(x,top + 22,skeleton_width(w - 168,i + 2) * 2 / 3,10,5)
+                Desk.shimmer(x + w - 156,top,70,34,17)
+                Desk.shimmer(x + w - 80,top,80,34,17)
+            } else { Desk.shimmer(x + 8,top + 13,skeleton_width(w - 20,i),12,6) }
+        }
+        Desk.shimmer(x,y + h - 25,88,10,5)
+        return
+    }
+    if !v.status.is_empty() { text(v.status,x,y + 58,15,DIM,w); return }
+    if v.prefix.is_empty() { text("Select the library to refresh.",x,y + 58,15,DIM,w); return }
+    if v.selecting {
+        if tab("Cancel",x + w - 96,y + 48,96,34,14,false) { a = .ServerLists(.Cancel) }
+        if v.draft is .Some(draft) {
+            let n = draft.ids.len()
+            title(if tracks { "Append to ${v.title}" } else { "Create on server" },x,y + 54,17,WHITE,w - 110)
+            text("From ${draft.name}",x,y + 92,15,WHITE,w)
+            text("$n matching tracks  ·  ${v.skipped} skipped",x,y + 120,14,DIM,w)
+            if !v.problem.is_empty() {
+                text(v.problem,x,y + 158,14,PINK,w)
+            } else if button(if tracks { "Confirm append" } else { "Confirm create" },-1,x,y + 158,170,true) {
+                a = .ServerLists(.Confirm)
+            }
+            return
+        }
+        title("Choose an Eargasm playlist",x,y + 54,17,WHITE,w - 110)
+    } else {
+        title(if tracks { v.title.clone() } else { "Server playlists" },x,y + 54,17,WHITE,w - 170)
+        if tab(if tracks { "Append tracks" } else { "Create playlist" },x + w - 152,y + 48,152,34,14,false) {
+            a = .ServerLists(.Source)
+        }
+    }
+    let count = if v.selecting { p.lib.lists.len() } else { v.rows.len() }
+    if count == 0 {
+        text(if v.selecting { "Create a local playlist first." } else if tracks { "No tracks." } else { "No playlists." },x,y + 100,15,DIM,w)
+        return
+    }
+    let first = std.num.min(v.offset,count - 1)
+    let end = std.num.min(count,first + size)
+    for i in first..end {
+        let top = y + 92 + (i - first).to_i32() * 42
+        if tracks && !v.selecting {
+            let t = v.rows[i]
+            title(t.title,x,top,15,WHITE,w - 168)
+            text(t.artist,x,top + 19,13,DIM,w - 168)
+            if tab("Play",x + w - 156,top,70,34,14,false) { a = .ServerLists(.Track(i,true)) }
+            if tab("Queue",x + w - 80,top,80,34,14,false) { a = .ServerLists(.Track(i,false)) }
+        } else {
+            highlight(x,top,w,38,10,hover(x,top,w,38))
+            let name = if v.selecting { p.lib.lists[i].name.clone() } else { v.rows[i].title.clone() }
+            Desk.caption(name,-1,x + 8,top,w - 20,38,15,1,0,WHITE)
+            if hit(x,top,w,38) { a = if v.selecting { .ServerLists(.Preview(i)) } else { .ServerLists(.Read(i)) } }
+        }
+    }
+    text("${first + 1}–$end of $count",x,y + h - 28,14,DIM,w - 208)
+    if first > 0 && tab("Previous",x + w - 192,y + h - 36,100,34,14,false) {
+        a = .ServerLists(.Page(if first > size { first - size } else { 0 }))
+    }
+    if end < count && tab("Next",x + w - 84,y + h - 36,84,34,14,false) { a = .ServerLists(.Page(end)) }
+}

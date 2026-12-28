@@ -1,0 +1,102 @@
+namespace eargasm
+
+/// Profile values are a mode or a complete, credential-free curl endpoint.
+priv fn valid_proxy(value: str) -> bool {
+    if value == "system" || value == "direct" { return true }
+    if value.len() > 280 { return false }
+    let parts = value.split("://")
+    if parts.len() != 2 { return false }
+    let scheme = parts[0]
+    if scheme != "http" && scheme != "https" && scheme != "socks5" && scheme != "socks5h" { return false }
+    let authority = parts[1]
+    let fields = authority.split(":")
+    if fields.len() < 2 { return false }
+    let port = fields[fields.len() - 1]
+    if port.is_empty() || port.len() > 5 || port.starts_with("0") { return false }
+    for c in port.chars() { if c < 48 || c > 57 { return false } }
+    if (std.num.parse_u64(port) ?? return false) > 65535 { return false }
+    let host = authority[0..authority.len() - port.len() - 1].clone()
+    if host.starts_with("[") && host.ends_with("]") {
+        return (try std.sys.Ipv6Addr.parse(host[1..host.len() - 1])).is_ok()
+    }
+    if host.is_empty() || host.len() > 253 { return false }
+    for label in host.split(".") {
+        if label.is_empty() || label.len() > 63 || label.starts_with("-") || label.ends_with("-") { return false }
+        for c in label.chars() {
+            if !(c == 45 || (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)) { return false }
+        }
+    }
+    // Reject malformed or ambiguous numeric hosts, including shortened IPv4.
+    let parsed = std.url.parse("http://$host") ?? return false
+    parsed.host == host.lower()
+}
+
+priv fn proxy_path() -> str needs { std.sys.Env } {
+    std.path.join(std.path.parent(state_path()) ?? ".","proxy")
+}
+
+priv fn read_proxy(path: str) -> str needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path,280) ?? return "system"
+    let value = bytes.to_str() ?? return "system"
+    if valid_proxy(value) { move value } else { "system" }
+}
+
+priv fn load_proxy() -> str needs { std.sys.Env, std.sys.Fs } {
+    read_proxy(proxy_path())
+}
+
+priv fn save_proxy(value: str) -> bool needs { std.sys.Env, std.sys.Fs } {
+    write_proxy(proxy_path(),value)
+}
+
+priv fn write_proxy(path: str, value: str) -> bool needs { std.sys.Fs } {
+    if !valid_proxy(value) { return false }
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? return false) ?? return false
+    let file = std.sys.AtomicFile.create(path,0o600) ?? return false
+    std.sys.AtomicFile.write_all(file,value) ?? {
+        std.sys.AtomicFile.abort(move file)
+        return false
+    }
+    (try std.sys.AtomicFile.commit(move file)).is_ok()
+}
+
+priv fn proxy_loopback(base: str) -> bool {
+    let url = std.url.parse(base) ?? return true
+    let host = url.host
+    if host == "localhost" || host == "localhost." || host.ends_with(".localhost") || host.ends_with(".localhost.") { return true }
+    if host.starts_with("[") && host.ends_with("]") {
+        let ip = std.sys.Ipv6Addr.parse(host[1..host.len() - 1]) ?? return true
+        let octets = ip.octets()
+        if ip == std.sys.Ipv6Addr.LOCALHOST { return true }
+        for i in 0..10 { if octets[i] != 0 { return false } }
+        return octets[10] == 255 && octets[11] == 255 && octets[12] == 127
+    }
+    host.starts_with("127.") && (try std.sys.Ipv4Addr.parse(host)).is_ok()
+}
+
+/// Fixed public API calls pass an empty base. Configurable servers pass their
+/// origin so local requests override even inherited proxy environment settings.
+priv fn route_proxy(mut cmd: std.sys.Command, base: str, value: str) {
+    if value == "direct" || (!base.is_empty() && proxy_loopback(base)) {
+        cmd.args.push("--noproxy")
+        cmd.args.push("*")
+    } else if value != "system" && valid_proxy(value) {
+        cmd.args.push("--proxy")
+        cmd.args.push(value.clone())
+        cmd.args.push("--noproxy")
+        cmd.args.push("")
+    }
+}
+
+priv fn routed(move cmd: std.sys.Command, base: str) -> std.sys.Command needs { std.sys.Fs, std.sys.Env } {
+    route_proxy(mut cmd,base,load_proxy())
+    move cmd
+}
+
+/// A started process can still time out, exit nonzero, or leave partial JSON.
+/// Do not translate transport errors into empty lists or successful commands.
+priv fn service_reply(move cmd: std.sys.Command) -> Option<str> needs { std.sys.Process } {
+    let output = std.sys.Process.run(cmd) ?? return .None
+    if output.timed_out || output.status != (std.sys.Exit.Code { code: 0 }) { return .None }
+    .Some(output.stdout.clone())
+}

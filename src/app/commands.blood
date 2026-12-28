@@ -1,0 +1,122 @@
+namespace eargasm
+
+priv const VERSION: str = "0.1.0"
+priv const PAGES: str = "home search library discover liked history pinned settings playing keys top unplayed rated blocked stats followed"
+
+@derive(std.Json)
+priv struct CommandSpec {
+    group: str
+    name: str
+    usage: str
+    summary: str
+    min_args: u64
+    max_args: u64
+}
+
+priv fn command_spec(group: str, usage: str, summary: str, low: u64, high: u64) -> CommandSpec {
+    CommandSpec { group:group.clone(),name:usage.split(" ")[0].clone(),usage:usage.clone(),
+        summary:summary.clone(),min_args:low,max_args:high }
+}
+
+/// The parser, human help and machine-readable reference use the same commands.
+priv fn command_specs() -> Vec<CommandSpec> {
+    [
+        command_spec("Playback","play [WORDS...]","Resume or play the first matching track.",0,65536),
+        command_spec("Playback","play-id ID","Play a library track by ID.",1,1),
+        command_spec("Playback","play-search [--kind song/artist/album/playlist] WORDS...","Play every match in order.",1,65536),
+        command_spec("Playback","play-pause","Toggle playback.",0,0),
+        command_spec("Playback","pause","Pause playback.",0,0),
+        command_spec("Playback","stop","Stop playback and reset the position.",0,0),
+        command_spec("Playback","next","Advance to the next track.",0,0),
+        command_spec("Playback","previous","Go back to the previous track.",0,0),
+        command_spec("Playback","seek SECONDS","Skip by seconds. Use a negative number to rewind.",1,1),
+        command_spec("Playback","seek-by SECONDS","Skip forward or backward by seconds.",1,1),
+        command_spec("Playback","seek-to TIME","Jump to seconds or M:SS.",1,1),
+        command_spec("Playback","shuffle [on/off]","Set shuffle or toggle it.",0,1),
+        command_spec("Playback","repeat [off/all/one]","Set repeat or cycle it. Also accepts context and track.",0,1),
+        command_spec("Playback","speed PERCENT","Set playback speed from 50 to 200.",1,1),
+        command_spec("Playback","timer MINUTES","Pause in 1 to 1440 minutes. Use 0 to cancel.",1,1),
+        command_spec("Playback","stop-at HH:MM","Pause at the next local time on a 24-hour clock.",1,1),
+        command_spec("Sound","volume N","Set volume from 0 to 100 or use +N or -N.",1,1),
+        command_spec("Sound","volume-up [N]","Raise volume by N points. Default 5.",0,1),
+        command_spec("Sound","volume-down [N]","Lower volume by N points. Default 5.",0,1),
+        command_spec("Sound","mute [on/off]","Set mute or toggle it.",0,1),
+        command_spec("Sound","devices [--raw]","List output IDs and the selected device in an open window.",0,1),
+        command_spec("Sound","output ID","Switch to an output from devices. ID 1 uses the system default.",1,1),
+        command_spec("Queue","queue-list [PAGE]","Show positions and the current entry.",0,4),
+        command_spec("Queue","queue WORDS...","Append the first matching track.",1,65536),
+        command_spec("Queue","queue-id ID","Append a library track by ID.",1,1),
+        command_spec("Queue","queue-next WORDS...","Insert the first match after the current track.",1,65536),
+        command_spec("Queue","queue-jump POSITION","Play a queue entry.",1,1),
+        command_spec("Queue","queue-move FROM TO","Move a queue entry to a new position.",2,2),
+        command_spec("Queue","queue-remove POSITION","Remove a non-current entry.",1,1),
+        command_spec("Queue","queue-clear","Keep only the current track.",0,0),
+        command_spec("Library","library [PAGE]","Browse the library in import order.",0,4),
+        command_spec("Library","find WORDS... [PAGE]","Search title, artist, album, genre and year.",1,65536),
+        command_spec("Library","track ID","Inspect one library track.",1,1),
+        command_spec("Library","playlists [PAGE]","List playlist IDs, names and smart flags.",0,4),
+        command_spec("Library","playlist ID [PAGE]","Read the tracks in a playlist.",1,5),
+        command_spec("Library","history [PAGE]","Show recent plays, newest first.",0,4),
+        command_spec("Library","liked [PAGE]","List liked tracks.",0,4),
+        command_spec("Library","pinned [PAGE]","List pinned tracks.",0,4),
+        command_spec("Library","top [PAGE]","Rank played tracks by play count.",0,4),
+        command_spec("Library","unplayed [PAGE]","Find tracks with no plays.",0,4),
+        command_spec("Library","rated [PAGE]","List tracks rated four or five stars.",0,4),
+        command_spec("Library","blocked [PAGE]","List excluded tracks.",0,4),
+        command_spec("Library","followed [PAGE]","List tracks by followed artists.",0,4),
+        command_spec("Library","stats","Summarize the library and listening time.",0,0),
+        command_spec("Library","like [on/off]","Set or toggle the current track’s like.",0,1),
+        command_spec("Library","pin [on/off]","Set or toggle the current track’s pin.",0,1),
+        command_spec("Library","rate STARS","Give the current track 1 to 5 stars. Use 0 to clear.",1,1),
+        command_spec("Window","show","Bring the main window forward.",0,0),
+        command_spec("Window","mini [on/off]","Set or toggle the mini player.",0,1),
+        command_spec("Window","page NAME","Navigate to a page. See help page for names.",1,1),
+        command_spec("Window","search WORDS...","Show a local search without starting playback.",1,65536),
+        command_spec("Window","open PATH...","Import files or folders in the window.",1,65536),
+        command_spec("Exchange","import-m3u PATH","Import a local playlist while the app is closed.",1,1),
+        command_spec("Exchange","export-m3u NAME PATH","Write a new playlist file while the app is closed.",2,2),
+        command_spec("Exchange","import-library PATH","Merge a legacy library while the app is closed.",1,1),
+        command_spec("Automation","status","Read playback state as JSON, including local artwork paths.",0,0),
+        command_spec("Automation","now-playing [--raw]","Read playback state without artwork paths.",0,1),
+        command_spec("Automation","follow","Print a JSON line on each playback change until interrupted.",0,0),
+        command_spec("Automation","help [FILTER]","Search commands by name, group or description.",0,1),
+        command_spec("Automation","commands","Print the command reference as JSON.",0,0),
+        command_spec("Automation","completion SHELL","Print completions for bash, zsh, fish or powershell.",1,1),
+        command_spec("Automation","version","Show the application version.",0,0),
+    ]
+}
+
+priv fn command_help(filter: str) -> Option<str> {
+    let needle = std.text.lower(filter.trim())
+    let out = "Eargasm $VERSION\n\neargasm COMMAND [ARGS...]\neargasm --COMMAND [ARGS...]\neargasm [--] FILE...\n"
+    let active = ""
+    for cmd in command_specs() {
+        if !needle.is_empty() && !std.text.lower("${cmd.group} ${cmd.usage} ${cmd.summary}").contains(needle) { continue }
+        if active != cmd.group {
+            active = cmd.group.clone()
+            out.push("\n$active\n")
+        }
+        out.push("  ${cmd.usage}")
+        if cmd.usage.len() >= 30 { out.push("\n    ") }
+        else { for _ in cmd.usage.len()..31 { out.push(" ") } }
+        out.push("${cmd.summary}\n")
+    }
+    if active.is_empty() { return .None }
+    out.push("\nPAGE accepts --limit 1..100 and --offset N. Defaults are 50 and 0.\n")
+    out.push("IDs and positions start at 1. Use --seek for absolute times or signed offsets.\n")
+    if needle == "page" || needle.is_empty() { out.push("\nPage names\n  $PAGES\n") }
+    .Some(move out)
+}
+
+priv fn cli_completion(shell: str) -> Option<str> {
+    let names: Vec<str> = []
+    for cmd in command_specs() { names.push(cmd.name.clone()) }
+    let list = std.text.join(names," ")
+    match shell {
+        "bash" => .Some("complete -o default -W '$list' eargasm\n")
+        "zsh" => .Some("compdef '_arguments \"1:command:($list)\" \"*:files:_files\"' eargasm\n")
+        "fish" => .Some("complete -c eargasm -n '__fish_use_subcommand' -a '$list'\n")
+        "powershell" => .Some("Register-ArgumentCompleter -Native -CommandName eargasm,Eargasm.exe -ScriptBlock { param($$wordToComplete) '$list'.Split(' ') | Where-Object { $$_.StartsWith($$wordToComplete) } }\n")
+        _ => .None
+    }
+}

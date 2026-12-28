@@ -1,0 +1,228 @@
+namespace eargasm
+
+test "single row playback keeps controls, time labels and a useful scrub span at every width" {
+    for width in 840..16385 {
+        let d = stage_dock(width.to_i32())
+        assert d.left >= 16 && width.to_i32() - d.right >= d.left
+        assert width.to_i32() - d.right - d.left <= 1 && d.right - d.left <= 1024
+        let (x,y,size) = dock_cover_bounds(d,512)
+        assert x == d.left + 12 && y == 522 && size == 44
+        assert d.play - d.left - 206 >= 97
+        assert d.start - 49 > d.play + 96
+        assert d.end - d.start >= 111
+        assert d.end + 154 < d.right - 51 - d.volume
+        assert d.volume >= 42 && d.volume <= 84
+    }
+}
+
+test "record jacket, title and artist clear the navigation, side pane and dock" {
+    for width in 840..16385 {
+        let w = width.to_i32()
+        for h in [590i32,710,792,960,16384] {
+            for solo in [true,false] {
+                let (x,y,size) = record_bounds(w,h - DOCK_HEIGHT,solo)
+                assert x >= 24 && y >= 82 && size >= 260
+                assert y + size + 81 <= h - DOCK_HEIGHT - 20
+                if !solo {
+                    assert x + size * 151 / 100 + 16 <= w - stage_width(w) - stage_inset(w)
+                }
+            }
+        }
+    }
+}
+
+test "progress clips scrubs at both ends and flattens under drag and reduced motion" {
+    for width in [111i32,216,420,1200,15440] {
+        assert seek_fraction(-12,10,width) == 0.0
+        assert seek_fraction(10,10,width) == 0.0
+        assert seek_fraction(width + 10,10,width) == 1.0
+        assert seek_fraction(width + 100,10,width) == 1.0
+        let last: f32 = 0.0
+        for x in 0..width.to_u64() {
+            let f = seek_fraction(10 + x.to_i32(),10,width)
+            assert f >= last && f < 1.0
+            assert (f * width.to_f32() + 0.5).to_u64() == x
+            last = f
+        }
+    }
+    assert seek_fraction(4,0,0) == 0.0
+    assert wave_height(false,false,1.0) == 0.0
+    assert wave_height(true,true,1.0) == 0.0
+    assert wave_height(true,false,-1.0) == 3.4
+    assert wave_height(true,false,2.0) == 4.4
+}
+
+test "stage panels stay in Now Playing and leave the library panel and playback alone" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { lib:initial(),panel:2,page:.Playing,playing:true }
+        dispatch(mut p,.Panel(2))
+        assert p.lib.stage == 2 && !queue_visible(p)
+        dispatch(mut p,.Panel(1))
+        assert queue_visible(p) && p.lib.stage == 0
+        begin_queue_drag(mut p,1,true,queue_origin(p) + 95,0.0)
+        assert p.drag_offset == 31
+        p.drag_moved = true
+        dispatch(mut p,queue_release(p,131,true))
+        assert p.lib.queue[1] == 2 && p.lib.queue[2] == 1
+        dispatch(mut p,.Panel(0))
+        assert p.lib.stage == 1 && !queue_visible(p)
+        for i in 0..7 {
+            dispatch(mut p,.Stage)
+            assert p.lib.stage == (i + 2) % 7
+        }
+        assert p.page == .Playing && p.panel == 2 && p.playing && p.lib.cursor == 0
+    }
+}
+
+test "upcoming duration counts duplicate occurrences but omits unknown totals" {
+    let l = initial()
+    l.queue = [0,2,1,1]
+    l.cursor = 1
+    l.songs[1].duration = 31
+    assert queue_seconds(l) == 62
+    l.songs[1].duration = 0
+    assert queue_seconds(l) == 0
+    l.queue.clear()
+    l.cursor = 0
+    assert queue_seconds(l) == 0
+}
+
+test "the ECG sweep follows time across frame rates and rests on pause and reduced motion" {
+    for rate in [30u64,60,120,144] {
+        let p = Player { lib:initial(),playing:true,peak:1.0 }
+        p.lib.motion = true
+        for _ in 0..rate {
+            advance_pulse(mut p,1.0 / rate.to_f32())
+            assert p.wave_phase >= 0.0 && p.wave_phase < 1.0
+            assert p.wave_level >= 0.0 && p.wave_level <= 1.0
+        }
+        assert p.wave_phase > 0.119 && p.wave_phase < 0.121
+        let phase = p.wave_phase
+        let level = p.wave_level
+        p.playing = false
+        p.peak = 0.0
+        advance_pulse(mut p,2.0)
+        assert p.wave_phase == phase && p.wave_level == level
+        p.playing = true
+        p.lib.motion = false
+        advance_pulse(mut p,2.0)
+        assert p.wave_phase == phase && p.wave_level == level
+        p.lib.motion = true
+        advance_pulse(mut p,2.0)
+        assert p.wave_phase > phase && p.wave_phase < phase + 0.027
+    }
+}
+
+test "stage choices migrate, persist independently and preserve playback" {
+    provide { Desk, std.sys.MemFs } {
+        let old = std.json.decode<Library>("{\"demos\":false}")?
+        assert old.visualizer == 0 && old.progress_style == 0 && valid(old)
+        let p = Player { lib:initial(),page:.Playing,playing:true }
+        p.lib.stage = 5
+        dispatch(mut p,.VisualSettings)
+        assert p.page == .Settings && p.settings_tab == 12
+        for i in 0..SCENE_COUNT {
+            dispatch(mut p,.Visualizer(i))
+            for j in 0..3 {
+                dispatch(mut p,.ProgressStyle(j))
+                let saved = std.json.decode<Library>(std.json.encode(p.lib))?
+                assert saved.visualizer == i && saved.progress_style == j && valid(saved)
+            }
+        }
+        dispatch(mut p,.Visualizer(SCENE_COUNT))
+        dispatch(mut p,.ProgressStyle(3))
+        assert p.lib.visualizer == SCENE_COUNT - 1 && p.lib.progress_style == 2
+        dispatch(mut p,.PreviewStage)
+        assert p.page == .Playing && p.lib.stage == 1 && p.playing && p.lib.cursor == 0
+        p.lib.visualizer = SCENE_COUNT
+        assert !valid(p.lib)
+        p.lib.visualizer = 0
+        p.lib.progress_style = 3
+        assert !valid(p.lib)
+    }
+}
+
+test "volume expands around the fixed input position at every dock size" {
+    for width in 42..=84 {
+        for filled in 0..=width {
+            let previous: i32 = 0
+            for frame in 0..=20 {
+                let (shift,span) = volume_span(width.to_i32(),filled.to_i32(),frame.to_f32() / 20.0)
+                assert shift >= 0 && span >= previous && shift + span <= width.to_i32()
+                assert shift <= filled.to_i32() && filled.to_i32() <= shift + span
+                previous = span
+            }
+            assert previous == width.to_i32()
+        }
+    }
+}
+
+test "transport and menu entrances settle and honor reduced motion" {
+    let p = Player { lib:initial(),frame_time:1.09 }
+    p.lib.motion = true
+    assert dock_phase(p,1.0) > 0.49 && dock_phase(p,1.0) < 0.51
+    assert dock_phase(p,-1.0) == 1.0 && dock_phase(p,0.0) == 1.0
+    p.lib.battery = true
+    assert dock_phase(p,1.0) == 1.0
+    p.lib.battery = false
+    p.lib.motion = false
+    assert dock_phase(p,1.0) == 1.0
+    for playing in [true,false] {
+        for frame in 0..=100 {
+            let (glyph,scale) = play_transition(playing,frame.to_f32() / 100.0)
+            assert scale >= 0.579 && scale <= 1.081
+            assert (glyph == IC_PAUSE) == (if frame < 32 { !playing } else { playing })
+        }
+    }
+}
+
+test "the moving queue gap preserves order and settles at the release permutation" {
+    for src in 0..8 {
+        for tick in 0..=70 {
+            let previous: i32 = -64
+            for i in 0..8 {
+                if i == src { continue }
+                let y = queue_row_y(i,src,tick.to_f32() / 10.0)
+                assert y >= previous + 64 && y <= 448
+                if tick % 10 == 0 { assert y == relocate(i,src,tick / 10).to_i32() * 64 }
+                previous = y
+            }
+        }
+    }
+    let p = Player { lib:initial() }
+    p.lib.motion = true
+    let top = queue_origin(p)
+    begin_queue_drag(mut p,0,true,top + 31,0.0)
+    queue_motion(mut p,true,top + 99,256,0.04)
+    assert p.drag_gap > 0.0 && p.drag_gap < 1.0
+    assert queue_release(p,99,true) is .Drop(1)
+    p.lib.motion = false
+    queue_motion(mut p,true,top + 99,256,0.05)
+    assert p.drag_gap == 1.0
+}
+
+test "desktop transport clears both full height panels and separates tools at every width" {
+    for w in 840..16385 {
+        let width = w.to_i32()
+        for side in [0i32,if width < 1140 { 236 } else { 280 }] {
+            let d = desktop_dock(width,false,side)
+            assert d.stacked && d.left == rail_size(width) + 24 && d.right == width - side - 28
+            assert d.play == (d.right + d.left) / 2 && d.start + d.end == d.left + d.right - if d.compact { 0 } else { (d.left + d.right) % 2 }
+            let (x,y,size) = dock_cover_bounds(d,488)
+            assert y + size / 2 == volume_center(d,488)
+            assert dock_heart(d) - x - size >= 88
+            let reach: i32 = if d.split { 60 } else { 105 }
+            assert dock_heart(d) + 28 <= d.play - reach
+            assert volume_start(d) - (if d.compact { 102 } else { 130 }) >= d.play + reach
+            assert d.volume >= 32 && d.volume <= 75
+            if !d.compact {
+                assert d.start - 54 > d.left + 286 && d.end + 54 < d.right - 276
+            } else {
+                let edge: i32 = if d.split { 42 } else { 0 }
+                assert d.start - 54 > d.left + edge && d.end + 54 < d.right - edge
+            }
+            assert d.end - d.start >= 198 && d.end - d.start <= 760
+        }
+        assert !desktop_dock(width,true,0).stacked
+    }
+}

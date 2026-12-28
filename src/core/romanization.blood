@@ -1,0 +1,78 @@
+namespace eargasm
+
+/// Dictionary-free reading aids. Keep user-supplied translations and omit
+/// mixed lines with scripts for which a dictionary would be needed.
+priv fn annotate_lyrics(mut lines: Vec<Line>) {
+    for line in mut lines {
+        if line.alternate.is_empty() { line.alternate = latin_line(line.text) }
+    }
+}
+
+priv fn latin_line(line: str) -> str {
+    let foreign = for c in std.text.chars(line) {
+        if c >= 0x370 { break true }
+    } else { false }
+    if !foreign { return "" }
+    let initial = ["g","kk","n","d","tt","r","m","b","pp","s","ss","","j","jj","ch","k","t","p","h"]
+    let medial = ["a","ae","ya","yae","eo","e","yeo","ye","o","wa","wae","oe","yo","u","wo","we","wi","yu","eu","ui","i"]
+    let coda = ["","k","k","k","n","n","n","t","l","k","m","l","l","l","p","l","m","p","p","t","t","ng","t","t","k","t","p","t"]
+    let russian = ["A","B","V","G","D","E","Zh","Z","I","Y","K","L","M","N","O","P","R","S","T","U","F","Kh","Ts","Ch","Sh","Shch","ʺ","Y","ʹ","E","Yu","Ya",
+        "a","b","v","g","d","e","zh","z","i","y","k","l","m","n","o","p","r","s","t","u","f","kh","ts","ch","sh","shch","ʺ","y","ʹ","e","yu","ya"]
+    let greek = ["A","","E","I","I","","O","","Y","O","i","A","V","G","D","E","Z","I","Th","I","K","L","M","N","X","O","P","R","","S","T","Y","F","Ch","Ps","O","I","Y",
+        "a","e","i","i","y","a","v","g","d","e","z","i","th","i","k","l","m","n","x","o","p","r","s","s","t","y","f","ch","ps","o","i","y","o","y","o"]
+    let kana = ["a","a","i","i","u","u","e","e","o","o",
+        "ka","ga","ki","gi","ku","gu","ke","ge","ko","go",
+        "sa","za","shi","ji","su","zu","se","ze","so","zo",
+        "ta","da","chi","ji","","tsu","zu","te","de","to","do",
+        "na","ni","nu","ne","no","ha","ba","pa","hi","bi","pi",
+        "fu","bu","pu","he","be","pe","ho","bo","po","ma","mi","mu","me","mo",
+        "ya","ya","yu","yu","yo","yo","ra","ri","ru","re","ro","wa","wa","i","e","o","n","vu"]
+    let out = std.text.Builder.new()
+    let converted = false
+    let geminate = false
+    let palatal = false
+    let i_end = false
+    for scalar in std.text.chars(line) {
+        let c = scalar.to_u64()
+        if c >= 0x30a1 && c <= 0x30f4 { c -= 0x60 }
+        if c >= 0x3041 && c <= 0x3094 {
+            if c == 0x3063 { geminate = true
+                continue }
+            let syllable = kana[c - 0x3041]
+            if i_end && (c == 0x3083 || c == 0x3085 || c == 0x3087) {
+                out.truncate(out.len() - 1)
+                let start: u64 = if palatal { 1 } else { 0 }
+                out.push_str(syllable[start..syllable.len()])
+            } else {
+                if geminate { out.push_str(if syllable == "chi" { "t" } else { syllable[0..1] }) }
+                out.push_str(syllable)
+            }
+            geminate = false
+            i_end = syllable.len() > 1 && syllable.ends_with("i")
+            palatal = syllable == "shi" || syllable == "chi" || syllable == "ji"
+            converted = true
+            continue
+        }
+        if geminate { return "" }
+        i_end = false
+        if c >= 0xac00 && c <= 0xd7a3 {
+            let code = c - 0xac00
+            out.push_str(initial[code / 588])
+            out.push_str(medial[code / 28 % 21])
+            out.push_str(coda[code % 28])
+        } else if c >= 0x410 && c <= 0x44f { out.push_str(russian[c - 0x410]) }
+        else if c == 0x401 || c == 0x451 { out.push_str(if c == 0x401 { "Yo" } else { "yo" }) }
+        else if c >= 0x386 && c <= 0x3ce && !greek[c - 0x386].is_empty() { out.push_str(greek[c - 0x386]) }
+        else if c == 0x30fc && out.len() > 0 {
+            let last = out.byte(out.len() - 1)
+            if last != 97 && last != 101 && last != 105 && last != 111 && last != 117 { return "" }
+            let _ = out.push_scalar(last.to_u32())
+        } else if c <= 0x24f || (c >= 0x1e00 && c <= 0x1eff) || (c >= 0x2000 && c <= 0x206f) ||
+                  (c >= 0x3000 && c <= 0x301f) || (c >= 0x1f300 && c <= 0x1faff) || c == 0x30fb {
+            out.push_char(scalar)
+            continue
+        } else { return "" }
+        converted = true
+    }
+    if converted && !geminate { out.finish() } else { "" }
+}

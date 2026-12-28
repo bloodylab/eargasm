@@ -1,0 +1,70 @@
+namespace eargasm
+
+priv fn schedule_stop(mut p: Player, value: str) -> bool needs { Desk } {
+    let minute = clock_minute(value) ?? return false
+    let seconds = Desk.until_minute(minute.to_i32())
+    if seconds <= 0.0 { return false }
+    p.sleep_end = Desk.now() + seconds
+    announce(mut p,IC_TIMER,"Playback will pause at $value")
+    true
+}
+
+priv fn commit_edit(mut p: Player) -> Action needs { Desk } {
+    let value = p.query.trim()
+    let idx = p.list
+    if p.edit_mode == 6 {
+        if !save_eq(mut p.lib,value) {
+            notify(mut p,"Use a unique preset name (1–64 bytes, up to 32 presets)")
+            return .Idle
+        }
+        announce(mut p,IC_CHECK,"Saved $value")
+        return .Dismiss
+    }
+    if p.edit_mode == 5 {
+        if !valid_proxy(value) {
+            notify(mut p,"Use HTTP, HTTPS, SOCKS5 or SOCKS5H with a host and port.")
+            return .Idle
+        }
+        p.pending_proxy = value.clone()
+        return .Dismiss
+    }
+    if p.edit_mode == 4 {
+        if !schedule_stop(mut p,value) {
+            notify(mut p,"Use a 24-hour time such as 23:30")
+            return .Idle
+        }
+        return .Dismiss
+    }
+    if p.edit_mode == 2 && idx < p.lib.lists.len() {
+        if !valid_rule(value) {
+            notify(mut p,"Unknown rule. Try stars:4 genre:jazz")
+            return .Idle
+        }
+        p.lib.lists[idx].rule = value.clone()
+    } else if p.edit_mode == 3 && idx < p.lib.lists.len() {
+        if value != "DELETE" { return .Idle }
+        let _ = p.lib.lists.remove(idx) ?? return .Idle
+        p.visits.retain { v => v.page != .Playlist || v.list != idx }
+        for v in mut p.visits { if v.list > idx { v.list -= 1 } }
+        // The deleted playlist cannot be a return destination.
+        enter_page(mut p,.Library)
+        p.section = ""
+        p.rail_scroll = 0
+        p.query = ""
+        return .Go(.Library)
+    } else {
+        if leaf(value).is_empty() { return .Idle }
+        if p.edit_mode == 1 && idx < p.lib.lists.len() {
+            p.lib.lists[idx].name = value.clone()
+        } else {
+            let list = Playlist { name: value.clone() }
+            if p.seed is .Some(id) { list.songs.push(id) }
+            idx = p.lib.lists.len()
+            p.lib.lists.push(move list)
+        }
+    }
+    p.query = ""
+    p.section = folder_name(p.lib.lists[idx].name)
+    p.rail_scroll = 0
+    .List(idx)
+}

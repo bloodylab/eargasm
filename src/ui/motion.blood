@@ -1,0 +1,60 @@
+namespace eargasm
+
+priv const ALBUM_TOP: i32 = 81
+priv const ALBUM_SIDE: i32 = 72
+
+/// Report the actual destination before drawing. Only the shader moves,
+/// so pointer events and clipping always use the current layout.
+priv fn motion_frame(p: Player) needs { Desk } {
+    let w = Desk.width()
+    let bottom = transport_top(p)
+    let stage = p.page == .Playing
+    let track = if current(p.lib) is .Some(id) { id.to_i32() } else { -1 }
+    let view: i32 = if p.mini { -1 } else if stage && p.lib.stage <= 2 { 1 }
+        else if p.page == .Album { 2 } else if stage { 3 } else { 0 }
+    let panel = if stage { stage_panel(p.lib.stage).to_i32() } else if side_width(p) > 0 { p.panel.to_i32() } else { 0 }
+    let tab = if p.page == .Settings { p.settings_tab.to_i32() } else { -1 }
+    let (x,y,size) = if view == 1 {
+        let (left,top,side) = record_bounds(w,bottom,p.lib.stage == 1)
+        (left + side / 4,top,side)
+    } else { dock_cover_bounds(desktop_dock(w,stage,side_width(p)),bottom) }
+    Desk.motion_frame(view,track,x,y,size,panel,tab,(p.lib.visualizer + SCENE_COUNT * (p.lib.composition + 6 * p.lib.atmosphere)).to_i32())
+}
+
+/// Only request a framebuffer copy for a visible transition. Re-selecting
+/// a visual can still leave the video layout, even with the same scene ID.
+priv fn motion_kind(p: Player, action: Action) -> i32 {
+    let settings = p.page == .Settings
+    let stage = p.page == .Playing
+    let scene: i32 = if settings { 3 } else { 1 }
+    match action {
+        .Album(id) if id < p.lib.songs.len() && (p.page != .Album || p.filter != p.lib.songs[id].album) => 2,
+        .Tab(i) if settings && (i != p.settings_tab || !p.outputs.is_empty() || p.accent_draft.is_some() || p.edit_mode == 5 || p.edit_mode == 6) => 3,
+        .Visualizer(i) if i < SCENE_COUNT && (i != p.lib.visualizer || p.lib.stage > 2 || p.lib.composition == 5) => scene,
+        .Compose(i) if i <= 5 && (i != p.lib.composition || (if i == 5 { p.lib.stage != 5 } else { p.lib.stage > 2 })) => scene,
+        .Atmosphere(i) if i <= 3 && i != p.lib.atmosphere => scene,
+        .Back if settings && (p.settings_tab >= 4 || !p.outputs.is_empty()) => 3,
+        .Back if stage || settings => 1,
+        .Panel(_) if !settings && p.page != .Keys => 4,
+        .StagePicker if stage && !p.mini => 1,
+        .Go(.Playing) if !stage => 1,
+        .PreviewStage | .VisualSettings | .Stage => 1,
+        // A shuffle, failed load or duplicate can still resolve to the same
+        // track. The compositor checks the actual result after dispatch.
+        .Next if stage && p.lib.queue.len() > 1 => 5,
+        .Prev if stage && p.lib.queue.len() > 1 && (p.lib.cursor > 0 || p.lib.mode == 1) => 5,
+        .Select(pos) if stage && pos < p.lib.queue.len() && p.lib.queue.get_cloned(pos) != current(p.lib) => 5,
+        _ => 0,
+    }
+}
+
+/// One outgoing GPU copy on navigation, none on ordinary playback frames.
+priv fn motion_finish(p: Player, action: Action) needs { Desk } {
+    let kind = motion_kind(p,action)
+    if kind == 2 && action is .Album(id) {
+        Desk.motion_art(id.to_i32(),p.lib.songs[id].art)
+    }
+    if current(p.lib) is .Some(id) {
+        Desk.motion_finish(kind,rail_width() + 24,transport_top(p),ALBUM_TOP,ALBUM_SIDE,p.lib.songs[id].art)
+    } else { Desk.motion_finish(kind,rail_width() + 24,transport_top(p),ALBUM_TOP,ALBUM_SIDE,"") }
+}

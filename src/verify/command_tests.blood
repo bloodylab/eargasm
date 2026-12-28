@@ -1,0 +1,57 @@
+namespace eargasm
+
+test "command forms preserve legacy seek and disambiguate files and queries" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/music")?
+        std.sys.write_text("/music/play","fixture")?
+        assert cli_args(["open","/music/play"]) == .Some(["/music/play"])
+        assert cli_args(["--","/music/play"]) == .Some(["/music/play"])
+        assert cli_args(["play"]) == .Some(["--play"])
+        assert cli_args(["play","--status"]) == .Some(["--play","--status"])
+        assert cli_args(["--seek","10"]) == .Some(["--seek","10"])
+        assert cli_args(["seek","10"]) == .Some(["--seek-by","10"])
+        assert cli_args(["seek","--","-10"]) == .Some(["--seek-by","-10"])
+        assert cli_args(["seek-to","1:03"]) == .Some(["--seek-to","1:03"])
+        assert cli_args(["--capture","--controls"]) == .Some(["--capture","--controls"])
+        for page in PAGES.split(" ") { assert cli_args(["page",page.clone()]).is_some() }
+        let invalid: Vec<Vec<str>> = [["--missing"],["--"],["--open","/absent"],["volume","1:30"],
+            ["seek","--"],["--next","extra"],["seek-to","-1"],["--capture","--frames"],
+            ["mute","yes"],["page","unknown"],["speed","201"],["output","0"],["rate","6"],
+            ["queue-move","2","0"],["play-search","--kind","artist"],["pin",""],["shuffle",""]]
+        for args in invalid { assert cli_args(args).is_none() }
+    }
+}
+
+test "CLI reference has unique names, bounds and completion entries" {
+    let names: Vec<str> = []
+    let help = command_help("") ?? ""
+    for cmd in command_specs() {
+        assert cmd.min_args <= cmd.max_args && !names.contains(cmd.name)
+        assert !cmd.summary.is_empty() && help.contains(cmd.usage)
+        names.push(cmd.name.clone())
+    }
+    for shell in ["bash","fish","zsh","powershell"] {
+        let completion = cli_completion(shell) ?? ""
+        for name in names { assert completion.contains(name) }
+    }
+    assert cli_completion("unknown").is_none()
+    assert command_help("no such command").is_none()
+    assert !(command_help("queue") ?? "").contains("sleep timer")
+}
+
+test "CLI history and taste views agree with the same production filters" {
+    provide { Desk } {
+        let p = Player { lib:initial() }
+        p.lib.songs[0].stars = 5
+        p.lib.songs[1].blocked = true
+        p.lib.songs[2].plays = 5
+        p.lib.followed.push("Eargasm Originals")
+        for key in ["top","blocked","unplayed","rated","followed"] {
+            let .Some(page) = player_page(key) else { assert false; return }
+            let expected = ordered_rows(p.lib,page,"","",0,0,0)
+            let listing = std.json.decode<QueryTracks>(cli_read(p,["--$key"]) ?? "")?
+            assert !expected.is_empty() && listing.total == expected.len()
+            for i in 0..expected.len() { assert listing.items[i].id == expected[i] + 1 }
+        }
+    }
+}

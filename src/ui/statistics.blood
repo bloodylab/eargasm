@@ -1,0 +1,136 @@
+namespace eargasm
+
+priv fn listened_text(ms: u64) -> str {
+    let mins = ms / 60000
+    if mins >= 60 { "${mins / 60}h ${mins % 60}m" }
+    else if mins > 0 { "${mins}m ${ms / 1000 % 60}s" }
+    else { "${ms / 1000}s" }
+}
+
+priv fn statistics(p: Player, mut a: Action, x: i32, w: i32) needs { Desk } {
+    let chart = timeline(p.lib.days,p.today,p.span)
+    let labels = ["7D","30D","1Y"]
+    let spans: Vec<u64> = [7,30,365]
+    Desk.material(x + w - 161,81,164,38,19,PANEL,PANE)
+    for i in 0..3 {
+        if segment(labels[i],-1,x + w - 158 + 54 * i.to_i32(),84,50,32,14,p.span == spans[i]) { a = .Span(spans[i]) }
+    }
+    if w >= 390 {
+        title("${listened_text(chart.ms)}   ·   ${chart.starts} plays",x,90,18,WHITE,w - 164)
+    } else {
+        title(listened_text(chart.ms),x,82,15,WHITE,std.num.max(1,w - 164))
+        text("${chart.starts} plays",x,101,13,DIM,std.num.max(1,w - 164))
+    }
+    let n = chart.bars.len()
+    let caption = "Last ${p.span} days   /   Daily"
+    if w >= 530 && (p.span != 365 || w >= 820) {
+        let plays: u64 = 0
+        let tracks: u64 = 0
+        let liked: u64 = 0
+        for t in p.lib.songs {
+            plays += t.plays
+            if t.plays > 0 { tracks += 1 }
+            if t.liked { liked += 1 }
+        }
+        text("All time   ·   $plays plays   ·   $tracks songs   ·   $liked liked",x + w - 290,242,13,DIM,290)
+    }
+    Desk.material(x,119 + CHROME_GAP,w,107,14,PANEL,PANE)
+    if p.span == 365 {
+        listening_calendar(p,mut a,x,w)
+        return
+    }
+    for i in 0..n {
+        let left = x + 12 + (w - 24) * i.to_i32() / n.to_i32()
+        let right = x + 12 + (w - 24) * (i + 1).to_i32() / n.to_i32()
+        let hot = hover(left,133,right - left,95)
+        let h = std.num.max(3,(chart.bars[i] * 80 / chart.peak).to_i32())
+        let width = std.num.max(2,std.num.min(52,right - left - 3))
+        let color = if hot { PINK } else if chart.bars[i] == 0 { LINE } else { RED }
+        Desk.box((left + right - width) / 2,220 - h,width,h,std.num.min(6,h / 2),color)
+        if hot {
+            let age = n - i - 1
+            let when = if age == 0 { "Today" }
+                else if age == 1 { "Yesterday" } else { "$age days ago" }
+            caption = "$when   /   ${listened_text(chart.bars[i])}"
+        }
+    }
+    text(caption,x + 4,242,13,DIM,if w >= 530 { w - 302 } else { w - 8 })
+}
+
+/// Shared edges keep the gap between tiles clickable. The cap bounds
+/// intermediate products even for a pathological window size.
+priv fn calendar_edge(width: i32, column: u64) -> i32 {
+    std.num.clamp(width,0,32768) * std.num.min(column,53).to_i32() / 53
+}
+
+priv fn listening_calendar(p: Player, mut a: Action, x: i32, w: i32) needs { Desk } {
+    if w < 175 || p.today == 0 || p.today > std.time.CIVIL_MAX_DAY.to_u64() {
+        text("Calendar unavailable",x + 8,166,13,DIM,std.num.max(1,w - 16))
+        return
+    }
+    let months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"]
+    let shades: Vec<u32> = [LINE,0x743044ff,0xb63854ff,RED,PINK]
+    let inset: i32 = if w >= 410 { 42 } else { 8 }
+    let width = w - inset - 8
+    if w >= 410 {
+        let weekdays = ["Mon","Wed","Fri","Sun"]
+        for i in 0..4 {
+            text(weekdays[i],x + 8,144 + i.to_i32() * 24,11,DIM,31)
+        }
+    }
+    let locked = calendar_focus(p.today,p.calendar_day,0) == p.calendar_day
+    let detail = Daily { day: 0 }
+    let hovered: u64 = 0
+    let next_label = x + inset
+    let index: u64 = 0
+    let mx = Desk.x()
+    let my = Desk.y()
+    let count = std.num.min(365,p.today)
+    for i in 0..count {
+        let age = count - 1 - i
+        let day = p.today - age
+        let slot = calendar_slot(p.today,age)
+        let col = slot / 7
+        let left = x + inset + calendar_edge(width,col)
+        let step = calendar_edge(width,col + 1) - calendar_edge(width,col)
+        let top = 145 + (slot % 7).to_i32() * 12
+        if slot % 7 == 0 && left >= next_label && left + 26 <= x + w - 4 {
+            let date = calendar_date(day)
+            if date.day <= 7 {
+                text(months[date.month.to_u64() - 1],left,128,12,DIM,26)
+                next_label = left + 32
+            }
+        }
+        while index < p.lib.days.len() && p.lib.days[index].day < day { index += 1 }
+        let d = if index < p.lib.days.len() && p.lib.days[index].day == day { p.lib.days[index] } else { Daily { day } }
+        let hot = mx >= left && mx < left + step && my >= top && my < top + 12
+        let selected = locked && day == p.calendar_day
+        if hot && Desk.click(0) { a = .Calendar(day) }
+        if hot { hovered = day }
+        if day == calendar_focus(p.today,p.calendar_day,hovered) { detail = d }
+        let gap: i32 = if step >= 8 { 2 } else { 1 }
+        let tile = step - gap
+        let radius = std.num.min(2,tile / 2)
+        let color = shades[calendar_level(d)]
+        if hot || selected || day == p.today {
+            Desk.box(left,top,tile,10,radius,if selected || hot { WHITE } else { PINK })
+            if tile >= 4 { Desk.box(left + 1,top + 1,tile - 2,8,1,color) }
+        } else {
+            Desk.box(left,top,tile,10,radius,color)
+        }
+    }
+    let available = if w >= 820 { w - 302 } else { w }
+    let legend = available >= 480
+    if legend {
+        let start = x + available - 144
+        text("Less",start,242,12,DIM,32)
+        for j in 0..5 { Desk.box(start + 35 + j.to_i32() * 14,245,10,10,2,shades[j]) }
+        text("More",start + 108,242,12,DIM,36)
+    }
+    let date = std.time.format_date(calendar_date(detail.day))
+    let state = if locked { "Pinned" } else if hovered > 0 && available >= 480 { "Click to pin" } else if detail.day == p.today { "Today" } else { "UTC" }
+    let prefix = if available >= 340 { "$state   ·   " } else { "" }
+    let unit = if detail.starts == 1 { "play" } else { "plays" }
+    text("$prefix$date   ·   ${listened_text(detail.ms)}   ·   ${detail.starts} $unit",x + 4,242,13,
+        if locked { PINK } else { WHITE },available - (if legend { 152 } else { 8 }))
+}

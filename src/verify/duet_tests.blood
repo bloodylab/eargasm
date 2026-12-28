@@ -1,0 +1,50 @@
+namespace eargasm
+
+test "duet roles share the clock without leaking tags into copy text" {
+    let lines = parse_lrc("[00:01]M: Alpha\n[00:01] F: Beta\n[00:02] D: Gamma\n[00:03] [v1] Delta\n[V2][00:04] Echo\n[00:05]BG: Zeta")
+    assert lines.len() == 6 && line_index(lines,1000) == .Some(1)
+    assert lines[0].vocal == .Male && lines[1].vocal == .Female
+    assert lines[2].vocal == .Together && lines[3].vocal == .First
+    assert lines[4].vocal == .Second && lines[5].vocal == .Backing
+    assert lyric_range(lines,2,0) == "Alpha\nBeta\nGamma"
+    assert vocal_label(.First) != vocal_label(.Second)
+    assert vocal_ink(.First) != vocal_ink(.Second)
+    assert vocal_ink(.Male) != vocal_ink(.Female)
+}
+
+test "duet enhanced repeat anchors preserve gaps and terminal markers" {
+    let lines = parse_lrc("[00:01][00:06]<00:01.2>v2: é<00:01.40><00:01.625>字<00:02>")
+    assert lines[0].text == "é字" && lines[1].vocal == .Second
+    let words = lines[1].words
+    assert words.len() == 2 && words[0].end == 2 && words[1].end == 5
+    assert !singing(words[0],6199) && singing(words[0],6200)
+    assert !singing(words[0],6400) && !singing(words[1],6624)
+    assert singing(words[1],6625) && !singing(words[1],7000)
+}
+
+test "duet backing spans preserve exact bytes and word clock" {
+    let lines = parse_lrc("[00:01]V1: X（β<00:01.5>γ） Y (Z)\n[00:02](Q)\n[00:03]X (Y\n[00:04][Section] R: T")
+    let line = lines[0]
+    assert line.harmony && line.words.len() == 5
+    assert line.words[1].backing && line.words[2].backing && !line.words[3].backing
+    assert singing(line.words[1],1499) && singing(line.words[2],1500)
+    assert line.text == "X（βγ） Y (Z)"
+    assert lines[1].vocal == .Backing && !lines[2].harmony
+    assert lines[3].vocal == .Solo && lines[3].text == "[Section] R: T"
+}
+
+test "duet global offset clamps safely and malformed markers remain literal" {
+    let lines = parse_lrc("﻿[00:00.1]A<00:00.4>B<00:00.3>C<bad><00:01>D\n[offset:+200]")
+    assert lines[0].at == 0 && lines[0].text == "ABC<bad>D"
+    assert lines[0].words[1].at == 200 && lines[0].words[2].at == 200
+    assert lines[0].words[3].at == 800
+    let later = parse_lrc("[offset:-100]\n[00:00]K<00:01>")
+    assert later[0].at == 100 && later[0].words[0].until == .Some(1100)
+}
+
+test "simultaneous alternate lines match the singer before untagged fallback" {
+    let lines = parse_lrc("[00:01]M: One\n[00:01]F: Two\n[00:02]V1: Three\n[00:03]M: Four\n[00:04]Five")
+    merge_alternate(mut lines,parse_lrc("[00:01]F: B\n[00:01]A\n[00:02]C\n[00:03]F: D"))
+    assert lines[0].alternate == "A" && lines[1].alternate == "B" && lines[2].alternate == "C"
+    assert lines[3].alternate.is_empty() && lines[4].alternate.is_empty()
+}

@@ -1,0 +1,140 @@
+namespace eargasm
+
+// Alpha 254 keeps literal preview colors separate from the host's theme tokens.
+priv fn swatch(rgb: u64) -> u32 { (rgb * 256 + 254).to_u32() }
+
+priv fn spectrum(x: i32, y: i32, w: i32, h: i32) needs { Desk } {
+    if w < 2 || h < 1 { return }
+    if Desk.picker(x,y,w,h,-1.0) != 0 { return }
+    for i in 0..w.to_u64() {
+        let hue = 6.0 * i.to_f32() / (w - 1).to_f32()
+        Desk.box(x + i.to_i32(),y,1,h,0,swatch(draft_rgb(AccentDraft { hue: hue, saturation: 1.0, value: 1.0 })))
+    }
+}
+
+priv fn theme_preview(x: i32, y: i32, w: i32, rgb: u64, light: bool, rainbow: bool) needs { Desk } {
+    let tint = swatch(rgb)
+    Desk.box(x,y,w,88,10,if light { 0xfff8f6fe } else { 0x100e12ff })
+    Desk.box(x,y,w,88,10,(rgb * 256 + 28).to_u32())
+    let bars = std.num.max(0,(w - 66) / 5)
+    for i in 0..bars.to_u64() {
+        let t = i.to_f32()
+        let height = 6 + (29.0 * std.f32.abs(std.f32.sin(t * 0.73) * std.f32.cos(t * 0.22))).to_i32()
+        let ink = if i.to_i32() * 3 < bars * 2 { tint } else if light { 0x58263560 } else { 0xffffff60 }
+        Desk.box(x + 54 + i.to_i32() * 5,y + 39 - height / 2,3,height,2,ink)
+    }
+    Desk.box(x + 12,y + 23,32,32,16,tint)
+    Desk.icon(IC_PLAY,x + 20,y + 30,18,if light { 0xffffffff } else { 0x100e12ff })
+    if rainbow {
+        spectrum(x + 14,y + 67,w - 28,6)
+        return
+    }
+    Desk.box(x + 14,y + 69,w - 28,3,2,if light { 0x58263540 } else { 0xffffff40 })
+    Desk.box(x + 14,y + 69,(w - 28) * 2 / 3,3,2,tint)
+    Desk.box(x + 10 + (w - 28) * 2 / 3,y + 66,9,9,5,tint)
+}
+
+priv fn theme_panel(p: Player, mut a: Action, x: i32, y: i32, w: i32) needs { Desk } {
+    let names = ["Blood","Daylight","Amber","Iris","Jade","Adaptive","Custom"]
+    let accents: Vec<u64> = [0xff4057,0xb40036,0xff8a36,0xa88aff,0x24d3bd,0x73bcff,p.lib.accent_rgb]
+    for i in 0..7 {
+        let col = (i % 4).to_i32()
+        let left = x + 12 + col * (w - 12) / 4
+        let width = if i == 6 { x + w - 12 - left } else { (col + 1) * (w - 12) / 4 + x - left }
+        let top = y + 16 + (i / 4).to_i32() * 158
+        let selected = if p.lib.custom_accent { i == 6 } else { i == p.lib.palette }
+        let hot = hover(left,top,width,146)
+        surface(left,top,width,146,16,if selected { RED } else { LINE },if selected { RED } else { DIM },0,hot)
+        Desk.box(left + 2,top + 2,width - 4,142,14,if selected { 0x37151eff } else { PANEL })
+        if i == 6 {
+            theme_preview(left + 9,top + 9,width - 18,preview_accent(accents[i]),false,true)
+            Desk.icon(IC_CHEVRON,left + width - 34,top + 112,18,DIM)
+        } else if i == ALBUM_COLOR {
+            let size = std.num.min(76,(width - 32) / 2 + 20)
+            for j in 0..3 {
+                let at = left + 14 + (width - 28 - size) * j.to_i32() / 2
+                Desk.art(at,top + 14,size,size,j.to_i32(),j.to_f32() + 0.7,0.0,9.0)
+            }
+        } else { theme_preview(left + 9,top + 9,width - 18,accents[i],i == 1,false) }
+        Desk.caption(names[i],if selected { IC_CHECK } else { -1 },left,top + 99,width,43,15,1,1,if selected { PINK } else { WHITE })
+        if hot && Desk.click(0) { a = if i == 6 { .Tab(11) } else { .Theme(i) } }
+    }
+}
+
+priv fn color_handle(x: i32, y: i32, rgb: u64) needs { Desk } {
+    Desk.box(x - 11,y - 11,22,22,11,0x00000096)
+    Desk.box(x - 10,y - 10,20,20,10,0xffffffff)
+    Desk.box(x - 7,y - 7,14,14,7,swatch(rgb))
+}
+
+priv fn pick_accent(source: AccentDraft, control: AccentDrag, x: i32, y: i32, span: i32) -> AccentDraft {
+    if span <= 0 { return source }
+    let draft = source
+    let pos = std.num.clamp(x.to_f32() / span.to_f32(),0.0,1.0)
+    if control is .Hue { draft.hue = pos * 6.0 }
+    else {
+        draft.saturation = pos
+        draft.value = 1.0 - std.num.clamp(y.to_f32() / 218.0,0.0,1.0)
+    }
+    draft
+}
+
+priv fn color_panel(p: Player, mut a: Action, x: i32, y: i32, w: i32) needs { Desk } {
+    let left = x + 20
+    let span = w - 300
+    if span <= 0 { return }
+    let top = y + 28
+    let right = x + w - 256
+    let draft = p.accent_draft ?? accent_draft(p.lib.accent_rgb)
+    let drag = p.accent_drag
+    if Desk.click(0) {
+        drag = if hover(left - 9,top - 9,span + 19,237) { .Some(.Field) }
+            else if hover(left - 9,y + 274,span + 19,40) { .Some(.Hue) } else { .None }
+    }
+    if drag is .Some(control) {
+        draft = pick_accent(draft,control,Desk.x() - left,Desk.y() - top,span)
+        a = .Tint(draft,if Desk.down(0) { drag } else { .None })
+    }
+    let pure = draft_rgb(AccentDraft { hue: draft.hue, saturation: 1.0, value: 1.0 })
+    let rgb = draft_rgb(draft)
+    if Desk.picker(left,top,span + 1,219,draft.hue) == 0 {
+        // Two perpendicular alpha ramps give a continuous field in linear draw cost.
+        Desk.box(left,top,span + 1,219,0,swatch(pure))
+        for i in 0..=span.to_u64() {
+            Desk.box(left + i.to_i32(),top,1,219,0,0xffffffff - (255 * i / span.to_u64()).to_u32())
+        }
+        for j in 0..219 {
+            Desk.box(left,top + j.to_i32(),span + 1,1,0,(255 * j / 218).to_u32())
+        }
+    }
+    spectrum(left,y + 285,span + 1,18)
+    color_handle(left + (span.to_f32() * draft.saturation + 0.5).to_i32(),top + ((1.0 - draft.value) * 218.0 + 0.5).to_i32(),rgb)
+    color_handle(left + (span.to_f32() * draft.hue / 6.0 + 0.5).to_i32(),y + 294,pure)
+    theme_preview(right,top,240,preview_accent(rgb),false,false)
+    Desk.box(right,y + 135,50,50,12,swatch(rgb))
+    Desk.caption(accent_hex(rgb),-1,right + 66,y + 134,174,26,19,1,0,WHITE)
+    Desk.caption("RGB   ${component(rgb,0)}   ${component(rgb,1)}   ${component(rgb,2)}",-1,right + 66,y + 160,174,24,14,0,0,DIM)
+    Desk.caption("Dark accents are lightened",-1,right,y + 205,240,22,14,0,0,DIM)
+    Desk.caption("for text and icons.",-1,right,y + 227,240,22,14,0,0,DIM)
+    if button("Cancel",-1,right,y + 274,114,false) { a = .Tab(14) }
+    if button("Apply",IC_CHECK,right + 126,y + 274,114,true) { a = .ApplyAccent }
+}
+
+priv fn glass_levels(p: Player, mut a: Action, x: i32, y: i32, w: i32) needs { Desk } {
+    let labels = ["Transparency","Blur"]
+    let levels = [p.lib.transparency,p.lib.blur]
+    for i in 0..2 {
+        let row = y + i.to_i32() * 76
+        let value = levels[i]
+        Desk.caption(labels[i],-1,x,row,w - 78,28,16,1,0,WHITE)
+        Desk.caption("${value}%",-1,x + w - 76,row,76,28,15,1,-1,PINK)
+        if slider(x + 4,row + 44,w - 8,value.to_f32() / 100.0) is .Some(f) {
+            let percent = (f * 100.0 + 0.5).to_u64()
+            a = if i == 0 { .GlassLevels(percent,p.lib.blur) } else { .GlassLevels(p.lib.transparency,percent) }
+        }
+    }
+    let note = if !p.lib.glass { "Turn on Liquid Glass to see your adjustments." }
+        else if std.os.target() == .MacOs { "Reduce Transparency in macOS overrides these controls." }
+        else { "Blur softens the details behind transparent surfaces." }
+    Desk.caption(note,-1,x,y + 157,w,32,14,0,0,DIM)
+}

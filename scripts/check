@@ -1,0 +1,54 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+mkdir -p target
+blood check
+blood lint --dead --entry eargasm.main >target/lint.txt 2>&1 || { cat target/lint.txt; exit 1; }
+cat target/lint.txt
+grep -q '0 lint findings' target/lint.txt
+if grep -q 'advice lint\[' target/lint.txt; then exit 1; fi
+clang -D_POSIX_C_SOURCE=200809L -std=c2x -Wall -Wextra -Werror -Ivendor/include -fsyntax-only src/host/*.c
+scripts/check-artwork
+scripts/check-video
+clang -std=c17 -O2 -Wall -Wextra -Werror -Ivendor/include src/verify/pcm_tests.c -lm -o target/pcm-check
+target/pcm-check
+for f in src/*/*.blood src/host/*.c src/host/linux/*.c src/host/*.h src/host/*/*.h src/host/macos/*.m src/verify/linux/*.c assets/*.fs assets/*.vs; do
+    test "$(wc -l < "$f")" -lt 750 || { echo "Split $f"; exit 1; }
+done
+if find . -path ./target -prune -o -path ./.build -prune -o -name '*.py' -print | grep .; then exit 1; fi
+blood test --skip-tag device,loopback,catalog
+scripts/check-prover
+scripts/prove
+blood build -o target/eargasm
+if [ "${1:-}" = --device ]; then
+    EARGASM_HOME=$(mktemp -d "$PWD/target/device.XXXXXX")
+    export EARGASM_HOME
+    trap 'rm -rf "$EARGASM_HOME"' EXIT
+    BLOOD_NO_VERDICT_CACHE=1 blood test --tag device --show-output --timeout 12
+    target/eargasm --capture --controls
+    if [ "$(uname -s)" = Darwin ]; then
+        clang -mmacosx-version-min=15.0 -fobjc-arc -Wall -Wextra -Werror -framework Cocoa src/host/macos/window.m src/verify/window_tests.m -o target/window-buttons
+        target/window-buttons
+        width=$(sips -g pixelWidth target/compact.png | awk '/pixelWidth/ {print $2}')
+        swift scripts/check-controls.swift --scale "$((width / 840))" target/settings.png target/compact.png target/home.png target/keys.png target/discover.png target/library.png target/search.png target/markets.png target/playlist.png target/stats.png target/podcasts.png target/episodes.png target/outputs.png target/calibration.png target/releases.png target/stage.png target/menu.png target/liked.png target/discover-small.png target/notice.png target/notice-light.png target/shimmer.png target/shimmer-late.png target/shimmer-still.png target/shimmer-light.png target/tracks.png target/smart.png target/connections.png target/accounts.png target/server-lists.png target/colors.png target/themes.png target/sources.png target/sources-off.png target/empty.png target/record.png target/record-queue.png target/record-lyrics.png target/progress.png target/feedback.png target/scene-picker.png target/visual-settings.png target/eq.png target/tide.png
+    fi
+    target/eargasm --pictures
+    bloodshot qa --frames target/frames --fps 60 --strict-health --flicker --json >target/qa.json
+    grep -q '"total_pops":0' target/qa.json
+    bloodshot sheet --in target/frames --count 6 --cols 2 --tile-w 430 --out target/sequence.png
+    target/eargasm --pictures --halo
+    bloodshot qa --frames target/halo-frames --fps 60 --strict-health --flicker --json >target/qa-halo.json
+    grep -q '"passed":true' target/qa-halo.json
+    grep -q '"flash_violations":0' target/qa-halo.json
+    grep -q '"total_pops":0' target/qa-halo.json
+    target/eargasm --pictures --tide
+    bloodshot qa --frames target/tide-frames --fps 60 --strict-health --flicker --json >target/qa-tide.json
+    grep -q '"passed":true' target/qa-tide.json
+    grep -q '"flash_violations":0' target/qa-tide.json
+    grep -q '"total_pops":0' target/qa-tide.json
+    for song in 0 1 2; do
+        ffmpeg -y -loglevel error -i "assets/$song.mp3" "target/audio$song.wav"
+        bloodshot qa --audio "target/audio$song.wav" --json >"target/audio$song.json"
+        grep -q '"passed":true' "target/audio$song.json"
+    done
+fi

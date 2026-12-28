@@ -1,0 +1,83 @@
+namespace eargasm
+
+priv const ALBUM_COLOR: u64 = 5
+
+priv fn next_palette(value: u64) -> u64 {
+    if value >= ALBUM_COLOR { 0 } else { value + 1 }
+}
+
+// Retired dark and desktop selections use Blood. Preserve light appearance
+// for the former light selection. Leave unknown values for schema validation.
+priv fn restored_palette(value: u64) -> u64 {
+    match value { 6 | 8 => 0, 7 => 1, _ => value }
+}
+
+/// Three independent 8-bit components. Keep the chosen value even when a
+/// preset is active, so returning to Custom restores the previous color.
+priv fn component(rgb: u64, channel: u64) -> u64 {
+    let divisor: u64 = if channel == 0 { 65536 } else if channel == 1 { 256 } else { 1 }
+    (rgb / divisor) % 256
+}
+
+priv fn replace_component(rgb: u64, channel: u64, value: u64) -> u64 {
+    if rgb > 0xffffff || channel > 2 || value > 255 { return rgb }
+    let factor: u64 = if channel == 0 { 65536 } else if channel == 1 { 256 } else { 1 }
+    rgb - component(rgb,channel) * factor + value * factor
+}
+
+priv fn accent_hex(rgb: u64) -> str {
+    let digits = "0123456789ABCDEF"
+    let text = "#"
+    for channel in 0..3 {
+        let c = component(rgb,channel)
+        let hi = c / 16
+        let lo = c % 16
+        text.push(digits[hi..hi + 1])
+        text.push(digits[lo..lo + 1])
+    }
+    text
+}
+
+// Hue runs through the six RGB sectors. Preserve hue and saturation at
+// black so dragging back up restores the chosen color.
+@derive(Copy)
+pub struct AccentDraft {
+    hue: f32
+    saturation: f32
+    value: f32
+}
+
+priv fn accent_draft(rgb: u64) -> AccentDraft {
+    let r = component(rgb,0).to_f32()
+    let g = component(rgb,1).to_f32()
+    let b = component(rgb,2).to_f32()
+    let high = std.num.max(r,std.num.max(g,b))
+    let span = high - std.num.min(r,std.num.min(g,b))
+    let hue = if span == 0.0 { 0.0 } else if high == r { (g - b) / span }
+        else if high == g { 2.0 + (b - r) / span } else { 4.0 + (r - g) / span }
+    AccentDraft { hue: if hue < 0.0 { hue + 6.0 } else { hue },
+        saturation: if high == 0.0 { 0.0 } else { span / high }, value: high / 255.0 }
+}
+
+priv fn draft_rgb(draft: AccentDraft) -> u64 {
+    let rgb: u64 = 0
+    for i in 0..3 {
+        let distance = std.f32.abs(draft.hue - 2.0 * i.to_f32())
+        let mix = std.num.clamp(std.num.min(distance,6.0 - distance) - 1.0,0.0,1.0)
+        let c = draft.value * (1.0 - draft.saturation * mix)
+        rgb = replace_component(rgb,i,(c * 255.0 + 0.5).to_u64())
+    }
+    rgb
+}
+
+// Match the host's custom accent contrast adjustment in miniature players.
+priv fn preview_accent(rgb: u64) -> u64 {
+    let light = (component(rgb,0) * 299 + component(rgb,1) * 587 + component(rgb,2) * 114) / 1000
+    if light >= 148 { return rgb }
+    let result = rgb
+    for i in 0..3 {
+        let c = component(rgb,i)
+        result = replace_component(result,i,c + (255 - c) * (148 - light) / (255 - light))
+    }
+    result
+}

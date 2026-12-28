@@ -1,0 +1,91 @@
+namespace eargasm
+
+test "album navigation keeps the chosen sleeve through sort and back" {
+    let p = Player { page: .Library, lib: initial() }
+    p.lib.songs[0].album = "Another release"
+    open_detail(mut p,.Album,2)
+    assert p.page == .Album && p.album_art == .Some(2)
+    p.reverse = true
+    refresh(mut p)
+    open_detail(mut p,.Album,0)
+    assert p.album_art == .Some(0)
+    return_page(mut p)
+    assert p.page == .Album && p.album_art == .Some(2) && p.reverse
+    return_page(mut p)
+    assert p.page == .Library && p.album_art.is_none()
+}
+
+test "stage motion retires after interruption and skips disabled frames" {
+    // Exercise scheduling without allocating textures or starting a decoder.
+    provide { Desk } {
+        Desk.feedback_frame(0.0,false,false)
+        Desk.motion_frame(0,0,20,525,44,0,-1,0)
+        Desk.feedback_frame(1.0,true,false)
+        Desk.motion_frame(0,0,20,525,44,0,-1,0)
+        assert Desk.motion_moving() == 0
+        Desk.feedback_frame(1.1,true,false)
+        Desk.motion_frame(1,0,263,89,314,0,-1,0)
+        assert Desk.motion_moving() != 0
+        Desk.feedback_frame(1.2,true,false)
+        Desk.motion_frame(0,0,20,525,44,0,-1,0)
+        assert Desk.motion_moving() != 0
+        Desk.feedback_frame(1.7,true,false)
+        Desk.motion_frame(0,0,20,525,44,0,-1,0)
+        assert Desk.motion_moving() == 0
+        Desk.feedback_frame(1.8,true,false)
+        Desk.motion_frame(1,0,263,89,314,0,-1,0)
+        Desk.feedback_frame(1.9,false,false)
+        Desk.motion_frame(1,0,263,89,314,0,-1,0)
+        assert Desk.motion_moving() == 0
+    }
+}
+
+test "repeated navigation skips frame copies without masking real layout changes" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { page:.Settings, lib:initial(), settings_tab:12 }
+        assert motion_kind(p,.Tab(12)) == 0 && motion_kind(p,.Tab(0)) == 3
+        assert motion_kind(p,.Visualizer(p.lib.visualizer)) == 0
+        assert motion_kind(p,.Compose(p.lib.composition)) == 0
+        assert motion_kind(p,.Atmosphere(p.lib.atmosphere)) == 0
+        assert motion_kind(p,.Atmosphere(4)) == 0
+        assert motion_kind(p,.Compose(5)) == 3
+        dispatch(mut p,.Compose(5))
+        assert motion_kind(p,.Compose(5)) == 0
+        assert motion_kind(p,.Visualizer(p.lib.visualizer)) == 3
+        dispatch(mut p,.Visualizer(p.lib.visualizer))
+        assert motion_kind(p,.Visualizer(p.lib.visualizer)) == 0
+        assert motion_kind(p,.Back) == 3
+        dispatch(mut p,.Back)
+        assert p.visits.is_empty() && motion_kind(p,.Back) == 1
+        dispatch(mut p,.Back)
+        assert p.page == .Home && motion_kind(p,.Back) == 0
+        assert motion_kind(p,.Album(0)) == 2
+        dispatch(mut p,.Album(0))
+        assert motion_kind(p,.Album(1)) == 0 && motion_kind(p,.Album(99)) == 0
+        p.lib.songs[1].album = "New album"
+        assert motion_kind(p,.Album(1)) == 2
+    }
+}
+
+test "stage motion ignores a repeated occurrence and preserves actual skips" {
+    let p = Player { page:.Playing,lib:initial() }
+    assert motion_kind(p,.Next) == 5 && motion_kind(p,.Prev) == 0
+    assert motion_kind(p,.Go(.Playing)) == 0
+    assert motion_kind(p,.Select(0)) == 0 && motion_kind(p,.Select(1)) == 5
+    p.lib.mode = 1
+    assert motion_kind(p,.Prev) == 5
+    p.lib.queue = [0,0]
+    assert motion_kind(p,.Select(1)) == 0 && motion_kind(p,.Select(2)) == 0
+    p.lib.queue = [0]
+    assert motion_kind(p,.Next) == 0 && motion_kind(p,.Prev) == 0
+    p.lib.queue.clear()
+    assert motion_kind(p,.Next) == 0 && motion_kind(p,.Select(0)) == 0
+}
+
+test "an empty viewport skips the stage and tile before loading any GPU resources" {
+    provide { Desk } {
+        assert Desk.width() == 0 && Desk.height() == 0
+        assert Desk.record("",0,0.0,0,0,96,0.0,1.0,4,0,0) == 0
+        assert Desk.record("",0,0.0,0,0,96,0.0,1.0,4,120,72) == 0
+    }
+}

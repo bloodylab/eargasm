@@ -1,0 +1,147 @@
+namespace eargasm
+
+/// Connected-library search is opt-in. The server token is expanded by curl
+/// from its environment, never interpolated into a command argument or song.
+@derive(Copy, Eq)
+priv enum Server { Jellyfin, Subsonic, Chart, Releases, Podcast, Episode, Catalog, Cider, Artist, Album, Playlist, Video, TrackList }
+
+priv struct Remote {
+    server: Server
+    id: str
+    title: str
+    artist: str
+    album: str
+    show_id: u64 = 0
+    origin: str = ""
+    enclosure: str = ""
+}
+
+priv fn encode_part(value: str) -> str {
+    let encoded = ""
+    std.enc.push_percent(mut encoded,value,.Component)
+    encoded
+}
+
+priv fn valid_server(base: str) -> bool {
+    if base.contains("@") || base.contains("?") || base.contains("#") || base.contains("{") || base.contains("}") ||
+        base.contains("\\") || base.contains("\n") || base.contains("\r") || base.contains(" ") { return false }
+    base.starts_with("https://") || base.starts_with("http://127.0.0.1:") || base.starts_with("http://localhost:")
+}
+
+priv fn valid_remote_id(id: str) -> bool {
+    !id.is_empty() && id.len() <= 160 && id != "." && id != ".." && !id.contains("/") && !id.contains("\\")
+}
+
+priv fn remote_rows(server: Server, json: str) -> Vec<Remote> fails { std.json.Bad } {
+    let root = std.json.Cursor.new(json)
+    let jelly = server == .Jellyfin
+    let items = if jelly { root.field("Items")? } else {
+        let response = root.field("subsonic-response")?
+        if response.field("status")?.as_str()? != "ok" { fail std.json.Bad { at: 0, expected: "ok", found: .Other } }
+        let .Some(songs) = response.field("searchResult3")?.get_field("song")? else { return [] }
+        songs
+    }
+    let rows: Vec<Remote> = []
+    while rows.len() < 25 {
+        let .Some(item) = items.next_elem()? else { break }
+        let id = item.field(if jelly { "Id" } else { "id" })?.as_str()?
+        if !valid_remote_id(id) { continue }
+        let title = item.field(if jelly { "Name" } else { "title" })?.as_str()?
+        let artist = if jelly { item.str_or("AlbumArtist","Unknown artist")? } else { item.str_or("artist","Unknown artist")? }
+        let album = item.str_or(if jelly { "Album" } else { "album" },"Singles")?
+        rows.push(Remote { server, id: move id, title: move title, artist: move artist, album: move album })
+    }
+    rows
+}
+
+priv fn server_base(server: Server) -> Option<str> needs { std.sys.Env } {
+    if server != .Jellyfin && server != .Subsonic { return .None }
+    let record = active_account(if server == .Jellyfin { 0 } else { 1 }) ?? return .None
+    .Some(record.address.clone())
+}
+
+priv fn request(server: Server, base: str, suffix: str, out: str) -> std.sys.Command {
+    let args: Vec<str> = ["curl","--disable","--globoff","--fail","--silent","--connect-timeout","5","--max-time","25","--max-filesize"]
+    args.push(if out.is_empty() { "2097152" } else { "104857600" })
+    if !out.is_empty() {
+        args.push("--output")
+        args.push(out.clone())
+    }
+    args.push("--variable")
+    if server == .Jellyfin {
+        args.push("%EARGASM_JELLYFIN_TOKEN")
+        args.push("--expand-header")
+        args.push("X-Emby-Token: {{EARGASM_JELLYFIN_TOKEN}}")
+        args.push("--url")
+        args.push("$base/$suffix")
+    } else {
+        args.push("%EARGASM_SUBSONIC_KEY")
+        args.push("--expand-url")
+        args.push("$base/rest/$suffix&v=1.16.1&c=eargasm&apiKey={{EARGASM_SUBSONIC_KEY:url}}")
+    }
+    let cmd = std.sys.argv_command(args)
+    cmd.timeout_ns = 27000000000
+    cmd.stdout = .Capture
+    cmd
+}
+
+
+priv fn search_offset(server: Server, query: str, offset: u64) -> Option<Vec<Remote>> needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let .Some(base) = server_base(server) else { return .None }
+    let term = encode_part(query)
+    let suffix = if server == .Jellyfin { "Items?Recursive=true&IncludeItemTypes=Audio&Limit=25&StartIndex=$offset&SearchTerm=$term" }
+        else { "search3.view?f=json&artistCount=0&albumCount=0&songCount=25&songOffset=$offset&query=$term" }
+    let cmd = authenticated(request(server,base,suffix,""),server,base) ?? return .None
+    let reply = service_reply(routed(move cmd,base)) ?? return .None
+    let rows = remote_rows(server,reply) ?? return .None
+    for i in 0..rows.len() {
+        rows[i].origin = server_origin(server,base,rows[i].id)
+    }
+    .Some(move rows)
+}
+
+/// A login redirect or an HTML error page can be larger than the minimum
+/// file size. Never replace a complete local copy with either response.
+priv fn audio_response(metadata: str) -> bool {
+    if !metadata.starts_with("200:") { return false }
+    let kind = metadata[4..metadata.len()].clone().split(";")[0].trim().lower()
+    kind == "audio/mpeg" || kind == "audio/mp3" || kind == "audio/x-mp3" || kind == "application/octet-stream"
+}
+
+priv fn valid_download(path: str) -> bool needs { std.sys.Fs } {
+    if path.is_empty() || path.contains("\0") || path.contains("://") || path.starts_with("//") || path.starts_with(r"\\") { return false }
+    let info = std.sys.Fs.stat(path) ?? return false
+    info.kind == .File && info.len >= 512 && info.len <= 104857600
+}
+
+priv fn fetch(remote: Remote) -> Option<Track> needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    if remote.server == .Episode { return fetch_episode(remote) }
+    let .Some(base) = server_base(remote.server) else { return .None }
+    let origin = server_origin(remote.server,base,remote.id)
+    if !remote.origin.is_empty() && remote.origin != origin { return .None }
+    let id = encode_part(remote.id)
+    let jelly = remote.server == .Jellyfin
+    let suffix = if jelly { "Audio/$id/stream.mp3?AudioCodec=mp3&AudioBitRate=320000" }
+        else { "stream.view?format=mp3&maxBitRate=320&id=$id" }
+    let directory = std.path.join(std.path.parent(state_path()) ?? return .None,"offline")
+    std.sys.Fs.make_dir_all(directory) ?? return .None
+    let hash = std.hash.blake3("$base/$suffix")
+    let name = std.enc.hex_32(hash)
+    let path = std.path.join(directory,"$name.mp3")
+    let temp = "$path.${std.sys.Process.pid()}.part"
+    let cmd = authenticated(request(remote.server,base,suffix,temp),remote.server,base) ?? return .None
+    cmd.args.push("--write-out")
+    cmd.args.push("%{http_code}:%{content_type}")
+    let out = std.sys.Process.run(routed(move cmd,base)) ?? {
+        std.sys.Fs.remove(temp) ?? return .None
+        return .None
+    }
+    if out.timed_out || out.status != (std.sys.Exit.Code { code: 0 }) || !audio_response(out.stdout) || !valid_download(temp) {
+        std.sys.Fs.remove(temp) ?? return .None
+        return .None
+    }
+    std.sys.Fs.rename(temp,path) ?? return .None
+    let revision = source_revision(std.sys.Fs.stat(path) ?? return .None)
+    .Some(Track { path: move path, revision: move revision, server_origin: move origin,
+        artist: remote.artist.clone(), title: remote.title.clone(), album: remote.album.clone() })
+}
