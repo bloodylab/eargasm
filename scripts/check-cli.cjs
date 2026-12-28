@@ -35,6 +35,7 @@ function checkReference(commands) {
     rows += '\n| `' + cmd.usage + '` | ' + cmd.summary + ' |'
   }
   rows += '\n\n<!-- commands:end -->'
+  if (source.includes('\r\n')) rows = rows.replaceAll('\n', '\r\n')
   const updated = source.replace(/<!-- commands:start -->[\s\S]*?<!-- commands:end -->/, () => rows)
   assert.ok(updated.includes(rows))
   if (process.argv.includes('--write-reference')) fs.writeFileSync(file, updated)

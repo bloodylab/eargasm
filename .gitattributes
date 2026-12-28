@@ -1,0 +1,6 @@
+# Keep scripts and generated references stable across native checkouts.
+* text=auto eol=lf
+*.png binary
+*.ico binary
+*.ttf binary
+*.mp3 binary
