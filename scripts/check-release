@@ -1,13 +1,18 @@
 #!/usr/bin/env bash
-# Run in CI or locally after collecting all four native archives.
+# Run in CI or locally after collecting the DMG and all four archives.
 set -euo pipefail
 cd "${1:-dist}"
-archives=(Eargasm-macos-arm64.zip Eargasm-windows-x86_64.zip Eargasm-linux-{arm64,x86_64}.tar.gz)
+archives=(Eargasm-macos-arm64.dmg Eargasm-macos-arm64.zip Eargasm-windows-x86_64.zip Eargasm-linux-{arm64,x86_64}.tar.gz)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 for archive in "${archives[@]}"; do
     test -s "$archive"
     case "$archive" in
+        *.dmg)
+            # mac-dmg compares the mounted bundle with the signed ZIP input on macOS.
+            test "$(tail -c 512 "$archive" | head -c 4)" = koly
+            continue
+            ;;
         *.tar.gz)
             tar -tzf "$archive" >"$work/list"
             root=${archive%.tar.gz}

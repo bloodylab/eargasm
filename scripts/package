@@ -20,6 +20,7 @@ case "$platform" in
         scripts/mac-icon "$contents/Resources/Eargasm.icns"
         codesign --force --sign - "$app"
         codesign --verify --deep --strict "$app"
+        scripts/mac-dmg "$stage"
         ditto -c -k --norsrc --keepParent "$app" "$stage/$archive"
         ;;
     Linux|linux-arm64|linux-x86_64)
@@ -51,3 +52,4 @@ esac
 if [ -e "dist/$name" ]; then mv "dist/$name" "$stage/previous"; fi
 mv "$stage/$name" dist/
 mv "$stage/$archive" dist/
+if [ "$platform" = Darwin ]; then mv "$stage/Eargasm-macos-arm64.dmg" dist/; fi

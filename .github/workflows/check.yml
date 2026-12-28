@@ -85,6 +85,7 @@ jobs:
           scripts/setup
           scripts/check
           scripts/check-pcm-sanitizers
+          scripts/check-cli-install
       - name: Exercise the CLI, services, renderer and Linux desktop
         if: runner.os == 'Linux'
         run: |
@@ -171,6 +172,7 @@ jobs:
           path: |
             dist/*.tar.gz
             dist/*.zip
+            dist/*.dmg
       - if: runner.os == 'Linux'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -242,5 +244,5 @@ jobs:
           sha256sum -c SHA256SUMS
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
             --verify-tag --notes-file "../docs/releases/$GITHUB_REF_NAME.md" --title "Eargasm $GITHUB_REF_NAME" \
-            Eargasm-macos-arm64.zip Eargasm-windows-x86_64.zip \
+            Eargasm-macos-arm64.dmg Eargasm-macos-arm64.zip Eargasm-windows-x86_64.zip \
             Eargasm-linux-arm64.tar.gz Eargasm-linux-x86_64.tar.gz SHA256SUMS

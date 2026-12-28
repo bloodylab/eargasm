@@ -1,0 +1,15 @@
+{
+  "title": "Eargasm",
+  "icon": "Eargasm.app/Contents/Resources/Eargasm.icns",
+  "background": "install.png",
+  "window": {
+    "position": { "x": 180, "y": 140 },
+    "size": { "width": 660, "height": 400 }
+  },
+  "icon-size": 116,
+  "text-size": 13,
+  "contents": [
+    { "x": 158, "y": 199, "path": "Eargasm.app" },
+    { "x": 502, "y": 199, "path": "/Applications", "type": "link" }
+  ]
+}
