@@ -47,6 +47,8 @@ if [ "${1:-}" = --live ]; then
         touch assets/body.ttf
     else
         cp -R "$root/assets" "$(dirname "$tool")/"
+        mkdir assets
+        touch assets/body.ttf
     fi
     ln -s "$root/docs" docs
     cp "$root/package.blood" .
@@ -90,8 +92,9 @@ printf '# changed\n' >>"$launcher"
 check 2 -2
 test -f "$launcher"
 rm "$launcher"
-export PATH="$HOME/.local/bin:$PATH"
+export PATH="$HOME/.local/bin/:$PATH"
 check 1 1
+check 0 1
 check 2 0
 mv .local/bin original
 ln -s ../original .local/bin

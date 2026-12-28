@@ -33,11 +33,15 @@ static int cli_environment(HKEY key,int op) {
         return -1;
     }
     if (result || kind!=REG_SZ || bytes!=(wcslen(exe)+1)*2 || memcmp(value,exe,bytes) ||
-        !entry || (entry!=path && entry[-1]!=L';') || wcscmp(entry,token)) return -2;
+        !entry || (entry!=path && entry[-1]!=L';')) return -2;
+    wchar_t *after=entry+wcslen(token);
+    if ((*after && *after!=L';') || wcsstr(after,token)) return -2;
     if (op!=2) return 1;
-    if (entry!=path) entry--;
-    *entry=0;
-    if (RegSetValueExW(key,L"Path",0,REG_EXPAND_SZ,(BYTE *)path,(DWORD)((entry-path+1)*2))) return -1;
+    // Remove just this path component. Preserve later installs and empty fields.
+    if (*after) after++;
+    else if (entry!=path) entry--;
+    memmove(entry,after,(wcslen(after)+1)*sizeof *entry);
+    if (RegSetValueExW(key,L"Path",0,REG_EXPAND_SZ,(BYTE *)path,(DWORD)((wcslen(path)+1)*2))) return -1;
     return RegDeleteValueW(key,variable) ? -1 : 0;
 }
 int eg_cli_install(int op) {

@@ -280,7 +280,11 @@ int eg_assets(bool prefer_bundle) {
             (chdir(dir) || chdir("../Resources"))) return 0;
     }
 #else
-    (void)prefer_bundle;
+    if (prefer_bundle) {
+        const char *dir=GetApplicationDirectory();
+        if (dir && *dir && FileExists(TextFormat("%sassets/body.ttf",dir)) &&
+            ChangeDirectory(dir)!=0) return 0;
+    }
 #endif
     if (!FileExists("assets/body.ttf")) {
         ChangeDirectory(GetApplicationDirectory());

@@ -15,7 +15,7 @@ Copy-Item "target/desktop/$base/include/raylib.h" vendor/include
 Copy-Item "target/desktop/$base/lib/raylib.lib" vendor/lib
 $sourceDir = Join-Path ([System.IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
 try {
-    gh repo clone raysan5/raylib $sourceDir -- --branch 6.2 --depth 1 --sparse --filter=blob:none
+    gh repo clone raysan5/raylib $sourceDir -- --config core.autocrlf=false --branch 6.2 --depth 1 --sparse --filter=blob:none
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
     git -C $sourceDir sparse-checkout set src
     if ($LASTEXITCODE) { exit $LASTEXITCODE }

@@ -84,7 +84,9 @@ static int cli_in_path(const char *home) {
     if (snprintf(bin,sizeof bin,"%s/.local/bin",home)>=(int)sizeof bin) return 0;
     while (path && *path) {
         size_t n=strcspn(path,":");
-        if (n==strlen(bin) && !memcmp(path,bin,n)) return 1;
+        size_t trimmed=n;
+        while (trimmed && path[trimmed-1]=='/') trimmed--;
+        if (trimmed==strlen(bin) && !memcmp(path,bin,trimmed)) return 1;
         char other[PATH_MAX];
         if (n && n<sizeof other-9) {
             memcpy(other,path,n);

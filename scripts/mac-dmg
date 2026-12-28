@@ -23,7 +23,11 @@ swift "$root/packaging/Installer.swift"
 image=Eargasm-macos-arm64.dmg
 "$work/env/bin/dmgbuild" -s "$root/packaging/dmg.json" Eargasm "$image"
 mkdir "$work/mount"
-diskutil image attach --readOnly --nobrowse --mountPoint "$work/mount" "$image"
+if [ "$(sw_vers -productVersion | cut -d. -f1)" -ge 26 ]; then
+    diskutil image attach --readOnly --nobrowse --mountPoint "$work/mount" "$image"
+else
+    hdiutil attach -readonly -nobrowse -mountpoint "$work/mount" "$image"
+fi
 mounted=1
 test "$(readlink "$work/mount/Applications")" = /Applications
 test -s "$work/mount/.background.tiff"

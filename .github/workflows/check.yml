@@ -90,6 +90,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           xvfb-run -a node scripts/check-cli.cjs --live
+          xvfb-run -a scripts/check-cli-install --live
           scripts/loopback
           xvfb-run -a target/eargasm --capture --controls
           test -s target/accounts.png
@@ -128,6 +129,11 @@ jobs:
           if (!$vs) { throw 'Visual Studio with x64 C++ tools is required' }
           & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
           if ($env:VSCMD_ARG_TGT_ARCH -notin 'x64', 'amd64') { throw 'Expected an x64 developer shell' }
+          New-Item -ItemType Directory -Force target/cli-test | Out-Null
+          clang -std=c17 -Wall -Wextra -Werror src/verify/windows_cli.c -o target/cli-test/eargasm.exe -ladvapi32 -luser32
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./target/cli-test/eargasm.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./scripts/setup.ps1
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           blood check
