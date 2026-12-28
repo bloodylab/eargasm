@@ -151,7 +151,8 @@ priv fn settings_rows(p: Player, mut a: Action, x: i32, y: i32, w: i32) needs { 
         option(mut a,x,y + 42,w,IC_TIMER,"Keep awake while playing",enabled(p.lib.awake),.Awake)
         option(mut a,x,y + 84,w,IC_INFO,if std.os.target() == .Windows { "Track notifications (tray required)" } else { "Track notifications" },enabled(p.lib.alerts),.Alerts)
         let label = if p.cli_status == 2 { "CLI · Add ~/.local/bin to PATH" } else { "Command line (eargasm)" }
-        option(mut a,x,y + 126,w,IC_SETTINGS,label,if p.cli_status > 0 { "Remove CLI" } else { "Install in PATH" },.CliInstall(p.cli_status > 0))
+        let cli = if p.cli_status == 4 { "Already linked" } else if p.cli_status > 0 { "Remove CLI" } else { "Install in PATH" }
+        option(mut a,x,y + 126,w,IC_SETTINGS,label,cli,.CliInstall(p.cli_status > 0 && p.cli_status != 4))
         return
     }
     option(mut a,x,y,w,IC_TIMER,"Sleep timer",if p.sleep_end > 0.0 { "Cancel timer" } else { "Start timer" },.Timer)

@@ -97,7 +97,9 @@ Connect **Jellyfin** or **OpenSubsonic** in **Settings → Desktop → Accounts*
 2. Go to **Settings → Desktop → Command line (eargasm)** and select **Install in PATH**.
 3. Restart your terminal and run `eargasm --version`. In Windows PowerShell, use `eargasm --version | Out-String`.
 
-This installs the command for your account. On macOS and Linux, Eargasm creates `~/.local/bin/eargasm` and can add that directory to your zsh or Bash startup file. On Windows, it adds the app folder to your user PATH. Choose **Remove CLI** in the same row before moving the app. [Shell setup and troubleshooting](docs/guide.md#keyboard-and-terminal)
+On Linux, **Already linked** means the desktop installer created the command. Keep `~/.local/bin` on PATH.
+
+This setting applies to your account. On macOS and Linux, Eargasm creates `~/.local/bin/eargasm` and can add that directory to your zsh or Bash startup file. On Windows, it adds the app folder to your user PATH. Choose **Remove CLI** in the same row before moving the app. [Shell setup and troubleshooting](docs/guide.md#keyboard-and-terminal)
 
 <details>
 <summary>Find the CLI setting</summary>

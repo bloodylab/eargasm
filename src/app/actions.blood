@@ -126,6 +126,7 @@ priv fn dispatch(mut p: Player, a: Action) needs { Desk, std.sys.Fs } {
             let result = Desk.cli_install(if remove { 2 } else { 1 })
             p.cli_status = Desk.cli_install(0)
             let message = if result == -3 { "Move Eargasm to Applications and reopen it." }
+                else if result == 4 { "Linked at ~/.local/bin/eargasm. Keep that folder on PATH." }
                 else if result == -5 || result == 3 { "Another eargasm command is first on PATH." }
                 else if result == -2 { "Existing command or PATH entry left unchanged." }
                 else if result == -4 { "CLI removed. Check your shell profile for the PATH line." }

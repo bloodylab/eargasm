@@ -41,6 +41,7 @@ Place `cover.gif`, `cover.jpg`, `cover.png`, `folder.gif`, `folder.jpg` or `fron
 To run `eargasm` from any folder, open **Settings → Desktop → Command line (eargasm) → Install in PATH**. On macOS, drag Eargasm to Applications and open that copy first. Open a new terminal and try `eargasm --version`. If another command takes precedence, check `command -v eargasm` or `where.exe eargasm` on Windows.
 
 - macOS and Linux install a launcher at `~/.local/bin/eargasm`. If the app cannot see that directory on PATH, it appends a marked PATH line to `~/.zshrc` for zsh or `~/.bashrc` for Bash. For other shells, custom startup files or a login shell that skips these files, add `~/.local/bin` to PATH yourself.
+- If the Linux desktop installer already linked this copy, the row shows **Already linked**. Keep `~/.local/bin` on PATH for the desktop entry. The app preserves this link.
 - Windows adds the folder containing `eargasm.exe` to your user PATH through `%EargasmCliDirectory%`. Restart the terminal application to pick up the change.
 - Choose **Remove CLI** before moving or deleting the app. Eargasm checks that the launcher or PATH entry belongs to this copy. If you edited the launcher or added lines after the shell snippet, review those changes manually. Removal leaves the player and library in place.
 

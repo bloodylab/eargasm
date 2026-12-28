@@ -111,6 +111,12 @@ static const char *cli_rc(void) {
 }
 
 static int cli_launcher(int home,int bin,const char *exe,int op,int on_path) {
+    // The Linux desktop installer uses this link for its Exec entry. Its
+    // lifecycle is independent from launchers created by this settings row.
+    char link[PATH_MAX];
+    ssize_t size=readlinkat(bin,"eargasm",link,sizeof link);
+    if (size>0 && (size_t)size==strlen(exe) && !memcmp(link,exe,(size_t)size))
+        return 4;
     // Quote every apostrophe in the absolute target. No shell is run by the UI.
     char target[4*PATH_MAX+1],*out=target;
     for (;*exe;exe++) {
