@@ -5,7 +5,7 @@ const path = require('node:path')
 process.chdir(path.join(__dirname, '..'))
 
 const read = file => fs.readFileSync(file, 'utf8')
-const files = ['.', 'docs', 'perf'].flatMap(dir =>
+const files = ['.', 'docs', 'docs/releases', 'perf'].flatMap(dir =>
   fs.readdirSync(dir).filter(name => name.endsWith('.md')).map(name => path.join(dir, name)))
 const images = new Set()
 for (const file of files) {
@@ -34,7 +34,7 @@ const overview = read('README.md')
 const pkg = read('package.blood')
 const models = read('src/verify/proofs.txt').trim().split(/\r?\n/)
 const proofs = models.reduce((sum, row) => sum + Number(row.split(/\s+/)[1]), 0)
-for (const [field, label] of [['version', 'preview'], ['toolchain', 'Blood']]) {
+for (const [field, label] of [['version', 'release'], ['toolchain', 'Blood']]) {
   const version = pkg.match(new RegExp(field + ': "([^"]+)"'))[1]
   assert.ok(overview.includes('/badge/' + label + '-' + version + '-'), 'Stale ' + label + ' badge')
 }

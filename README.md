@@ -4,8 +4,8 @@
   <p><strong>A native music player for your own collection.</strong><br>
   Built in Blood for macOS, Windows and Linux.</p>
   <p>
-    <a href="https://github.com/bloodylab/Eargasm/actions/workflows/check.yml"><img alt="Native build and CI status" src="https://github.com/bloodylab/Eargasm/actions/workflows/check.yml/badge.svg?branch=main"></a>
-    <a href="https://github.com/bloodylab/Eargasm/releases"><img alt="Preview 0.1.0" src="https://img.shields.io/badge/preview-0.1.0-ff305e?labelColor=251921"></a>
+    <a href="https://github.com/bloodylab/eargasm/actions/workflows/check.yml"><img alt="Native build and CI status" src="https://github.com/bloodylab/eargasm/actions/workflows/check.yml/badge.svg?branch=main"></a>
+    <a href="https://github.com/bloodylab/eargasm/releases"><img alt="Release 0.1.0" src="https://img.shields.io/badge/release-0.1.0-ff305e?labelColor=251921"></a>
     <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.25"><img alt="Blood 0.0.25" src="https://img.shields.io/badge/Blood-0.0.25-c82046?labelColor=251921"></a>
     <a href="docs/verification.md"><img alt="156 Z3 proofs" src="https://img.shields.io/badge/Z3-156%20proofs-943453?labelColor=251921"></a>
   </p>
@@ -25,16 +25,16 @@ Drop a folder onto the window, pick a track and press <kbd>F11</kbd>. Eargasm tu
 <a id="install"></a>
 ## 📦 Install
 
-Get a build from [GitHub Releases](https://github.com/bloodylab/Eargasm/releases) or open the latest successful [Native checks run](https://github.com/bloodylab/Eargasm/actions/workflows/check.yml?query=branch%3Amain+is%3Asuccess). For a preview from Actions, sign in to GitHub, download the `eargasm-*` artifact for your platform and unpack the outer ZIP first.
+[Download the latest release](https://github.com/bloodylab/eargasm/releases/latest) or read the [v0.1.0 release notes](docs/releases/v0.1.0.md). For a development build, sign in to GitHub, open a successful [Native checks run](https://github.com/bloodylab/eargasm/actions/workflows/check.yml?query=branch%3Amain+is%3Asuccess) and download the `eargasm-*` artifact for your platform.
 
 | Platform | Archive | Start listening |
 | --- | --- | --- |
-| 🍎 macOS 15+ · Apple Silicon | `Eargasm-macos-arm64.zip` | Unzip, move **Eargasm.app** to Applications and open it. |
-| 🪟 Windows · x64 | `Eargasm-windows-x86_64.zip` | Extract the whole folder and launch **Eargasm.exe**. Keep the adjacent **assets** folder. |
-| 🐧 Linux · x86-64 | `Eargasm-linux-x86_64.tar.gz` | Extract and run `./eargasm` in the folder, or run `./install` for a per-user desktop entry. |
-| 🐧 Linux · ARM64 | `Eargasm-linux-arm64.tar.gz` | Use the same steps on an AArch64 system. |
+| 🍎 macOS 15+ · Apple Silicon | [`Eargasm-macos-arm64.zip`](https://github.com/bloodylab/eargasm/releases/latest/download/Eargasm-macos-arm64.zip) | Unzip, move **Eargasm.app** to Applications and open it. |
+| 🪟 Windows · x64 | [`Eargasm-windows-x86_64.zip`](https://github.com/bloodylab/eargasm/releases/latest/download/Eargasm-windows-x86_64.zip) | Extract the whole folder and launch **Eargasm.exe**. Keep the adjacent **assets** folder. |
+| 🐧 Linux · x86-64 | [`Eargasm-linux-x86_64.tar.gz`](https://github.com/bloodylab/eargasm/releases/latest/download/Eargasm-linux-x86_64.tar.gz) | Extract and run `./eargasm` in the folder, or run `./install` for a per-user desktop entry. |
+| 🐧 Linux · ARM64 | [`Eargasm-linux-arm64.tar.gz`](https://github.com/bloodylab/eargasm/releases/latest/download/Eargasm-linux-arm64.tar.gz) | Use the same steps on an AArch64 system. |
 
-**Preview signing.** macOS builds are ad hoc signed and unnotarized. Windows builds are unsigned. If your system blocks a download, you can [build locally](#build-from-source).
+**Code signing.** macOS builds are ad hoc signed and unnotarized. Windows builds are unsigned. If your system blocks a download, you can [build locally](#build-from-source).
 
 <details>
 <summary>Verify a download and check system requirements</summary>
@@ -101,8 +101,8 @@ eargasm timer 30
 Install [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25), Clang 16+, Git and an authenticated GitHub CLI. The macOS and Linux checks use Z3. See the [build guide](docs/guide.md#build-from-source) for platform packages and device tests.
 
 ```sh
-gh repo clone bloodylab/Eargasm
-cd Eargasm
+gh repo clone bloodylab/eargasm
+cd eargasm
 ```
 
 **macOS and Linux**
