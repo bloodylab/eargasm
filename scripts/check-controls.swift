@@ -382,8 +382,8 @@ struct Screenshot {
             measure("source",window-35-136,223,112,36,muted:true)
             measure("Add folder",window-35-136,364,112,36,muted:true)
         case "connections":
-            measure("Accounts",x+19,286,128,34,muted: true)
-            measure("Server playlists",x+155,286,168,34,muted: true)
+            measure("Accounts",x+19,324,128,34,muted: true)
+            measure("Server playlists",x+155,324,168,34,muted: true)
         case "accounts":
             let left = (window-560)/2, y = (height/scale-440)/2
             measure("Accounts close",left+518,y+18,24,24,muted:true)

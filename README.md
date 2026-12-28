@@ -99,6 +99,13 @@ Connect **Jellyfin** or **OpenSubsonic** in **Settings → Desktop → Accounts*
 
 This installs the command for your account. On macOS and Linux, Eargasm creates `~/.local/bin/eargasm` and can add that directory to your zsh or Bash startup file. On Windows, it adds the app folder to your user PATH. Choose **Remove CLI** in the same row before moving the app. [Shell setup and troubleshooting](docs/guide.md#keyboard-and-terminal)
 
+<details>
+<summary>Find the CLI setting</summary>
+
+![Desktop settings with Install in PATH on the Command line row](docs/cli-install.png)
+
+</details>
+
 With the player open, try these commands with the bundled tracks.
 
 ```sh
