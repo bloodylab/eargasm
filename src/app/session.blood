@@ -6,11 +6,41 @@ priv struct Session {
     song: Option<u64> = .None
     state: i32 = 0
     position: f32 = 0.0
+    length: f32 = 0.0
+    buffering: bool = false
     seeks: u64 = 0
     speed: u64 = 0
     tray: bool = false
     awake: bool = false
     announced: bool = false
+}
+
+@derive(Copy)
+priv struct MediaChange {
+    announce: bool
+    seeked: bool
+}
+
+// Desktop players extrapolate from the last published position. Freeze that
+// clock during a stall without changing the app's intent to resume playback.
+priv fn update_session(mut session: Session, p: Player, buffering: bool) -> Option<MediaChange> {
+    let song = current(p.lib)
+    let state: i32 = if p.playing && !buffering { 1 } else if p.loaded { 2 } else { 0 }
+    let shift = p.elapsed - session.position
+    session.position = p.elapsed
+    if session.song == song && session.state == state && session.seeks == p.seeks && session.speed == p.lib.speed &&
+        session.length == p.length && session.buffering == buffering && shift >= 0.0 && shift < 0.5 { return .None }
+    let seeked = session.song == song && session.state != 0 && state != 0 && (session.seeks != p.seeks || shift < 0.0)
+    if session.song != song || state == 0 { session.announced = false }
+    let announce = p.lib.alerts && state == 1 && !session.announced
+    if state == 1 { session.announced = true }
+    session.seeks = p.seeks
+    session.song = song
+    session.state = state
+    session.speed = p.lib.speed
+    session.length = p.length
+    session.buffering = buffering
+    .Some(MediaChange { announce, seeked })
 }
 
 priv fn publish(mut session: Session, p: Player) needs { Desk } {
@@ -20,21 +50,11 @@ priv fn publish(mut session: Session, p: Player) needs { Desk } {
         session.tray = p.lib.background
         session.awake = awake
     }
-    let song = current(p.lib)
-    let state: i32 = if p.playing { 1 } else if p.loaded { 2 } else { 0 }
-    let shift = p.elapsed - session.position
-    session.position = p.elapsed
-    if session.song == song && session.state == state && session.seeks == p.seeks && session.speed == p.lib.speed && shift >= 0.0 && shift < 0.5 { return }
-    let announce = p.lib.alerts && p.playing && (session.song != song || session.state == 0 || !session.announced)
-    if session.song != song || state == 0 { session.announced = false }
-    if p.playing { session.announced = true }
-    session.seeks = p.seeks
-    session.song = song
-    session.state = state
-    session.speed = p.lib.speed
-    if state > 0 && song is .Some(id) {
+    let .Some(change) = update_session(mut session,p,stream_waiting(p)) else { return }
+    if session.state > 0 && session.song is .Some(id) {
         let t = p.lib.songs[id]
-        if announce { Desk.alert(t.title,t.artist) }
-        Desk.media(t.title,t.artist,state,p.elapsed.to_f64(),p.length.to_f64(),p.lib.speed.to_f64() / 100.0)
-    } else { Desk.media("","",0,0.0,0.0,0.0) }
+        if change.announce { Desk.alert(t.title,t.artist) }
+        Desk.media(t.title,t.artist,session.state,session.position.to_f64(),session.length.to_f64(),
+            session.speed.to_f64() / 100.0,if change.seeked { 1 } else { 0 })
+    } else { Desk.media("","",0,0.0,0.0,0.0,0) }
 }

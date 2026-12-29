@@ -1,0 +1,27 @@
+namespace eargasm
+
+// Only an automatic start receives a budget. Keep it independent of later
+// queue edits and remember failed paths across duplicate entries and shuffle.
+priv struct StreamRecovery {
+    remaining: u64 = 0
+    failed: Set<str> = Set.new()
+}
+
+priv fn after_stream_failure(l: Library, playing: bool, mut recovery: StreamRecovery, entropy: u64) -> Option<u64> {
+    let id = current(l) ?? return .None
+    if !playing || recovery.remaining <= 1 { return .None }
+    recovery.remaining -= 1
+    let _ = recovery.failed.insert(l.songs[id].path.clone())
+    let n = l.queue.len()
+    let pos = l.cursor
+    if l.shuffle && n > 1 { pos = (pos + entropy % (n - 1)) % n }
+    // Repeat-one cannot retry a refused track. Only repeat-all or shuffle
+    // permits crossing the end of the queue during this search.
+    let mode = if l.shuffle { 1 } else { l.mode }
+    for _ in 0..n {
+        pos = advance(n,pos,mode,false,false) ?? return .None
+        let song = l.songs[l.queue[pos]]
+        if !song.missing && !song.blocked && !recovery.failed.contains(song.path) { return .Some(pos) }
+    }
+    .None
+}

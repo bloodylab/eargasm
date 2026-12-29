@@ -41,11 +41,10 @@ priv fn stream_fallback(mut p: Player, move track: Track) needs { Desk, std.sys.
         if remote_view(p) && !browsing_episodes(p) { p.local_hits = local_matches(p.lib,p.remote) }
         return
     }
-    halt(mut p)
-    notify(mut p,"No playable library match for this stream.")
+    stream_failed(mut p,"No playable library match for this stream.")
 }
 
-priv fn feed_stream(mut p: Player, requests: std.sync.Channel<StreamRequest>, replies: std.sync.Channel<StreamReply>) -> bool needs { Desk } {
+priv fn feed_stream(mut p: Player, requests: std.sync.Channel<StreamRequest>, replies: std.sync.Channel<StreamReply>) -> bool needs { Desk, std.sys.Fs } {
     let id: Option<u64> = if p.loaded { current(p.lib) } else { .None }
     let video = if id is .Some(i) { stream_id(p.lib.songs[i].path) ?? "" } else { "" }
     let active = !video.is_empty()
@@ -91,6 +90,8 @@ priv fn feed_stream(mut p: Player, requests: std.sync.Channel<StreamRequest>, re
                     let row = Remote { server:.Catalog, id:stream_id(t.path) ?? "", title:t.title.clone(), artist:t.artist.clone(), album:t.album.clone() }
                     p.stream.failure = move reason
                     p.pending.push(.StreamMatch(move row,p.stream.ticket))
+                } else if initial {
+                    stream_failed(mut p,reason)
                 } else {
                     halt(mut p)
                     notify(mut p,reason)

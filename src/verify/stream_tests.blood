@@ -1,8 +1,16 @@
 namespace eargasm
 
 priv layer FixtureAudio: CatalogAudio {
-    fn resolve(video: str, _requests: std.sync.Channel<StreamRequest>) -> AudioOffer {
+    fn resolve(video: str, _requests: std.sync.Channel<StreamRequest>, route: AudioRoute, _start: u64) -> AudioOffer {
         let base = "http://127.0.0.1:19882/stream"
+        if video == "switch00000" {
+            if route == .Browser { return .Ready(YtFormat { url:"$base/short", ext:"webm", seconds:6, agent:"fixture" }) }
+            return .Ready(YtFormat { url:"$base/rejected", ext:"m4a", seconds:6, agent:"fixture" })
+        }
+        if video == "expiry00000" {
+            let path = if route == .Player { "expire" } else { "long" }
+            return .Ready(YtFormat { url:"$base/$path", ext:"m4a", seconds:29557, agent:"fixture" })
+        }
         if video == "long0000000" { return .Ready(YtFormat { url:"$base/long", ext:"m4a", seconds:29557, agent:"fixture" }) }
         if video == "short000000" { return .Ready(YtFormat { url:"$base/short", ext:"webm", seconds:6, agent:"fixture" }) }
         if video == "stall000000" { return .Ready(YtFormat { url:"$base/stall", ext:"m4a", seconds:12, agent:"fixture" }) }
@@ -20,6 +28,9 @@ test "stream windows reject shifted short inconsistent or non audio replies" {
     assert range_size("206:text/html|bytes 40-59/60",40,20).is_none()
     assert range_size("200:audio/mp4|bytes 40-59/60",40,20).is_none()
     assert range_size("206:audio/mp4|bytes 0-262144/900000",0,262145).is_none()
+    assert range_size("206:audio/mp4|bytes 0-65536/900000",0,65537).is_none()
+    assert range_end(0,900000) == 65535
+    assert range_end(0,512) == 511
     assert range_end(20,21) == 20
     assert range_end(10,900000) == 262153
     let seek = "GET /abc HTTP/1.1\r\nRange: bytes=999-\r\n\r\n"
@@ -95,16 +106,42 @@ test "catalog streams begin before completion and seek by range" {
                     break
                 }
             }
+            // Both the player and public extractor issue unusable URLs.
+            assert requests.try_send(StreamRequest { ticket:7,video:"switch00000",frame:0 }).is_ok()
+            let switched = await_pcm(replies,7)
+            // This address expires only after FFmpeg has read the header and
+            // emitted some samples. A fresh address must continue the stream.
+            assert requests.try_send(StreamRequest { ticket:8,video:"expiry00000",frame:0 }).is_ok()
+            let openings = 0u64
+            let before_expiry = 0u64
+            let after_expiry = 0u64
+            for _ in 0..400 {
+                let .Ok(reply) = replies.recv_timeout(3000000000) else { break }
+                if reply.ticket != 8 { continue }
+                match reply.event {
+                    .Length(_) => openings += 1,
+                    .Samples(bytes) => {
+                        if openings == 1 { before_expiry += bytes.len() }
+                        else { after_expiry += bytes.len() }
+                        if after_expiry > 4 * STREAM_RATE * 20 { break }
+                    },
+                    .Failed(_,_) | .End => break,
+                }
+            }
             requests.close()
             replies.close()
             std.tasks.Task.join_ok(move job)
             assert first > 0 && buffered > 0
-            assert consumed >= 120 * STREAM_RATE * 4 && continued.contains("long 262144 524287 ")
+            assert consumed >= 120 * STREAM_RATE * 4 && continued.contains("long 65536 327679 ")
             assert deep > 0
             assert short > 0 && finished
+            assert switched > 0
+            assert openings == 2 && before_expiry > 0 && after_expiry > 4 * STREAM_RATE * 20
+            let refused = std.sys.Fs.read_text(std.path.join(home,"refused")) ?? ""
+            assert refused.starts_with("/stream/rejected\n/stream/rejected\n/stream/expire\n")
             assert resumed > 0 && delay < 3000000000 && explained
             assert std.sys.Fs.exists(std.path.join(home,"cancelled")) ?? false
-            assert !startup.is_empty() && startup.lines().len() <= 4
+            assert startup.starts_with("long 0 65535 ") && startup.lines().len() <= 4
             let jumped = false
             for line in after.lines() {
                 let fields = line.split(" ")
@@ -130,12 +167,9 @@ test "playlist queue stores a replayable ID without a signed link or an offline 
             let replies = std.sync.Channel.new<Import>(4)
             defer std.sync.Channel.release(move requests)
             defer std.sync.Channel.release(move replies)
+            for _ in 0..4 { assert requests.try_send(.Path("busy")).is_ok() }
             dispatch(mut p,.ServerTrack(0,false))
-            let _ = drain(mut p,requests,requests,replies)
-            let .Ok(job) = requests.try_recv() else { assert false
-                return }
-            remote_job(job,replies)
-            assert drain(mut p,requests,requests,replies)
+            assert drain(mut p,requests,requests,replies) && requests.len() == 4 && replies.len() == 0
             assert p.lib.queue == [0,1,2,3] && !p.playing && !p.loaded
             assert p.local_hits.is_empty() && !p.saving.contains(remote_key(p.remote[0]))
             let restored = std.json.decode<Library>(std.json.encode(p.lib))?
@@ -225,12 +259,10 @@ test "playlist Play drives streamed PCM through the native mixer and rejects sta
         defer std.sync.Channel.release(move results)
         defer std.sync.Channel.release(move streams)
         defer std.sync.Channel.release(move audio)
+        for _ in 0..4 { assert jobs.try_send(.Path("busy")).is_ok() }
         dispatch(mut p,.ServerTrack(0,true))
-        let _ = drain(mut p,jobs,jobs,results)
-        let .Ok(job) = jobs.try_recv() else { assert false
-            return }
-        remote_job(job,results)
         assert drain(mut p,jobs,jobs,results) && p.loaded && p.playing
+        assert jobs.len() == 4 && results.len() == 0
         assert current(p.lib) == .Some(3) && p.lib.songs[3].path == "youtube:long0000000"
         pump(mut p)
         assert !p.counted && p.listened_ms == 0 && p.elapsed == 0.0

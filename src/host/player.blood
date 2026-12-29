@@ -30,6 +30,7 @@ pub struct Player {
     wave_level: f32 = 0.0
     deck_serial: u64 = 0
     stream: StreamSession = StreamSession {}
+    stream_recovery: StreamRecovery = StreamRecovery {}
     undo: Option<QueueUndo> = .None
     playhead: Playhead = Playhead {}
     upcoming: u64 = 0
@@ -124,6 +125,7 @@ pub struct Player {
     lookup: Lookup = Lookup {}
     scanning: bool = false
     saving: Vec<str> = []
+    stream_matches: Set<u64> = Set.new()
     cider_pending: u64 = 0
     server_reports: u64 = 0
     remote: Vec<Remote> = []
@@ -311,6 +313,7 @@ priv fn read_lyrics(path: str) -> Vec<Line> needs { std.sys.Fs } {
 }
 
 priv fn halt(mut p: Player) needs { Desk } {
+    p.stream_recovery = StreamRecovery {}
     p.scrub = .None
     Desk.stop()
     p.playing = false
@@ -349,6 +352,7 @@ priv fn begin_song(mut p: Player, at: u64) needs { Desk, std.sys.Fs } {
 }
 
 priv fn adopt(mut p: Player, at: u64) needs { Desk, std.sys.Fs } {
+    p.stream_recovery = StreamRecovery {}
     p.scrub = .None
     p.drag = .None
     let id = p.lib.queue[at]
@@ -375,6 +379,7 @@ priv fn seek_target(seconds: f32, length: f32) -> f32 {
 
 priv fn jump(mut p: Player, seconds: f32) needs { Desk } {
     if !p.loaded { return }
+    p.stream_recovery = StreamRecovery {}
     let target = seek_target(seconds,p.length)
     Desk.seek(target)
     p.seeks += 1
@@ -410,12 +415,29 @@ priv fn skip(mut p: Player, automatic: bool, back: bool) needs { Desk, std.sys.F
     let dest = destination(p.lib, automatic, back, Desk.rng(0, 1000000000).to_u64())
     if dest is .Some(pos) {
         start(mut p,pos)
+        if automatic && p.loaded && stream_id(p.lib.songs[p.lib.queue[pos]].path).is_some() {
+            p.stream_recovery.remaining = p.lib.queue.len()
+        }
     } else {
         halt(mut p)
         p.lib.cursor = 0
         p.lyrics.clear()
         p.length = 0.0
     }
+}
+
+priv fn stream_failed(mut p: Player, reason: str) needs { Desk, std.sys.Fs } {
+    let recovery = std.mem.replace(mut p.stream_recovery,StreamRecovery {})
+    let next = after_stream_failure(p.lib,p.playing,mut recovery,Desk.rng(0,1000000000).to_u64())
+    if next is .Some(pos) {
+        start(mut p,pos)
+        if p.loaded && stream_id(p.lib.songs[p.lib.queue[pos]].path).is_some() {
+            p.stream_recovery = move recovery
+        }
+        return
+    }
+    halt(mut p)
+    notify(mut p,reason)
 }
 
 /// Manual starts and both decoder handoff paths converge in adopt.
@@ -468,6 +490,7 @@ priv fn pump(mut p: Player) needs { Desk, std.sys.Fs, std.sys.Clock } {
         return
     }
     let waiting = Desk.stream_pending() != 0
+    if !waiting && p.stream_recovery.remaining > 0 { p.stream_recovery = StreamRecovery {} }
     if waiting { p.tick_ms = 0 } else { track_listening(mut p,(Desk.now() * 1000.0).to_u64()) }
     if !waiting && (!p.stream.active || p.stream.finished) { plan_handoff(mut p) }
     let gain = if p.lib.muted { 0.0 } else { p.lib.volume.to_f32() / 100.0 }

@@ -3,6 +3,7 @@ namespace eargasm
 // Fetch one small window at a time. Curl enforces the route, TLS and byte
 // ceiling. The address never enters FFmpeg, the argument list or a file.
 priv const RANGE_SIZE: u64 = 262144
+priv const FIRST_RANGE: u64 = 65536
 priv const SOURCE_LIMIT: u64 = 8589934592
 
 priv struct AudioRange {
@@ -12,11 +13,12 @@ priv struct AudioRange {
 }
 
 priv fn range_end(first: u64, total: u64) -> u64 {
-    first + std.num.min(RANGE_SIZE,total - first) - 1
+    let size = if first == 0 { FIRST_RANGE } else { RANGE_SIZE }
+    first + std.num.min(size,total - first) - 1
 }
 
 priv fn range_size(header: str, first: u64, count: u64) -> Option<u64> {
-    if !header.starts_with("206:") || count == 0 || count > RANGE_SIZE { return .None }
+    if !header.starts_with("206:") || count == 0 || count > RANGE_SIZE || (first == 0 && count > FIRST_RANGE) { return .None }
     let parts = header[4..].clone().split("|")
     if parts.len() != 2 { return .None }
     let kind = parts[0].lower().split(";")[0].trim()
@@ -33,10 +35,11 @@ priv fn stream_range(source: YtFormat, first: u64, known: u64, requests: std.syn
     let ceiling = if known == 0 { SOURCE_LIMIT } else { known }
     if first >= ceiling || ceiling > SOURCE_LIMIT { return .None }
     let last = range_end(first,ceiling)
+    let limit = last - first + 1
     let fixture = source.url.starts_with("http://127.0.0.1:19882/stream/") && std.sys.Env.var("EARGASM_FIXTURE") == .Some("1")
     if !fixture && !enclosure_allowed(source.url,false) { return .None }
     let cmd = std.sys.argv_command(["curl","--disable","--globoff","--proto",if fixture { "=http" } else { "=https" },
-        "-fsS","--max-filesize","$RANGE_SIZE","--connect-timeout","5","--max-time","12",
+        "-fsS","--max-filesize","$limit","--connect-timeout","5","--max-time","12",
         "-H","User-Agent: ${source.agent}","-r","$first-$last","--write-out","\n%{http_code}:%{content_type}|%header{content-range}",
         "--variable","%EARGASM_MEDIA_URL","--expand-url","{{EARGASM_MEDIA_URL}}"])
     if !fixture {
@@ -44,7 +47,7 @@ priv fn stream_range(source: YtFormat, first: u64, known: u64, requests: std.syn
     }
     cmd.env = .Some(transfer_env(source.url))
     cmd.timeout_ns = 14000000000
-    let (bytes,ok) = stream_read(routed(move cmd,source.url),requests,RANGE_SIZE + 1024,false) ?? return .None
+    let (bytes,ok) = stream_read(routed(move cmd,source.url),requests,limit + 1024,false) ?? return .None
     if !ok { return .None }
     let split = bytes.len()
     while split > 0 && bytes.len() - split < 1024 && bytes[split - 1] != 10 { split -= 1 }

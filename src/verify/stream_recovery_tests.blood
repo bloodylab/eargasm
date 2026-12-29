@@ -1,0 +1,82 @@
+namespace eargasm
+
+test "stream recovery leaves explicit and paused playback alone" {
+    let l = initial()
+    let explicit = StreamRecovery {}
+    let automatic = StreamRecovery { remaining:l.queue.len() }
+    assert after_stream_failure(l,true,mut explicit,0).is_none()
+    assert after_stream_failure(l,false,mut automatic,0).is_none()
+    assert automatic.remaining == 3 && automatic.failed.is_empty()
+    assert after_stream_failure(l,true,mut automatic,0) == .Some(1)
+    assert automatic.remaining == 2
+    // Queue growth while a lookup is pending cannot enlarge this chain.
+    l.songs.push(local_track("appended.mp3"))
+    l.queue.push(3)
+    l.cursor = 1
+    assert after_stream_failure(l,true,mut automatic,0) == .Some(2)
+    l.cursor = 2
+    assert after_stream_failure(l,true,mut automatic,0).is_none()
+}
+
+test "stream recovery skips duplicates and exclusions under repeat and shuffle" {
+    let l = initial()
+    l.songs.push(local_track("excluded.mp3"))
+    l.songs[3].blocked = true
+    l.songs.push(local_track("absent.mp3"))
+    l.songs[4].missing = true
+    l.queue = [0,3,1,4,0,2,1]
+    for mode in 0..3 {
+        l.mode = mode
+        for shuffled in [false,true] {
+            l.shuffle = shuffled
+            for entropy in 0..l.queue.len() {
+                l.cursor = 0
+                let recovery = StreamRecovery { remaining:l.queue.len() }
+                let first = after_stream_failure(l,true,mut recovery,entropy) ?? l.queue.len()
+                assert first < l.queue.len()
+                l.cursor = first
+                let id = l.queue[first]
+                assert id == 1 || id == 2
+                let second = after_stream_failure(l,true,mut recovery,entropy) ?? l.queue.len()
+                assert second < l.queue.len()
+                l.cursor = second
+                assert l.queue[second] == 3 - id
+                assert after_stream_failure(l,true,mut recovery,entropy).is_none()
+                assert recovery.failed.len() == 3
+            }
+        }
+    }
+    l.shuffle = false
+    l.cursor = 6
+    for mode in 0..3 {
+        l.mode = mode
+        let recovery = StreamRecovery { remaining:l.queue.len() }
+        let next = after_stream_failure(l,true,mut recovery,0)
+        if mode == 1 { assert next == .Some(0) } else { assert next.is_none() }
+    }
+}
+
+@tag("device")
+test "only automatically selected unavailable streams advance the queue" {
+    provide { Desk, std.sys.Host } {
+        let p = Player { lib:initial() }
+        defer Desk.close_audio()
+        let _ = Desk.probe(1)
+        p.lib.songs.push(local_track("youtube:fail0000000"))
+        p.lib.songs.push(local_track("youtube:fail0000001"))
+        p.lib.queue = [0,3,4,3,1]
+        skip(mut p,true,false)
+        assert current(p.lib) == .Some(3) && p.playing
+        stream_failed(mut p,"fixture")
+        assert current(p.lib) == .Some(4) && p.playing
+        stream_failed(mut p,"fixture")
+        assert current(p.lib) == .Some(1) && p.playing && p.stream_recovery.remaining == 0
+        start(mut p,1)
+        stream_failed(mut p,"unavailable")
+        assert !p.playing && !p.loaded && p.lib.cursor == 1 && p.notice.message == "unavailable"
+        skip(mut p,true,false)
+        toggle(mut p)
+        stream_failed(mut p,"paused")
+        assert !p.playing && !p.loaded && p.lib.cursor == 2
+    }
+}

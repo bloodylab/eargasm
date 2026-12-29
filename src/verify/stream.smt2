@@ -5,12 +5,13 @@
 (declare-const total Int)
 (declare-const first Int)
 (assert (and (<= 0 first) (< first total) (<= total 8589934592)))
-(define-fun last () Int (- (+ first (minimum window (- total first))) 1))
+(define-fun size () Int (ite (= first 0) 65536 window))
+(define-fun last () Int (- (+ first (minimum size (- total first))) 1))
 ; range_end always requests a full window or the exact final suffix.
 (push)
 (check-sat) ; assumptions
-(assert (not (and (<= first last) (< last total) (<= (+ 1 (- last first)) window)
-                  (or (= (+ last 1) total) (= (+ 1 (- last first)) window)))))
+(assert (not (and (<= first last) (< last total) (<= (+ 1 (- last first)) size) (<= size window)
+                  (or (= (+ last 1) total) (= (+ 1 (- last first)) size)))))
 (check-sat)
 (pop)
 

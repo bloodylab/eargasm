@@ -42,7 +42,7 @@ pub extern service Desk {
     fn window(op: i32) = "eg_window"
     fn policy(tray: i32, awake: i32) = "eg_policy"
     fn alert(title: [u8], artist: [u8]) = "eg_alert"
-    fn media(title: [u8], artist: [u8], state: i32, position: f64, duration: f64, rate: f64) = "eg_media"
+    fn media(title: [u8], artist: [u8], state: i32, position: f64, duration: f64, rate: f64, seeked: i32) = "eg_media"
     fn geometry(x: i32,y: i32,w: i32,h: i32) = "eg_geometry"
     fn coordinate(axis: i32) -> i32 = "eg_coordinate"
     fn day() -> u64 = "eg_day"

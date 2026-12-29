@@ -30,6 +30,7 @@ function byteRange(header, size) {
   return [start, end];
 }
 
+let expired = false;
 function stream(req, res) {
   if (req.url === "/stream/stall") {
     req.resume();
@@ -37,7 +38,14 @@ function stream(req, res) {
     res.on("close", () => fs.writeFileSync(path.join(root, "cancelled"), ""));
     return true;
   }
-  const name = req.url === "/stream/long" ? "long" : req.url === "/stream/short" ? "short" : "";
+  if (req.url === "/stream/expire" && req.headers.range !== "bytes=0-65535") expired = true;
+  if (req.url === "/stream/rejected" || (req.url === "/stream/expire" && expired)) {
+    req.resume();
+    fs.appendFileSync(path.join(root, "refused"), req.url + "\n");
+    res.writeHead(403).end();
+    return true;
+  }
+  const name = req.url === "/stream/long" || req.url === "/stream/expire" ? "long" : req.url === "/stream/short" ? "short" : "";
   if (!name) return false;
   req.resume();
   if (req.method !== "GET" && req.method !== "HEAD") {

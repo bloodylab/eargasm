@@ -120,6 +120,16 @@ priv fn account_keys(mut p: Player, ctrl: bool) -> Action needs { Desk } {
     .Idle
 }
 
+// A fallback can search both providers. Keep both accounts stable from
+// scheduling through delivery, even after a seek supersedes its ticket.
+priv fn server_transfer_pending(p: Player) -> bool {
+    if p.server_lists.busy || p.server_reports > 0 || !p.saving.is_empty() || !p.stream_matches.is_empty() { return true }
+    for job in p.pending {
+        if job is .StreamMatch(_,_) { return true }
+    }
+    false
+}
+
 priv fn apply_account(mut p: Player) needs { Vault, std.sys.Env, std.sys.Fs, Desk } {
     let kind = p.accounts.kind
     let remove = p.accounts.pending == 10
@@ -141,7 +151,7 @@ priv fn apply_account(mut p: Player) needs { Vault, std.sys.Env, std.sys.Fs, Des
     }
     // A confirmed mutation belongs to the account that prepared it. Even
     // changing users at the same address must not retarget a queued write.
-    if kind < 2 && (p.server_lists.busy || p.server_reports > 0 || !p.saving.is_empty()) {
+    if kind < 2 && server_transfer_pending(p) {
         p.accounts.message = "A transfer is in progress. Try again when it finishes."
         return
     }

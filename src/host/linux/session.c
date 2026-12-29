@@ -130,15 +130,17 @@ void eg_alert(const char *s,size_t n,const char *band,size_t len) {
 
 static double elapsed(void) {
     double dt=playback==1 ? (g_get_monotonic_time()-reference)/1e6*speed : 0;
-    return CLAMP(position+dt,0,duration);
+    return duration>0 ? CLAMP(position+dt,0,duration) : MAX(position+dt,0);
 }
+static gboolean can_seek(void) { return playback && duration>0; }
 static GVariant *metadata(void) {
     GVariantBuilder b;
     g_variant_builder_init(&b,G_VARIANT_TYPE_VARDICT);
     if (playback) {
         const char *names[]={artist,NULL};
         g_variant_builder_add(&b,"{sv}","mpris:trackid",g_variant_new_object_path(track_path));
-        g_variant_builder_add(&b,"{sv}","mpris:length",g_variant_new_int64((gint64)(duration*1e6)));
+        if (duration>0)
+            g_variant_builder_add(&b,"{sv}","mpris:length",g_variant_new_int64((gint64)(duration*1e6)));
         g_variant_builder_add(&b,"{sv}","xesam:title",g_variant_new_string(title));
         g_variant_builder_add(&b,"{sv}","xesam:artist",g_variant_new_strv(names,1));
     }
@@ -160,7 +162,7 @@ static GVariant *property(GDBusConnection *c,const gchar *sender,const gchar *pa
     if (!strcmp(name,"Rate")) return g_variant_new_double(speed);
     if (!strcmp(name,"MinimumRate")) return g_variant_new_double(0.5);
     if (!strcmp(name,"MaximumRate")) return g_variant_new_double(2);
-    if (!strcmp(name,"CanSeek")) return g_variant_new_boolean(playback!=0);
+    if (!strcmp(name,"CanSeek")) return g_variant_new_boolean(can_seek());
     return g_variant_new_boolean(TRUE);
 }
 static void method(GDBusConnection *c,const gchar *sender,const gchar *path,
@@ -174,13 +176,13 @@ static void method(GDBusConnection *c,const gchar *sender,const gchar *path,
     if (!strcmp(name,"Previous")) action=8;
     if (!strcmp(name,"Next")) action=9;
     if (!strcmp(name,"Stop")) action=33;
-    if (!strcmp(name,"Seek") && playback) {
+    if (!strcmp(name,"Seek") && can_seek()) {
         gint64 offset;
         g_variant_get(args,"(x)",&offset);
         requested=CLAMP(elapsed()+offset/1e6,0,duration);
         action=34;
     }
-    if (!strcmp(name,"SetPosition") && playback) {
+    if (!strcmp(name,"SetPosition") && can_seek()) {
         gint64 at;
         const char *track;
         g_variant_get(args,"(&ox)",&track,&at);
@@ -215,10 +217,9 @@ int eg_linux_command(void) {
     return choice;
 }
 double eg_requested(void) { return requested; }
-void eg_media(const char *s,size_t n,const char *band,size_t len,int state,double time,double length,double rate) {
+void eg_media(const char *s,size_t n,const char *band,size_t len,int state,double time,double length,double rate,int seeked) {
     char *next=g_utf8_make_valid(n?s:"",n), *who=g_utf8_make_valid(len?band:"",len);
     gboolean changed=g_strcmp0(title,next)||g_strcmp0(artist,who);
-    gboolean seeked=!changed && state && state==playback && rate==speed;
     if (changed)
         g_snprintf(track_path,sizeof track_path,ROOT "/track%u",++serial);
     g_free(title); g_free(artist);
@@ -232,7 +233,7 @@ void eg_media(const char *s,size_t n,const char *band,size_t len,int state,doubl
     g_variant_builder_add(&fields,"{sv}","PlaybackStatus",status());
     g_variant_builder_add(&fields,"{sv}","Metadata",metadata());
     g_variant_builder_add(&fields,"{sv}","Rate",g_variant_new_double(speed));
-    g_variant_builder_add(&fields,"{sv}","CanSeek",g_variant_new_boolean(playback!=0));
+    g_variant_builder_add(&fields,"{sv}","CanSeek",g_variant_new_boolean(can_seek()));
     g_dbus_connection_emit_signal(bus,NULL,ROOT,"org.freedesktop.DBus.Properties","PropertiesChanged",
         g_variant_new("(sa{sv}as)",PLAYER,&fields,NULL),NULL);
 }

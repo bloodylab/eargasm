@@ -8,7 +8,7 @@ extern void eg_connect(void);
 extern int eg_linux_command(void);
 extern void eg_linux_awake(int);
 extern void eg_alert(const char *,size_t,const char *,size_t);
-extern void eg_media(const char *,size_t,const char *,size_t,int,double,double,double);
+extern void eg_media(const char *,size_t,const char *,size_t,int,double,double,double,int);
 
 #define INPUT(type) "<arg type='" type "' direction='in'/>"
 #define OUTPUT(type) "<arg type='" type "' direction='out'/>"
@@ -125,8 +125,12 @@ int main(void) {
     eg_linux_awake(1);
     eg_connect();
     WAIT_FOR(held==1 && notices==1 && logins==1);
-    eg_media("Song",4,"A",1,2,0,10,1);
-    eg_media("Song",4,"A",1,2,4.5,10,1);
+    // Unknown duration, duration announcement and buffering are not seeks.
+    // A real seek can enter buffering in the same update.
+    eg_media("Song",4,"A",1,2,0,0,1,0);
+    eg_media("Song",4,"A",1,2,0,10,1,0);
+    eg_media("Song",4,"A",1,1,0,10,1,0);
+    eg_media("Song",4,"A",1,2,4.5,10,1,1);
     WAIT_FOR(seeked_count==1);
     g_assert_cmpint(released,==,0);
     g_assert_false(lock_closed());

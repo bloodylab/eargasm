@@ -109,3 +109,16 @@ Apple M5 Pro, macOS 27.3.1, Blood 0.0.26 release builds, 1240 × 792 logical win
 | Catalog playlist, 5,000 rows | Updated | 120.01 | 8.333 ms | 8.576 ms | 8.773 ms |
 
 Run the release executable with `--frames --scroll` for the library or `--frames --catalog` for the playlist. Both modes simulate the scroll offset without contacting a service. The new macOS pacing ceiling accounts for the higher submission rate. The measurements include frame pacing and exclude physical display timing, gesture latency, network traffic and cold artwork decoding. They cannot establish a change in CPU or GPU cost per frame.
+
+## YouTube stream startup on December 29, 2026
+
+Apple M5 Pro, macOS 27.3.1, Blood 0.0.26 native device tests, yt-dlp 2026.12.12, Deno 2.9.10, FFmpeg 9.1 and curl 8.14.1. Each run dispatched playlist Play on the same short public speech clip through the Chrome fallback with a fresh app profile. A muted Core Audio probe detected nonzero output after the playhead passed 20 ms. Times below are cumulative milliseconds from Play in instrumented test builds. Network and extractor caches could vary across runs.
+
+| Build | Public check starts | Browser starts | Address ready | First range starts | First range ready | Decoder starts | PCM ready | Mixer |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 8452d69, public extractor first, 256 KiB | 88 | 2367 | 6091 | 6102 | 6836 | 6846 | 6909 | 7000 |
+| Public player first, 64 KiB | 110 | 562 | 5106 | 5123 | 5683 | 5694 | 5736 | 5821 |
+| Same, skip unused manifests and translations | 106 | 490 | 4099 | 4109 | 4545 | 4553 | 4604 | 4687 |
+| Same, second run | 94 | 541 | 4453 | 4463 | 4941 | 4950 | 4986 | 5074 |
+
+In the last run a seek to one second at 5084 ms reached the probe at 5197 ms. The sample is too small to attribute all the variation to any one change or predict latency on another connection. The synthetic eight-hour fixture separately exercises long seeks.

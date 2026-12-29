@@ -113,12 +113,14 @@ priv fn yt_left(start: u64) -> Option<u64> needs { std.sys.Clock } {
 /// Try public playback first. The engine is named by path because a Finder
 /// launch has no Homebrew prefix on PATH.
 priv fn yt_extract(video: str, tool: str, engine: Option<str>, start: u64, requests: std.sync.Channel<StreamRequest>,
-    mut login: bool) -> Option<YtFormat> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
-    for browser in ["","chrome","safari","brave","edge","firefox","chromium"] {
+    signed: bool, mut login: bool) -> Option<YtFormat> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let stores: Vec<str> = if signed { ["chrome","safari","brave","edge","firefox","chromium"] } else { [""] }
+    for browser in stores {
         let .Some(left) = yt_left(start) else { break }
         // A manifest of fragments cannot serve arbitrary byte offsets.
         let args: Vec<str> = [tool.clone(),"--ignore-config","--simulate","--no-warnings","--no-playlist","--no-progress",
             "--no-check-formats","--socket-timeout","10","--retries","1","--user-agent",YT_WEB_AGENT.clone(),
+            "--extractor-args","youtube:skip=hls,dash,translated_subs",
             "-f","bestaudio[protocol=https][ext=m4a]/bestaudio[protocol=https][ext=webm]","--print","%(ext)s|%(duration)s|%(url)s"]
         if !browser.is_empty() { args.push("--cookies-from-browser"); args.push(browser.clone()) }
         if engine is .Some(deno) { args.push("--js-runtimes"); args.push("deno:$deno") }
@@ -235,9 +237,13 @@ priv fn stream_id(path: str) -> Option<str> {
 
 // Queuing a song only saves its public identifier. The streaming worker
 // resolves it when this occurrence actually becomes the current deck.
-priv fn catalog_track(row: Remote) -> Track needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
-    let song = Track { path: "youtube:${row.id}", title: row.title.clone(),
+priv fn stream_track(row: Remote) -> Track {
+    Track { path: "youtube:${row.id}", title: row.title.clone(),
         artist: row.artist.clone(), album: row.album.clone() }
+}
+
+priv fn catalog_track(row: Remote) -> Track needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let song = stream_track(row)
     if yt_cached(row.id) is .Some(path) && convert(path,false) is .Some(file) {
         song.path = move path
         song.decoded = move file
@@ -249,28 +255,34 @@ priv fn catalog_track(row: Remote) -> Track needs { std.sys.Process, std.sys.Fs,
 // Extractor output can contain browser paths and temporary addresses.
 priv enum AudioOffer { Ready(YtFormat), LoginRequired, Unavailable }
 
-/// Only the worker resolves authenticated addresses. A fixture provider
-/// can exercise the same range reader and decoder without a browser or site.
+@derive(Copy, Eq)
+priv enum AudioRoute { Player, Public, Browser, Phone }
+
+// Resolve a single candidate at a time. A syntactically valid URL can still
+// fail on its first media request, in which case the worker tries the next.
 priv service CatalogAudio {
-    fn resolve(video: str, requests: std.sync.Channel<StreamRequest>) -> AudioOffer
+    fn resolve(video: str, requests: std.sync.Channel<StreamRequest>, route: AudioRoute, start: u64) -> AudioOffer
 }
 
 priv layer YouTubeAudio: CatalogAudio needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
-    fn resolve(video: str, requests: std.sync.Channel<StreamRequest>) -> AudioOffer {
+    fn resolve(video: str, requests: std.sync.Channel<StreamRequest>, route: AudioRoute, start: u64) -> AudioOffer {
         if !video_id(video) { return .Unavailable }
-        let start = std.sys.Clock.now()
-        let login = false
-        if yt_tool("yt-dlp") is .Some(tool) {
-            if yt_extract(video,tool,yt_tool("deno"),start,requests,mut login) is .Some(source) { return .Ready(move source) }
+        let left = yt_left(start) ?? return .Unavailable
+        let tool = yt_tool("yt-dlp")
+        if route == .Public || route == .Browser {
+            let login = false
+            let binary = tool ?? return .Unavailable
+            if yt_extract(video,binary,yt_tool("deno"),start,requests,route == .Browser,mut login) is .Some(source) {
+                return .Ready(move source)
+            }
+            return if login { .LoginRequired } else { .Unavailable }
         }
-        for phone in [false,true] {
-            let left = yt_left(start) ?? break
-            let reply = yt_ask(video,phone,requests,left) ?? continue
-            if yt_status(reply.body) == "LOGIN_REQUIRED" { login = true; continue }
-            let format = (yt_audio(reply.body,reply.agent) ?? continue) ?? continue
-            format.seconds = yt_seconds(reply.body)
-            return .Ready(move format)
-        }
-        if login { .LoginRequired } else { .Unavailable }
+        // Keep the first public check short when the extractor is available.
+        let budget = if route == .Player && tool.is_some() { std.num.min(left,1500000000) } else { left }
+        let reply = yt_ask(video,route == .Phone,requests,budget) ?? return .Unavailable
+        if yt_status(reply.body) == "LOGIN_REQUIRED" { return .LoginRequired }
+        let format = (yt_audio(reply.body,reply.agent) ?? return .Unavailable) ?? return .Unavailable
+        format.seconds = yt_seconds(reply.body)
+        .Ready(move format)
     }
 }

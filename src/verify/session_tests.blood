@@ -1,0 +1,52 @@
+namespace eargasm
+
+test "desktop duration appears during buffering and is corrected at the end of decoding" {
+    let session = Session {}
+    let p = Player { lib:initial(), loaded:true, playing:true }
+    p.lib.alerts = true
+    let .Some(open) = update_session(mut session,p,true) else { assert false
+        return }
+    assert session.state == 2 && session.length == 0.0 && !open.announce && !open.seeked
+    assert update_session(mut session,p,true).is_none()
+    p.length = 230.0
+    let .Some(length) = update_session(mut session,p,true) else { assert false
+        return }
+    assert session.length == 230.0 && !length.seeked && !length.announce
+    let .Some(started) = update_session(mut session,p,false) else { assert false
+        return }
+    assert session.state == 1 && started.announce && !started.seeked
+    p.elapsed = 0.1
+    assert update_session(mut session,p,false).is_none()
+    p.length = 229.75
+    let .Some(corrected) = update_session(mut session,p,false) else { assert false
+        return }
+    assert session.length == 229.75 && !corrected.seeked && !corrected.announce
+    assert update_session(mut session,p,false).is_none()
+}
+
+test "desktop buffering freezes and resumes once without suppressing a real seek" {
+    let session = Session {}
+    let p = Player { lib:initial(), loaded:true, playing:true, elapsed:7.25, length:180.0 }
+    p.lib.alerts = true
+    p.lib.speed = 125
+    assert update_session(mut session,p,false).is_some()
+    let .Some(stalled) = update_session(mut session,p,true) else { assert false
+        return }
+    assert session.state == 2 && session.position == 7.25 && !stalled.announce && !stalled.seeked
+    assert p.playing && update_session(mut session,p,true).is_none()
+    let .Some(resumed) = update_session(mut session,p,false) else { assert false
+        return }
+    assert session.state == 1 && session.speed == 125 && !resumed.announce && !resumed.seeked
+    p.elapsed = 45.0
+    p.seeks += 1
+    let .Some(sought) = update_session(mut session,p,true) else { assert false
+        return }
+    assert session.position == 45.0 && session.state == 2 && sought.seeked && !sought.announce
+    assert update_session(mut session,p,true).is_none()
+    p.playing = false
+    assert update_session(mut session,p,false).is_some()
+    assert session.state == 2 && !session.buffering
+    p.length = 180.25
+    assert update_session(mut session,p,false).is_some()
+    assert session.state == 2 && session.length == 180.25
+}

@@ -180,3 +180,75 @@ test "replacing a server account waits for writes and clears previous playlist r
         assert p.page == .Liked && p.remote.is_empty()
     }
 }
+
+test "server accounts stay fixed through queued and superseded stream matches" {
+    provide { Desk, Vault, AccountFixture, AccountEnv, std.sys.MemFs } {
+        let p = Player { lib:initial(), loaded:true, stream:StreamSession { active:true, ticket:7 } }
+        p.lib.songs.push(Track { path:"youtube:long0000000", title:"Test", artist:"Example", album:"" })
+        p.lib.queue = [3,3]
+        p.paths = path_index(p.lib)
+        for _ in 0..4 { p.accounts.status.push(AccountStatus {}) }
+        defer publish_account(1,"")
+        select_account(mut p,1)
+        p.accounts.address = "https://music.test"
+        p.accounts.secret = "first"
+        account_action(mut p,9)
+        apply_account(mut p)
+        assert p.connected
+        let jobs = std.sync.Channel.new<Job>(4)
+        let replies = std.sync.Channel.new<Import>(4)
+        defer std.sync.Channel.release(move jobs)
+        defer std.sync.Channel.release(move replies)
+        let row = Remote { server:.Catalog, id:"long0000000", title:"Test", artist:"Example", album:"" }
+
+        // Account replacement at the same address must also wait for work
+        // that has not yet left the main thread.
+        p.pending.push(.StreamMatch(row.clone(),7))
+        p.accounts.secret = "second"
+        account_action(mut p,9)
+        apply_account(mut p)
+        assert p.accounts.message.contains("transfer")
+        assert active_account(1) is .Some(before) && before.secret == "first"
+        assert !drain(mut p,jobs,jobs,replies)
+        assert jobs.try_recv() is .Ok(.StreamMatch(_,7))
+
+        // The worker still owns the old account after playback moves on.
+        p.lib.cursor = 1
+        p.deck_serial += 1
+        p.stream = StreamSession { active:true, deck:p.deck_serial, ticket:8 }
+        account_action(mut p,10)
+        account_action(mut p,10)
+        apply_account(mut p)
+        assert p.connected && p.accounts.message.contains("transfer")
+        p.pending.push(.StreamMatch(row.clone(),8))
+        assert !drain(mut p,jobs,jobs,replies)
+        assert jobs.try_recv() is .Ok(.StreamMatch(_,8))
+        let stale = local_track("/fixture/stale.mp3")
+        stale.blocked = true
+        assert replies.try_send(.StreamMatch(7,.Some(move stale))).is_ok()
+        assert drain(mut p,jobs,jobs,replies)
+        assert p.lib.songs.len() == 4 && p.loaded && p.stream_matches.len() == 1
+
+        // A duplicate old result cannot release the current transfer.
+        assert replies.try_send(.StreamMatch(7,.None)).is_ok()
+        assert drain(mut p,jobs,jobs,replies)
+        account_action(mut p,9)
+        apply_account(mut p)
+        assert p.accounts.message.contains("transfer") && p.stream_matches.contains(8)
+        p.seeks += 1
+        assert replies.try_send(.StreamMatch(8,.None)).is_ok()
+        assert drain(mut p,jobs,jobs,replies)
+        assert p.stream_matches.is_empty() && p.loaded
+        account_action(mut p,9)
+        apply_account(mut p)
+        assert active_account(1) is .Some(after) && after.secret == "second"
+        // Even a result with the current ticket requires a registered job.
+        p.stream = StreamSession { active:true, deck:p.deck_serial, seeks:p.seeks, ticket:9 }
+        assert replies.try_send(.StreamMatch(9,.None)).is_ok()
+        assert drain(mut p,jobs,jobs,replies) && p.loaded
+        account_action(mut p,10)
+        account_action(mut p,10)
+        apply_account(mut p)
+        assert !p.connected && active_account(1).is_none()
+    }
+}

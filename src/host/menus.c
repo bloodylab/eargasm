@@ -124,7 +124,8 @@ static id utf8(const char *s,size_t n) {
     id text=object((id)objc_getClass("NSString"),"alloc");
     return ((id(*)(id,SEL,const char *,size_t,long))objc_msgSend)(text,SELNAME("initWithBytes:length:encoding:"),s,n,4);
 }
-void eg_media(const char *s,size_t n,const char *artist,size_t len,int state,double time,double duration,double rate) {
+void eg_media(const char *s,size_t n,const char *artist,size_t len,int state,double time,double duration,double rate,int seeked) {
+    (void)seeked;
     if (!media_center && !state) return;
     if (!media_center) {
         media_center=object((id)objc_getClass("MPRemoteCommandCenter"),"sharedCommandCenter");
@@ -136,17 +137,18 @@ void eg_media(const char *s,size_t n,const char *artist,size_t len,int state,dou
         }
     }
     id center=object((id)objc_getClass("MPNowPlayingInfoCenter"),"defaultCenter");
+    set_number(object(media_center,"changePlaybackPositionCommand"),"setEnabled:",state && duration>0);
     if (!state) {
         put(center,"setNowPlayingInfo:",nil);
         set_number(center,"setPlaybackState:",3);
         return;
     }
     id title=utf8(s,n), band=utf8(artist,len);
-    id keys[]={MPMediaItemPropertyTitle,MPMediaItemPropertyArtist,MPMediaItemPropertyPlaybackDuration,
-               MPNowPlayingInfoPropertyElapsedPlaybackTime,MPNowPlayingInfoPropertyPlaybackRate};
-    id values[]={title,band,decimal(duration),decimal(time),decimal(state==1 ? rate : 0)};
+    id keys[]={MPMediaItemPropertyTitle,MPMediaItemPropertyArtist,MPNowPlayingInfoPropertyElapsedPlaybackTime,
+               MPNowPlayingInfoPropertyPlaybackRate,MPMediaItemPropertyPlaybackDuration};
+    id values[]={title,band,decimal(time),decimal(state==1 ? rate : 0),decimal(duration)};
     id dict=((id(*)(id,SEL,id*,id*,size_t))objc_msgSend)((id)objc_getClass("NSDictionary"),
-        SELNAME("dictionaryWithObjects:forKeys:count:"),values,keys,5);
+        SELNAME("dictionaryWithObjects:forKeys:count:"),values,keys,duration>0 ? 5 : 4);
     put(center,"setNowPlayingInfo:",dict);
     set_number(center,"setPlaybackState:",state);
     release_object(title);
@@ -335,8 +337,8 @@ void eg_connect(void) {}
 #endif
 #ifdef _WIN32
 double eg_requested(void) { return 0; }
-void eg_media(const char *s,size_t n,const char *artist,size_t len,int state,double time,double duration,double rate) {
-    (void)s; (void)n; (void)artist; (void)len; (void)state; (void)time; (void)duration; (void)rate;
+void eg_media(const char *s,size_t n,const char *artist,size_t len,int state,double time,double duration,double rate,int seeked) {
+    (void)s; (void)n; (void)artist; (void)len; (void)state; (void)time; (void)duration; (void)rate; (void)seeked;
 }
 #endif
 int eg_command(void) {

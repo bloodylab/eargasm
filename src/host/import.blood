@@ -108,6 +108,10 @@ priv fn worker(requests: std.sync.Channel<Job>, results: std.sync.Channel<Import
     }
 }
 
+priv fn owns_stream_match(p: Player, ticket: u64) -> bool {
+    p.loaded && p.stream.active && ticket == p.stream.ticket && p.stream.deck == p.deck_serial && p.stream.seeks == p.seeks
+}
+
 priv fn drain(mut p: Player, requests: std.sync.Channel<Job>, lookups: std.sync.Channel<Job>, results: std.sync.Channel<Import>) -> bool needs { Desk, std.sys.Fs, std.sys.Env } {
     if p.lib.watch && !p.lib.folders.is_empty() && Desk.now() >= p.watch_at && requests.len() == 0 {
         p.watch_at = Desk.now() + 60.0
@@ -125,6 +129,7 @@ priv fn drain(mut p: Player, requests: std.sync.Channel<Job>, lookups: std.sync.
         }
         if !path.is_empty() { p.pending.push(.Path(move path)) }
     }
+    let received_stream = false
     p.pending.reverse()
     while !p.pending.is_empty() {
         let path = p.pending.pop() ?? break
@@ -178,11 +183,17 @@ priv fn drain(mut p: Player, requests: std.sync.Channel<Job>, lookups: std.sync.
             continue
         }
         if path is .StreamMatch(_,ticket) {
-            if p.loaded && ticket == p.stream.ticket && p.stream.deck == p.deck_serial && p.stream.seeks == p.seeks &&
-                requests.try_send(move path).is_err() {
-                halt(mut p)
-                notify(mut p,"Library search is busy. Try again shortly.")
-            }
+            if !owns_stream_match(p,ticket) || p.stream_matches.contains(ticket) { continue }
+            let owner = ticket
+            if requests.try_send(move path).is_ok() { let _ = p.stream_matches.insert(owner) }
+            else { stream_failed(mut p,"Library search is busy. Try again shortly.") }
+            continue
+        }
+        // A new stream only needs an ID. Only legacy copies may need conversion
+        // on the general worker, which can be busy with a scan or server save.
+        if path is .Keep(row,intent,ticket) && site_song(row) && yt_cached(row.id).is_none() {
+            saved_track(mut p,stream_track(row),intent,ticket)
+            received_stream = true
             continue
         }
         let cider = path is .Cider(_,_)
@@ -193,8 +204,8 @@ priv fn drain(mut p: Player, requests: std.sync.Channel<Job>, lookups: std.sync.
         else if !key.is_empty() { p.saving.push(move key) }
     }
     p.pending.clear()
-    let changed = false
-    let received = false
+    let changed = received_stream
+    let received = received_stream
     for _ in 0..64 {
         let .Ok(msg) = results.try_recv() else { break }
         received = true
@@ -234,13 +245,13 @@ priv fn drain(mut p: Player, requests: std.sync.Channel<Job>, lookups: std.sync.
             .Unsupported => notify(mut p,"Cannot decode file. Install FFmpeg and retry."),
             .ScanState(busy) => p.scanning = busy,
             .StreamMatch(ticket,song) => {
-                if !p.loaded || !p.stream.active || p.stream.ticket != ticket ||
-                    p.stream.deck != p.deck_serial || p.stream.seeks != p.seeks { continue }
+                // Release exactly this transfer before checking playhead ownership.
+                // A stale reply still finishes its use of the server accounts.
+                if !p.stream_matches.remove(ticket) || !owns_stream_match(p,ticket) { continue }
                 if song is .Some(track) { stream_fallback(mut p,move track) }
                 else {
-                    halt(mut p)
                     let reason = p.stream.failure.clone()
-                    notify(mut p,reason)
+                    stream_failed(mut p,reason)
                 }
             },
             .Saved(key,song,intent,ticket) => {

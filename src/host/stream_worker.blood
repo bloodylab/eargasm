@@ -139,10 +139,61 @@ priv fn decode_stream(source: YtFormat, head: AudioRange, ticket: u64, mut frame
     false
 }
 
+priv struct OpenStream {
+    source: YtFormat
+    head: AudioRange
+}
+
+priv struct StreamWalk {
+    start: u64
+    step: u64 = 0
+    signed_first: bool = false
+    login: bool = false
+    offered: bool = false
+    reason: str = "YouTube Music couldn’t open this track."
+}
+
+priv fn next_stream(video: str, requests: std.sync.Channel<StreamRequest>, mut walk: StreamWalk) -> Option<OpenStream>
+    needs { CatalogAudio, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    while walk.step < 4 && !interrupted(requests) && yt_left(walk.start).is_some() {
+        let route = match walk.step {
+            0 => AudioRoute.Player,
+            1 => if walk.signed_first { AudioRoute.Browser } else { AudioRoute.Public },
+            2 => if walk.signed_first { AudioRoute.Public } else { AudioRoute.Browser },
+            _ => AudioRoute.Phone,
+        }
+        walk.step += 1
+        match CatalogAudio.resolve(video,requests,route,walk.start) {
+            .Unavailable => {},
+            .LoginRequired => {
+                // An explicit sign-in response makes a second anonymous
+                // lookup redundant. Keep it as a fallback if the store fails.
+                if route == .Player { walk.signed_first = true }
+                walk.login = true
+            },
+            .Ready(source) => {
+                walk.offered = true
+                if source.seconds > 86400 { walk.reason = "Streams longer than 24 hours aren’t supported."; return .None }
+                if stream_range(source,0,0,requests) is .Some(head) {
+                    return .Some(OpenStream { source:move source, head:move head })
+                }
+                walk.reason = "Couldn’t read this YouTube Music stream."
+            },
+        }
+    }
+    if !walk.offered {
+        if walk.login { walk.reason = "YouTube requires sign-in. Check your browser session." }
+        else if yt_tool("yt-dlp").is_none() || yt_tool("deno").is_none() {
+            walk.reason = "YouTube Music unavailable. Check yt-dlp and Deno."
+        }
+    }
+    .None
+}
+
 priv fn stream_worker(requests: std.sync.Channel<StreamRequest>, replies: std.sync.Channel<StreamReply>)
     needs { CatalogAudio, std.sys.Net, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random } {
     let owner = ""
-    let cached: Option<YtFormat> = .None
+    let cached: Option<OpenStream> = .None
     while !requests.is_closed() {
         let request = requests.recv() ?? break
         while requests.try_recv() is .Ok(newer) { request = move newer }
@@ -153,38 +204,32 @@ priv fn stream_worker(requests: std.sync.Channel<StreamRequest>, replies: std.sy
             continue
         }
         let frame = request.frame
-        let reason = "YouTube Music couldn’t open this track."
+        let walk = StreamWalk { start:std.sys.Clock.now() }
         let complete = false
-        // Reuse a still-valid offer on seek. On expiry refresh it once and
-        // resume at the first frame that has not already been delivered.
-        for _ in 0..2 {
-            if interrupted(requests) { break }
-            if cached.is_none() {
-                match CatalogAudio.resolve(request.video,requests) {
-                    .Ready(offer) => cached = .Some(move offer),
-                    .LoginRequired => { reason = "YouTube requires sign-in. Check your browser session."; break },
-                    .Unavailable => {},
-                }
-            }
-            let .Some(source) = cached else {
-                if frame == 0 && (yt_tool("yt-dlp").is_none() || yt_tool("deno").is_none()) {
-                    reason = "YouTube Music unavailable. Check yt-dlp and Deno."
-                }
+        let refreshed = false
+        while !interrupted(requests) {
+            // The first window remains in memory with its offer for seeks.
+            if cached.is_none() { cached = next_stream(request.video,requests,mut walk) }
+            let .Some(open) = cached else { break }
+            let before = frame
+            if !publish_audio(requests,replies,request.ticket,.Length(open.source.seconds)) { break }
+            if decode_stream(open.source,open.head,request.ticket,mut frame,requests,replies) {
+                complete = true
                 break
             }
-            if source.seconds > 86400 { reason = "Streams longer than 24 hours aren’t supported."; break }
             if interrupted(requests) { break }
-            if stream_range(source,0,0,requests) is .Some(head) {
-                if !publish_audio(requests,replies,request.ticket,.Length(source.seconds)) { break }
-                if decode_stream(source,head,request.ticket,mut frame,requests,replies) {
-                    complete = true
-                    break
-                }
-                reason = "Stream interrupted. Check FFmpeg and your connection."
-            } else { reason = "Couldn’t read this YouTube Music stream." }
-            if !interrupted(requests) { cached = .None }
+            cached = .None
+            // A stream that already delivered audio may expire hours later.
+            // Refresh once, starting at its first unpublished frame. A failure
+            // before any audio simply advances to the next unused provider.
+            if frame > before {
+                if refreshed { walk.reason = "Stream interrupted. Check FFmpeg and your connection."; break }
+                refreshed = true
+                walk = StreamWalk { start:std.sys.Clock.now() }
+            }
+            walk.reason = "Stream interrupted. Check FFmpeg and your connection."
         }
-        let result: StreamEvent = if complete { .End } else { .Failed(reason,frame == 0) }
+        let result: StreamEvent = if complete { .End } else { .Failed(walk.reason,frame == 0) }
         let _ = publish_audio(requests,replies,request.ticket,move result)
     }
 }
