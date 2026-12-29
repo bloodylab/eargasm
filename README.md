@@ -6,7 +6,7 @@
   <p>
     <a href="https://github.com/bloodylab/eargasm/actions/workflows/check.yml"><img alt="Native build and CI status" src="https://github.com/bloodylab/eargasm/actions/workflows/check.yml/badge.svg?branch=main"></a>
     <a href="https://github.com/bloodylab/eargasm/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/bloodylab/eargasm?color=ff305e&amp;labelColor=251921"></a>
-    <a href="docs/releases/v0.1.2.md"><img alt="Source 0.1.2" src="https://img.shields.io/badge/source-0.1.2-ff305e?labelColor=251921"></a>
+    <a href="docs/releases/v0.1.3.md"><img alt="Source 0.1.3" src="https://img.shields.io/badge/source-0.1.3-ff305e?labelColor=251921"></a>
     <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26"><img alt="Blood 0.0.26" src="https://img.shields.io/badge/Blood-0.0.26-c82046?labelColor=251921"></a>
     <a href="docs/verification.md"><img alt="207 Z3 proofs" src="https://img.shields.io/badge/Z3-207%20proofs-943453?labelColor=251921"></a>
   </p>
@@ -42,7 +42,7 @@ brew install bloodylab/tap/eargasm
 
 Open **Eargasm** in Applications on macOS or run `eargasm` in a Linux desktop session. To update a Homebrew installation, run `brew upgrade --cask bloodylab/tap/eargasm`.
 
-**Windows and manual downloads** · [Latest release](https://github.com/bloodylab/eargasm/releases/latest) · [What’s new in 0.1.2](docs/releases/v0.1.2.md)
+**Windows and manual downloads** · [Latest release](https://github.com/bloodylab/eargasm/releases/latest) · [What’s new in 0.1.3](docs/releases/v0.1.3.md)
 
 | Platform | Archive | Start listening |
 | --- | --- | --- |
@@ -68,7 +68,7 @@ Compare the archive digest with `SHA256SUMS` from the same release or the **chec
 | Windows PowerShell | `Get-FileHash .\Eargasm-windows-x86_64-setup.exe -Algorithm SHA256` |
 | Linux | `sha256sum Eargasm-linux-*.tar.gz` |
 
-The renderer requires OpenGL 3.3. On Linux, use a recent glibc distribution with X11 or XWayland. Zenity enables the folder chooser. Dragging files works without it.
+The renderer requires OpenGL 3.3. Linux packages support glibc 2.39 or later with X11 or XWayland, including Ubuntu 24.04 and Debian 13. Zenity enables the folder chooser. Dragging files works without it.
 
 Install FFmpeg and ffprobe for metadata, embedded covers, additional codecs and audio analysis. Local video needs libmpv 2. Connected services use curl 8.3 or later. [YouTube Music streaming](docs/guide.md#catalog-and-podcasts) also needs FFmpeg and can use yt-dlp with Deno.
 

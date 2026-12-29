@@ -114,7 +114,7 @@ priv fn cached_words(dir: str, q: LyricQuery) -> Words needs { std.sys.Fs } {
 }
 
 priv fn fetch_words(q: LyricQuery) -> LyricReply needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
-    let cmd = std.sys.argv_command(["curl","--disable","--proto","=https","-fsS","--max-filesize","1048576","--max-time","8","--user-agent","Eargasm/0.1.2",lyric_url(q)])
+    let cmd = std.sys.argv_command(["curl","--disable","--proto","=https","-fsS","--max-filesize","1048576","--max-time","8","--user-agent","Eargasm/0.1.3",lyric_url(q)])
     cmd.timeout_ns = 10000000000
     cmd.stdout = .Capture
     let reply = service_reply(routed(move cmd,"")) ?? return .Unavailable
