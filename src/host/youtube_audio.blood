@@ -98,8 +98,10 @@ priv fn yt_note(text: str) needs { std.sys.Fs, std.sys.Env } {
 /// The signed-in browser is what lifts the bot wall, so a store that exists is
 /// opened in turn. The engine is named by path because a Finder launch has no
 /// Homebrew prefix on PATH.
-priv fn yt_extract(video: str, tool: str, engine: Option<str>) -> Option<(str,str)> needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+priv fn yt_extract(video: str, tool: str, engine: Option<str>, start: i64) -> Option<(str,str)> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     for browser in ["chrome","safari","brave","edge","firefox","chromium"] {
+        // Six stores at a minute each would outlast the click on their own.
+        if yt_past(start) { break }
         let args: Vec<str> = [tool.clone(),"--no-warnings","--no-playlist","--no-progress","--no-check-formats","--socket-timeout","10","--retries","1","--cookies-from-browser",browser.clone(),"-f","bestaudio[ext=m4a]/bestaudio","--print","%(ext)s|%(url)s",video.clone()]
         if engine is .Some(deno) { args.push("--js-runtimes"); args.push("deno:$deno") }
         let cmd = std.sys.argv_command(args)
@@ -314,7 +316,7 @@ priv fn yt_site(video: str, start: i64) -> Option<str> needs { std.sys.Process, 
     let engine = yt_tool("deno")
     for _ in 0..2 {
         if yt_past(start) { break }
-        let .Some(offer) = yt_extract(video,tool,engine) else { break }
+        let .Some(offer) = yt_extract(video,tool,engine,start) else { break }
         let (ext,url) = offer
         let take = yt_download(YtFormat { url: move url, ext: move ext, bitrate: 0, agent: YT_WEB_AGENT.clone() },video)
         if take.path is .Some(path) { return .Some(move path) }
