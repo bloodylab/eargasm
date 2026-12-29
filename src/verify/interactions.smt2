@@ -221,3 +221,65 @@
 (check-sat)
 (pop)
 (pop)
+
+; Single-line search and filter. Offsets are bytes, with valid UTF-8 edit
+; boundaries assumed. Track byte origins so equal byte values cannot hide a loss.
+(reset)
+(set-logic QF_LIA)
+(declare-const filter Bool)
+(declare-const size Int)
+(declare-const anchor Int)
+(declare-const caret Int)
+(declare-const inserted Int)
+(declare-const k Int)
+(define-fun cap () Int (ite filter 80 255))
+(assert (and (<= 0 size cap) (<= 0 anchor size) (<= 0 caret size) (>= inserted 0)))
+(define-fun low ((a Int) (b Int)) Int (ite (< a b) a b))
+(define-fun high ((a Int) (b Int)) Int (ite (< a b) b a))
+(define-fun lo () Int (low anchor caret))
+(define-fun hi () Int (high anchor caret))
+; Reversing a drag selects the same half-open interval, including empty drags.
+(push)
+(check-sat) ; assumptions
+(assert (not (and (<= 0 lo hi size) (= lo (low caret anchor)) (= hi (high caret anchor))
+                  (= (and (<= lo k) (< k hi)) (or (and (<= anchor k) (< k caret))
+                                                 (and (<= caret k) (< k anchor)))))))
+(check-sat)
+(pop)
+
+(define-fun kept () Int (- size (- hi lo)))
+(define-fun accept () Bool (<= inserted (- cap kept)))
+(define-fun after () Int (+ lo inserted))
+(define-fun outSize () Int (ite accept (+ kept inserted) size))
+(define-fun outAnchor () Int (ite accept after anchor))
+(define-fun outCaret () Int (ite accept after caret))
+; Prefix and suffix are slices of the input. New bytes have no input origin.
+(define-fun origin ((p Int)) Int
+  (ite (or (not accept) (< p lo)) p (ite (< p after) (- 1) (+ hi (- p after)))))
+; The collapsed selection is in bounds. Every suffix byte survives in order.
+(push)
+(assert accept)
+(check-sat) ; assumptions
+(assert (not (and (= outAnchor outCaret (+ lo inserted)) (<= 0 outCaret outSize cap)
+                  (= (- outSize outCaret) (- size hi))
+                  (=> (and (<= hi k) (< k size))
+                      (= (origin (+ outCaret (- k hi))) k)))))
+(check-sat)
+(pop)
+; Overflow leaves every byte and the direction of the selection unchanged.
+(push)
+(assert (> (+ lo inserted (- size hi)) cap))
+(check-sat) ; assumptions
+(assert (or (distinct outSize size) (distinct outAnchor anchor) (distinct outCaret caret)
+            (and (<= 0 k) (< k size) (distinct (origin k) k))))
+(check-sat)
+(pop)
+; Deleting a selection retains every outside byte, including lo-1 and hi.
+(push)
+(assert (and (= inserted 0) (< lo hi) (<= 0 k) (< k size) (or (< k lo) (<= hi k))))
+(define-fun shifted () Int (ite (< k lo) k (- k (- hi lo))))
+(check-sat) ; assumptions
+(assert (or (distinct outSize kept) (< shifted 0) (>= shifted outSize)
+            (distinct (origin shifted) k)))
+(check-sat)
+(pop)

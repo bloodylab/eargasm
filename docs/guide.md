@@ -155,6 +155,8 @@ An environment override replaces the entire service configuration at launch. A p
 
 **Cider is optional.** With no Cider configuration, the app does not contact it. For Apple Music library search and playback control in a running local Cider instance, set `EARGASM_CIDER_PORT` and, if required, `EARGASM_CIDER_TOKEN`. Cider manages its own playback and queue.
 
+Click in Search or the country filter to place the cursor. Drag to select text, double-click a word or triple-click the whole field. Shift-click or Shift+Left/Right extends the selection. Type or paste to replace just the selection.
+
 Search works locally as you type. Select a catalog category to send your query to YouTube Music, or **Podcasts** to search Apple Podcasts. Click the country flag beside **Top 50** to search 68 chart countries or enter a two-letter code. The chart uses Apple storefronts. Choose an album, artist or playlist to see the track list. **More** appends the next available page, preserving duplicates and scroll position. **Retry** repeats a failed page. Back or Escape restores the search results at the same scroll position. **Open** takes you to the provider.
 
 For a YouTube Music song, choose **Play** to start streaming or **Queue** to play it later. The player shows **Buffering…** while it waits for audio. You can pause, seek and skip with the usual controls. A seek requests audio at the new position. If the stream address expires, Eargasm tries once to refresh it and continue.

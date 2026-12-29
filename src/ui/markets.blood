@@ -45,7 +45,7 @@ priv fn market_picker(p: Player, mut a: Action) needs { Desk } {
     Desk.caption("Top 50 by country",-1,x + 22,y,364,56,20,1,0,WHITE)
     Desk.material(x + 16,y + 56,424,40,12,HOVER,BUTTON)
     Desk.icon(IC_SEARCH,x + 28,y + 66,20,PINK)
-    field_text(p.market_filter,"Search by country or code",p.select_draft,x + 58,y + 76,368,16,DIM)
+    query_field(p,mut a,p.market_filter,"Search by country or code",x + 58,y + 76,368,16,DIM)
 
     let rows = market_results(p.market_filter)
     let count = rows.len().to_i32()

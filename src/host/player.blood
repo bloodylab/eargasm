@@ -42,6 +42,7 @@ pub struct Player {
     filter: str = ""
     album_art: Option<u64> = .None
     query: str = ""
+    query_edit: QueryEditor = QueryEditor {}
     visible: Vec<u64> = []
     category: u64 = 0
     tiles: Vec<u64> = []
@@ -276,6 +277,7 @@ priv fn close_prompt(mut p: Player) {
     p.prompt = .Closed
     p.draft = ""
     p.select_draft = false
+    p.query_edit = QueryEditor {}
     p.prompt_error = ""
     p.seed = .None
 }

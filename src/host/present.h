@@ -4,7 +4,14 @@ void eg_scroll_pacing(int active) { fastScroll=active!=0; }
 #ifdef __APPLE__
 #include <mach/mach_time.h>
 #endif
+static bool text_cursor;
+void eg_text_cursor(void) { text_cursor=true; }
+
 void eg_present(void) {
+    static bool was_text;
+    if (text_cursor!=was_text) SetMouseCursor(text_cursor ? MOUSE_CURSOR_IBEAM : MOUSE_CURSOR_DEFAULT);
+    was_text=text_cursor;
+    text_cursor=false;
     EndDrawing();
 #ifdef __APPLE__
     // On ProMotion, the OpenGL swap interval can alternate between short

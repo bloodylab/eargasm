@@ -1,0 +1,131 @@
+namespace eargasm
+
+test "search click positions the caret and repeated clicks select a word then the line" {
+    let raw = "Focus music"
+    let edit = query_press(raw,QueryEditor {},2,2,false,326,28,1.0)
+    assert edit.dragging && edit.anchor == 2 && edit.caret == 2
+    edit = query_press(raw,edit,2,2,false,327,27,1.2)
+    assert query_selection(raw,edit) == "Focus"
+    edit = query_press(raw,edit,2,2,false,327,27,1.4)
+    assert query_selection(raw,edit) == raw
+    edit = query_press(raw,edit,6,6,false,362,27,1.6)
+    assert edit.anchor == 6 && edit.caret == 6
+    edit = query_press(raw,edit,11,10,true,390,27,1.7)
+    assert query_selection(raw,edit) == "music"
+    edit = query_press(raw,edit,11,10,false,390,27,2.4)
+    assert edit.anchor == 11 && edit.caret == 11
+    assert query_word("",0) == (0,0)
+    assert query_word(raw,5) == (5,6)
+    assert query_word(raw,11) == (6,11)
+    assert query_word("one-two",4) == (4,7)
+    assert query_word("夜 🌙",4) == (4,8)
+}
+
+test "search edits leave text on both sides of any drag intact" {
+    let raw = "A夜🌙 mix"
+    let offsets: Vec<u64> = [0,1,4,8,9,10,11,12]
+    for anchor in offsets {
+        for caret in offsets {
+            let edit = QueryEditor { anchor,caret }
+            let start = std.num.min(anchor,caret)
+            let end = std.num.max(anchor,caret)
+            assert query_selection(raw,edit) == raw[start..end]
+            let replaced = query_replace(raw,mut edit,"界",false,false,255) ?? ""
+            assert replaced[0..start] == raw[0..start]
+            assert replaced[start..start + 3] == "界"
+            assert replaced[start + 3..replaced.len()] == raw[end..raw.len()]
+            assert edit.anchor == start + 3 && edit.caret == start + 3
+            if anchor != caret {
+                edit = QueryEditor { anchor,caret }
+                let erased = query_replace(raw,mut edit,"",true,true,255) ?? "!"
+                assert erased.len() == raw.len() - (end - start)
+                assert erased[0..start] == raw[0..start] && erased[start..erased.len()] == raw[end..raw.len()]
+                assert edit.anchor == start && edit.caret == start
+            }
+        }
+    }
+}
+
+test "search drag selection keeps remote rows until replacement and never starts playback" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { lib:initial(),query:"Focus music" }
+        go(mut p,.Search)
+        lookup(mut p,.Playlist,"Focus music",0)
+        let ticket = p.lookup.ticket
+        receive_lookup(mut p,ticket,.Some([Remote { server:.Playlist,id:"a",title:"Focus",artist:"",album:"" }]))
+        p.scroll = 72
+        p.dirty = false
+        let edit = query_press(p.query,p.query_edit,11,10,false,394,28,1.0)
+        dispatch(mut p,.QuerySelect(edit))
+        edit.caret = 6
+        dispatch(mut p,.QuerySelect(edit))
+        edit.dragging = false
+        dispatch(mut p,.QuerySelect(edit))
+        assert query_selection(p.query,p.query_edit) == "music" && !p.query_edit.dragging
+        assert p.lookup.ticket == ticket && p.remote.len() == 1 && p.scroll == 72 && !p.playing && !p.dirty
+        edit_text(mut p,"bad\npaste",false,false)
+        assert p.query == "Focus music" && p.query_edit.anchor == 11 && p.query_edit.caret == 6
+        edit_text(mut p,"study",false,false)
+        assert p.query == "Focus study" && p.query_edit.caret == 11 && p.remote.is_empty() && p.lookup.ticket == ticket + 1
+        dispatch(mut p,.QuerySelect(QueryEditor { anchor:6,caret:6 }))
+        edit_text(mut p,"red ",false,false)
+        assert p.query == "Focus red study" && p.query_edit.caret == 10
+        edit_query(mut p,"",true,true,false)
+        assert p.query == "Focus red tudy"
+        edit_text(mut p,"",true,false)
+        assert p.query == "Focus redtudy"
+        dispatch(mut p,.Go(.Library))
+        dispatch(mut p,.QuerySelect(edit))
+        assert !p.query_edit.dragging && p.query.is_empty()
+    }
+}
+
+test "search keyboard extension shrinks a reversed selection and keeps the caret in view" {
+    let raw = "A夜🌙"
+    let edit = query_move(raw,QueryEditor {},false,false,true)
+    assert query_selection(raw,edit) == "🌙"
+    edit = query_move(raw,edit,false,false,true)
+    assert query_selection(raw,edit) == "夜🌙"
+    edit = query_move(raw,edit,true,false,true)
+    assert query_selection(raw,edit) == "🌙"
+    edit = query_move(raw,edit,false,false,false)
+    assert edit.anchor == 4 && edit.caret == 4
+    edit = query_move(raw,edit,false,true,true)
+    assert query_selection(raw,edit) == "A夜"
+    assert query_replace(raw,mut edit,"abcde",false,false,8).is_none()
+    assert edit.anchor == 4 && edit.caret == 0
+    assert query_scroll(0,480,100,480) == 382
+    assert query_scroll(382,420,100,480) == 382
+    assert query_scroll(382,42,100,480) == 42
+    assert query_scroll(42,0,100,480) == 0
+    assert query_scroll(4,8,100,20) == 0
+}
+
+@tag("device")
+test "search pointer follows shaped glyphs with horizontal scrolling and outside releases" {
+    provide { Desk } {
+        let raw = "Focus music"
+        let origin = 312
+        let mid = origin + Desk.text_x(raw,15,6)
+        let end = origin + Desk.text_width(raw,15)
+        assert mid > origin && mid < end
+        let edit = query_pointer(raw,QueryEditor {},15,origin,end + 10,28,true,true,false,1.0)
+        edit = query_pointer(raw,edit,15,origin,mid,110,false,true,false,1.1)
+        assert edit.dragging && query_selection(raw,edit) == "music"
+        edit = query_pointer(raw,edit,15,origin,mid,110,false,false,false,1.2)
+        assert !edit.dragging && query_selection(raw,edit) == "music"
+        edit = query_pointer(raw,edit,15,origin - 20,mid - 20,28,true,true,false,1.5)
+        assert edit.anchor == 6 && edit.caret == 6
+        edit = query_pointer(raw,edit,15,origin - 20,origin - 200,28,false,false,false,1.6)
+        assert query_selection(raw,edit) == "Focus "
+        let unicode = "夜🌙 music"
+        for x in 0..Desk.text_width(unicode,15).to_u64() {
+            assert unicode.is_char_boundary(Desk.text_hit(unicode,15,x.to_i32()))
+        }
+        if std.os.target() == .MacOs {
+            let rtl = "موسیقی"
+            assert Desk.text_x(rtl,15,0) > Desk.text_x(rtl,15,rtl.len())
+            assert Desk.text_hit(rtl,15,-5) == rtl.len()
+        }
+    }
+}

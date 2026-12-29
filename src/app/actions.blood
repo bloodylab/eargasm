@@ -35,6 +35,10 @@ priv fn dispatch(mut p: Player, request: Action) needs { Desk, std.sys.Fs } {
         _ => request,
     }
     if a is .Idle { return }
+    if a is .QuerySelect(edit) {
+        if p.market_picker || search_focused(p) { p.query_edit = edit }
+        return
+    }
     if !(a is .Eq(_)) { p.eq_drag = false; p.eq_compare = false }
     // Mini has no visible text inputs. Native and CLI navigation restore
     // the full window before dispatching editor actions.
@@ -80,7 +84,7 @@ priv fn dispatch(mut p: Player, request: Action) needs { Desk, std.sys.Fs } {
     }
     if p.market_picker && !(a is .Market(_)) {
         p.market_picker = false
-        p.select_draft = false
+        p.query_edit = QueryEditor {}
         if a is .Dismiss { return }
     }
     if p.quick {
@@ -141,7 +145,7 @@ priv fn dispatch(mut p: Player, request: Action) needs { Desk, std.sys.Fs } {
         .ColumnDrag(_) => {},
         .MoveColumn(from,to) => move_song_column(mut p.lib,from,to),
         .FindLyrics => request_lyrics(mut p),
-        .Idle | .PrivateSession | .DismissNotice | .SubmitPrompt | .ConfirmDelete => {},
+        .Idle | .QuerySelect(_) | .PrivateSession | .DismissNotice | .SubmitPrompt | .ConfirmDelete => {},
         .Bind(slot) => p.binding = .Some(slot),
         .KeysPage(i) => {
             p.key_page = i
@@ -182,7 +186,7 @@ priv fn dispatch(mut p: Player, request: Action) needs { Desk, std.sys.Fs } {
         .StopAt => open_prompt(mut p,.Schedule),
         .Markets => {
             p.market_picker = true
-            p.select_draft = false
+            p.query_edit = QueryEditor {}
             reset_market_scroll(mut p)
             p.market_filter = ""
         },
@@ -266,7 +270,7 @@ priv fn dispatch(mut p: Player, request: Action) needs { Desk, std.sys.Fs } {
             if p.page == .Search && !browsing_releases(p) {
                 close_prompt(mut p)
                 p.editing = true
-                p.select_draft = !p.query.is_empty()
+                p.query_edit = QueryEditor { anchor:0, caret:p.query.len() }
             } else {
                 p.query = ""
                 go(mut p,.Search)
@@ -319,7 +323,7 @@ priv fn dispatch(mut p: Player, request: Action) needs { Desk, std.sys.Fs } {
                 p.market = market.clone()
                 p.lib.chart_country = market.clone()
             }
-            if provider == .Chart { p.query = p.market.clone(); p.select_draft = false }
+            if provider == .Chart { p.query = p.market.clone(); p.query_edit = QueryEditor {} }
             if p.query.trim().is_empty() {
                 notify(mut p,"Enter a search term first")
                 return

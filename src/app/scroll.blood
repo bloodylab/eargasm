@@ -36,7 +36,7 @@ priv fn scroll(mut p: Player, now: f64) -> bool needs { Desk } {
     let precise = Desk.wheel_direct() != 0
     let points = Desk.wheel()
     let input = WheelInput { points, direct: precise, elapsed: now - p.frame_time }
-    if p.mini || p.drag.is_some() || p.source.is_some() || Desk.click(0) || Desk.click(1) ||
+    if p.mini || p.query_edit.dragging || p.drag.is_some() || p.source.is_some() || Desk.click(0) || Desk.click(1) ||
        p.accounts.open || p.server_lists.open || p.stage_picker || p.prompt != .Closed || p.quick {
         p.glide = ScrollMotion {}
         return false

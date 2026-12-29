@@ -1,0 +1,104 @@
+namespace eargasm
+
+/// Both endpoints are UTF-8 byte offsets. Fresh queries start at the end,
+/// including those populated by navigation or the command line.
+@derive(Copy)
+priv struct QueryEditor {
+    anchor: u64 = std.u64.MAX
+    caret: u64 = std.u64.MAX
+    scroll: i32 = 0
+    dragging: bool = false
+    clicks: u64 = 0
+    pressed: f64 = -1.0
+    x: i32 = 0
+    y: i32 = 0
+}
+
+priv fn query_position(raw: str, offset: u64) -> u64 {
+    raw.floor_char_boundary(std.num.min(offset,raw.len()))
+}
+
+priv fn query_bounds(raw: str, edit: QueryEditor) -> (u64,u64) {
+    let a = query_position(raw,edit.anchor)
+    let b = query_position(raw,edit.caret)
+    (std.num.min(a,b),std.num.max(a,b))
+}
+
+priv fn query_selection(raw: str, edit: QueryEditor) -> str {
+    let (lo,hi) = query_bounds(raw,edit)
+    raw[lo..hi].clone()
+}
+
+priv fn previous_letter(raw: str, at: u64) -> u64 {
+    if at == 0 { 0 } else { raw.floor_char_boundary(at - 1) }
+}
+
+priv fn next_letter(raw: str, at: u64) -> u64 {
+    if at == raw.len() { at } else { at + std.text.decode_char(raw,at).len }
+}
+
+priv fn word_class(raw: str, at: u64) -> u64 {
+    let c = std.text.decode_char(raw,at).c
+    if c <= 32 || c == 160 || c == 0x3000 || (c >= 0x2000 && c <= 0x200a) { return 0 }
+    if (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 { return 1 }
+    if c < 128 || (c >= 0x2010 && c <= 0x2027) || c == 0x60c || c == 0x3001 || c == 0x3002 { return 2 }
+    1
+}
+
+priv fn query_word(raw: str, at: u64) -> (u64,u64) {
+    if raw.is_empty() { return (0,0) }
+    let lo = if at >= raw.len() { previous_letter(raw,raw.len()) } else { raw.floor_char_boundary(at) }
+    let hi = next_letter(raw,lo)
+    let kind = word_class(raw,lo)
+    while lo > 0 {
+        let prev = previous_letter(raw,lo)
+        if word_class(raw,prev) != kind { break }
+        lo = prev
+    }
+    while hi < raw.len() && word_class(raw,hi) == kind { hi = next_letter(raw,hi) }
+    (lo,hi)
+}
+
+priv fn query_press(raw: str, edit: QueryEditor, at: u64, glyph: u64, extend: bool,
+    x: i32, y: i32, now: f64) -> QueryEditor {
+    let repeat = !extend && now >= edit.pressed && now - edit.pressed <= 0.45 &&
+        x >= edit.x - 4 && x <= edit.x + 4 && y >= edit.y - 4 && y <= edit.y + 4
+    let clicks = if repeat && edit.clicks < 3 { edit.clicks + 1 } else { 1 }
+    let pos = query_position(raw,at)
+    let next = QueryEditor { clicks, x, y, pressed:now, dragging:true, scroll:edit.scroll,
+        anchor:if extend { query_position(raw,edit.anchor) } else { pos }, caret:pos }
+    if clicks == 2 {
+        let (lo,hi) = query_word(raw,glyph)
+        next.anchor = lo
+        next.caret = hi
+    } else if clicks == 3 {
+        next.anchor = 0
+        next.caret = raw.len()
+    }
+    next
+}
+
+priv fn query_move(raw: str, edit: QueryEditor, right: bool, edge: bool, extend: bool) -> QueryEditor {
+    let (lo,hi) = query_bounds(raw,edit)
+    let caret = query_position(raw,edit.caret)
+    let pos = if edge { if right { raw.len() } else { 0 } }
+        else if !extend && lo != hi { if right { hi } else { lo } }
+        else if right { next_letter(raw,caret) } else { previous_letter(raw,caret) }
+    QueryEditor { anchor:if extend { query_position(raw,edit.anchor) } else { pos }, caret:pos, scroll:edit.scroll }
+}
+
+/// Validate the complete edit before changing either endpoint. A rejected
+/// paste leaves the selection intact, including its direction.
+priv fn query_replace(raw: str, mut edit: QueryEditor, typed: str, erase: bool, forward: bool, limit: u64) -> Option<str> {
+    let (lo,hi) = query_bounds(raw,edit)
+    if lo == hi && erase {
+        if forward { hi = next_letter(raw,hi) } else { lo = previous_letter(raw,lo) }
+    }
+    if !typed.is_empty() && raw.len() - (hi - lo) + typed.len() > limit { return .None }
+    let value = raw[0..lo].clone()
+    value.push(typed)
+    let caret = value.len()
+    value.push(raw[hi..raw.len()])
+    edit = QueryEditor { anchor:caret, caret, scroll:edit.scroll }
+    .Some(move value)
+}

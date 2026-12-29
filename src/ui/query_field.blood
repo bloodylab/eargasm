@@ -1,0 +1,67 @@
+namespace eargasm
+
+/// Scroll just enough to expose the active end. Keep the viewport fixed
+/// when clicking inside an already scrolled query.
+priv fn query_scroll(previous: i32, caret: i32, width: i32, total: i32) -> i32 {
+    let edge = std.num.max(1,width - 2)
+    let offset = std.num.clamp(previous,caret - edge,caret)
+    std.num.clamp(offset,0,std.num.max(0,total - edge))
+}
+
+priv fn query_pointer(raw: str, current: QueryEditor, px: i32, origin: i32, x: i32, y: i32,
+    pressed: bool, down: bool, extend: bool, now: f64) -> QueryEditor needs { Desk } {
+    let local = x - origin
+    let at = Desk.text_hit(raw,px,local)
+    if pressed {
+        // A click in the trailing half of a glyph may land on the adjacent
+        // insertion point. Double-click should select the glyph's own word.
+        let prev = previous_letter(raw,at)
+        let boundary = Desk.text_x(raw,px,at)
+        let prior = Desk.text_x(raw,px,prev)
+        let before = if prior <= boundary { local < boundary } else { local > boundary }
+        return query_press(raw,current,at,if before { prev } else { at },extend,x,y,now)
+    }
+    let next = current
+    // A window can receive the first drag before it becomes key. The
+    // button state owns capture, including the release on focus loss.
+    next.dragging = down
+    if current.clicks == 1 {
+        next.caret = at
+        if x < current.x - 4 || x > current.x + 4 { next.pressed = -1.0 }
+    }
+    next
+}
+
+/// Search and the country filter use identical geometry for drawing,
+/// hit testing and dragging. A press owns the pointer through release.
+priv fn query_field(p: Player, mut a: Action, raw: str, hint: str, x: i32, cy: i32, width: i32, px: i32, dim: u32) needs { Desk } {
+    let edit = p.query_edit
+    let anchor = query_position(raw,edit.anchor)
+    let caret = query_position(raw,edit.caret)
+    let end = Desk.text_x(raw,px,caret)
+    let total = Desk.text_width(raw,px)
+    let offset = query_scroll(edit.scroll,end,width,total)
+    let origin = x - offset
+    let hot = hover(x - 9,cy - 20,width + 14,40)
+    if p.menu.is_none() && (hot || edit.dragging) {
+        Desk.text_cursor()
+        if (hot && Desk.click(0)) || edit.dragging {
+            let current = edit
+            current.scroll = offset
+            let shift = Desk.held(340) || Desk.held(344) || Desk.pressed(340) || Desk.pressed(344)
+            a = .QuerySelect(query_pointer(raw,current,px,origin,Desk.x(),Desk.y(),Desk.click(0),Desk.down(0),shift,Desk.now()))
+        }
+    }
+    Desk.clip(x - 2,cy - 15,width + 4,30)
+    if anchor != caret {
+        let start = Desk.text_x(raw,px,anchor)
+        let all = std.num.min(anchor,caret) == 0 && std.num.max(anchor,caret) == raw.len()
+        let left = if all { 0 } else { std.num.min(start,end) }
+        let right = if all { total } else { std.num.max(start,end) }
+        Desk.box(origin + left - 1,cy - 12,right - left + 2,24,3,0xff405766)
+    }
+    if raw.is_empty() { Desk.system_text(hint,x + 3,cy,px,0,dim,width - 3) }
+    else { Desk.input_text(raw,origin,cy,px,WHITE) }
+    if anchor == caret { Desk.box(origin + end,cy - 9,2,18,1,PINK) }
+    Desk.unclamp()
+}

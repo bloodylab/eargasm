@@ -45,10 +45,10 @@ static Rectangle label_ink(const unsigned char *pixels,int width,int height) {
     return right<0 ? (Rectangle){0} : (Rectangle){left,top,right-left+1,bottom-top+1};
 }
 
-static Label *system_label(const char *s,size_t n,int px,int bold,int width) {
+static Label *cached_label(const char *s,size_t n,int px,int bold,int width,int max_pixels) {
     if (!*s || n>=sizeof scratch || px<1 || px>100 || width<1) return NULL;
     int scale=text_density();
-    if (width>4096/scale) width=4096/scale;
+    if (width>max_pixels/scale) width=max_pixels/scale;
     Label *slot=labels;
     for (int i=0;i<LABEL_COUNT;i++) {
         Label *it=&labels[i];
@@ -88,12 +88,16 @@ static Label *system_label(const char *s,size_t n,int px,int bold,int width) {
     if (slot->text) memcpy(slot->text,s,n+1);
     return slot;
 }
+static Label *system_label(const char *s,size_t n,int px,int bold,int width) {
+    return cached_label(s,n,px,bold,width,4096);
+}
 static float snap_text(float pos,int scale) { return roundf(pos*scale)/scale; }
 static void draw_label(Label *label,float x,float y,Color color) {
     int scale=label->density;
     Vector2 origin={snap_text(x,scale),snap_text(y,scale)};
     DrawTextureEx(label->texture,origin,0,1.f/scale,color);
 }
+#include "input_text.h"
 static int native_caption(const char *s,size_t n,int id,int x,int y,int w,int h,
                           int px,int face,int center,Color color) {
     float symbol=(id>=0 && id<128) ? icon_ink[id].width*20/64 : 0;

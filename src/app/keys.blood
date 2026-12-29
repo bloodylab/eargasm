@@ -24,8 +24,30 @@ priv fn escape_action(mut p: Player) -> Action {
     .Back
 }
 
+priv fn query_keys(mut p: Player, ctrl: bool, shift: bool) -> bool needs { Desk } {
+    let left = Desk.pressed(263) || Desk.pressed(268)
+    let right = Desk.pressed(262) || Desk.pressed(269)
+    if left || right {
+        let edge = ctrl || Desk.pressed(268) || Desk.pressed(269)
+        p.query_edit = if p.market_picker { query_move(p.market_filter,p.query_edit,right,edge,shift) }
+            else { query_move(p.query,p.query_edit,right,edge,shift) }
+    }
+    if Desk.click(0) && !shift { p.query_edit.anchor = p.query_edit.caret }
+    if ctrl && (Desk.pressed(67) || Desk.pressed(88)) {
+        let part = if p.market_picker { query_selection(p.market_filter,p.query_edit) }
+            else { query_selection(p.query,p.query_edit) }
+        if !part.is_empty() {
+            Desk.copy(part)
+            if Desk.pressed(88) { edit_text(mut p,"",true,false) }
+        }
+        return true
+    }
+    if Desk.pressed(261) { edit_query(mut p,"",true,true,false); return true }
+    false
+}
+
 /// Drain the character queue even for shortcuts so their key never becomes text.
-priv fn edit_keys(mut p: Player, ctrl: bool) needs { Desk } {
+priv fn edit_keys(mut p: Player, ctrl: bool, shift: bool) needs { Desk } {
     let typed = input(-1)
     if p.select_draft && (Desk.click(0) || Desk.pressed(262) || Desk.pressed(263) || Desk.pressed(269)) {
         p.select_draft = false
@@ -33,13 +55,7 @@ priv fn edit_keys(mut p: Player, ctrl: bool) needs { Desk } {
     // A quick Select All and Paste or Delete can arrive in the same frame.
     let select = ctrl && Desk.pressed(65)
     if select { edit_text(mut p,"",false,true) }
-    if ctrl && (Desk.pressed(67) || Desk.pressed(88)) && (p.market_picker || search_focused(p)) {
-        if p.select_draft {
-            if p.market_picker { Desk.copy(p.market_filter) } else { Desk.copy(p.query) }
-            if Desk.pressed(88) { edit_text(mut p,"",true,false) }
-        }
-        return
-    }
+    if (p.market_picker || search_focused(p)) && query_keys(mut p,ctrl,shift) { return }
     let value = if ctrl && Desk.pressed(86) { input(-2) } else if select { "" } else { move typed }
     let erase = Desk.pressed(259) || (p.select_draft && Desk.pressed(261))
     edit_text(mut p,value,erase,false)
@@ -66,7 +82,7 @@ priv fn keys(mut p: Player) -> Action needs { Desk } {
         if Desk.pressed(257) { return .Market(p.market_scroll.to_u64()) }
         if Desk.pressed(264) { market_move(mut p,1) }
         if Desk.pressed(265) { market_move(mut p,-1) }
-        edit_keys(mut p,ctrl)
+        edit_keys(mut p,ctrl,shift)
         return .Idle
     }
     if p.binding is .Some(slot) {
@@ -86,7 +102,7 @@ priv fn keys(mut p: Player) -> Action needs { Desk } {
     if Desk.pressed(256) { return escape_action(mut p) }
     if p.prompt != .Closed || p.quick {
         if p.prompt == .Delete { return .Idle }
-        edit_keys(mut p,ctrl)
+        edit_keys(mut p,ctrl,shift)
         if Desk.pressed(257) {
             if p.quick { return quick_action(p,0) }
             return if editing_rule(p) { .ApplyRule } else { .SubmitPrompt }
@@ -106,7 +122,7 @@ priv fn keys(mut p: Player) -> Action needs { Desk } {
     if !p.mini && ctrl && shift && Desk.pressed(80) { return .Quick }
     if ctrl && Desk.pressed(75) { return .Search }
     if search_focused(p) {
-        edit_keys(mut p,ctrl)
+        edit_keys(mut p,ctrl,shift)
         if Desk.pressed(257) {
             if ctrl && p.connected { return .Browse }
             if remote_view(p) && p.remote.is_empty() { return .Idle }
@@ -120,7 +136,7 @@ priv fn keys(mut p: Player) -> Action needs { Desk } {
             if !p.remote.is_empty() { return if p.provider == .Podcast { .Episodes(0) } else { .Download(0) } }
             if browsing_episodes(p) { return .Idle }
             p.editing = false
-            p.select_draft = false
+            p.query_edit = QueryEditor {}
             if !p.visible.is_empty() { return .Play(0) }
         }
         return .Idle

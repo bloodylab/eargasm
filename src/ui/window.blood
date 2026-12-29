@@ -18,6 +18,7 @@ priv fn draw(p: Player, key: Action) -> Action needs { Desk } {
 
 priv fn draw_content(p: Player, hide: bool, bottom: i32) -> Action needs { Desk } {
     let a: Action = .Idle
+    let pointer: Action = .Idle
     if !p.mini {
         if p.page == .Playing { stage(p,mut a,bottom) }
         else {
@@ -33,6 +34,7 @@ priv fn draw_content(p: Player, hide: bool, bottom: i32) -> Action needs { Desk 
             let search = x + BACK_SLOT
             back_control(p,mut a,search)
             toolbar(p,mut a,search,w - BACK_SLOT)
+            if a is .QuerySelect(_) { pointer = a }
             if p.page == .Search { sources(p,mut a,x,w) }
             if p.page == .Settings || p.page == .Keys { settings(p,mut a,x,w) }
             else if remote_view(p) { server_table(p,mut a,x,w,bottom) }
@@ -45,6 +47,7 @@ priv fn draw_content(p: Player, hide: bool, bottom: i32) -> Action needs { Desk 
     if !hide && !p.mini && p.page == .Playing { stage_controls(p,mut a) }
     if !hide { transport(p,mut a,bottom) }
     if !hide && std.os.target() != .MacOs { frame_controls(mut a) }
+    if pointer is .QuerySelect(_) { return pointer }
     if p.stage_picker && p.page == .Playing && !p.mini {
         Desk.snapshot()
         return scene_sheet(p)
