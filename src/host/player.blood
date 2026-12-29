@@ -57,7 +57,6 @@ pub struct Player {
     editing: bool = false
     prompt: Prompt = .Closed
     draft: str = ""
-    select_draft: bool = false
     prompt_error: str = ""
     quick_query: str = ""
     quitting: bool = false
@@ -276,7 +275,6 @@ priv fn enter_page(mut p: Player, page: Page) {
 priv fn close_prompt(mut p: Player) {
     p.prompt = .Closed
     p.draft = ""
-    p.select_draft = false
     p.query_edit = QueryEditor {}
     p.prompt_error = ""
     p.seed = .None

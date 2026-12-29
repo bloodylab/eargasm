@@ -1,15 +1,64 @@
 namespace eargasm
 
-priv fn account_field(label: str, hint: str, value: str, focused: bool, x: i32, y: i32) -> bool needs { Desk } {
-    text(label,x,y,14,if focused { PINK } else { DIM },480)
-    surface(x,y + 23,512,42,12,if focused { 0x37151eff } else { HOVER },if focused { 0x37151eff } else { 0x41343aff },if focused { SELECTED } else { BUTTON },hover(x,y + 23,512,42))
-    let shown = if value.is_empty() { hint.clone() } else if focused { "$value|" } else { value.clone() }
-    Desk.caption(shown,-1,x + 14,y + 23,484,42,16,0,0,if value.is_empty() { DIM } else { WHITE })
-    hit(x,y + 23,512,42)
-}
-
 priv fn account_mask(secret: str) -> str {
     if secret.is_empty() { "" } else { "••••••••" }
+}
+
+/// One ASCII token byte becomes one three-byte bullet. Only a small window
+/// enters the native text cache, with a spare glyph at either edge for drags.
+/// For this field the saved scroll position counts characters, not pixels.
+priv fn token_window(n: u64, edit: QueryEditor, room: u64) -> (u64,u64,u64) {
+    let span = std.num.min(n,room)
+    let caret = std.num.min(n,edit.caret)
+    let first = std.num.clamp(std.num.max(0,edit.scroll).to_u64(),caret - std.num.min(caret,span),std.num.min(caret,n - span))
+    let base = if first == 0 { 0 } else { first - 1 }
+    (base,first,std.num.min(n,first + span + 1))
+}
+
+priv fn token_selection(n: u64, edit: QueryEditor, next: QueryEditor, base: u64, first: u64, extend: bool) -> QueryEditor {
+    let result = next
+    result.scroll = first.to_i32()
+    if next.clicks >= 2 {
+        result.anchor = 0
+        result.caret = n
+    } else {
+        result.anchor = if extend { std.num.min(edit.anchor,n) } else { base + next.anchor / 3 }
+        result.caret = base + next.caret / 3
+    }
+    result
+}
+
+priv fn token_field(n: u64, hint: str, edit: QueryEditor, x: i32, cy: i32, hot: bool) -> Option<QueryEditor> needs { Desk } {
+    let mask = ""
+    for _ in 0..std.num.min(128,n) { mask.push("•") }
+    let room = std.num.clamp(Desk.text_hit(mask,16,482) / 3,1,126)
+    if room > 1 && Desk.text_x(mask,16,room * 3) > 482 { room -= 1 }
+    let (base,first,end) = token_window(n,edit,room)
+    let visible = mask[0..(end - base) * 3].clone()
+    let local = edit
+    local.anchor = (std.num.clamp(edit.anchor,base,end) - base) * 3
+    local.caret = (std.num.clamp(edit.caret,base,end) - base) * 3
+    local.scroll = Desk.text_x(visible,16,(first - base) * 3)
+    let .Some(next) = text_field(visible,hint,local,x,cy,484,16,DIM,hot) else { return .None }
+    let extend = !Desk.click(0) || Desk.held(340) || Desk.held(344) || Desk.pressed(340) || Desk.pressed(344)
+    .Some(token_selection(n,edit,next,base,first,extend))
+}
+
+priv fn account_field(p: Player, mut a: Action, key: bool, label: str, hint: str, x: i32, y: i32) needs { Desk } {
+    let focused = p.accounts.focus_key == key
+    let hot = hover(x,y + 23,512,42)
+    text(label,x,y,14,if focused { PINK } else { DIM },480)
+    surface(x,y + 23,512,42,12,if focused { 0x37151eff } else { HOVER },if focused { 0x37151eff } else { 0x41343aff },if focused { SELECTED } else { BUTTON },hot)
+    if focused || (hot && Desk.click(0)) {
+        let edit = if focused { p.query_edit } else { QueryEditor {} }
+        let next = if key { token_field(p.accounts.secret.len(),hint,edit,x + 14,y + 44,hot) }
+            else { text_field(p.accounts.address,hint,edit,x + 14,y + 44,484,16,DIM,hot) }
+        if next is .Some(selection) { a = .AccountSelect(key,selection) }
+    } else {
+        if hot { Desk.text_cursor() }
+        let value = if key { account_mask(p.accounts.secret) } else { p.accounts.address.clone() }
+        Desk.caption(if value.is_empty() { hint } else { value },-1,x + 14,y + 23,484,42,16,0,0,if value.is_empty() { DIM } else { WHITE })
+    }
 }
 
 priv fn account_storage() -> str {
@@ -49,11 +98,11 @@ priv fn account_dialog(p: Player, mut a: Action) needs { Desk } {
     } else {
         let label = if kind == 3 { "Cider port on this computer" } else { "Server address" }
         let hint = if kind == 3 { "19884" } else { "https://music.example.com" }
-        if account_field(label,hint,form.address,!form.focus_key,left,y + 117) { a = .Account(6) }
+        account_field(p,mut a,false,label,hint,left,y + 117)
     }
     let label = ["Access token","API key","User token","App token (optional)"][kind]
     let hint = if status.enabled { "Enter a new token to replace this account" } else { "Type or paste here" }
-    if account_field(label,hint,account_mask(form.secret),form.focus_key,left,y + 199) { a = .Account(7) }
+    account_field(p,mut a,true,label,hint,left,y + 199)
     if status.saved {
         text(if status.enabled { account_storage() } else { "Saved credentials unavailable. Replace or remove them." },left,y + 293,15,DIM,510)
     } else {
@@ -62,8 +111,9 @@ priv fn account_dialog(p: Player, mut a: Action) needs { Desk } {
     }
     let note = if form.confirm { "Remove this account from Eargasm?" }
         else if !form.message.is_empty() { form.message.clone() }
-        else if status.enabled { "Configured · Delete clears the focused field." }
-        else { "Tab switches fields. Delete clears the focused field." }
+        else if status.enabled { "Configured · Tokens and keys can't be copied." }
+        else if kind == 2 { "Tokens can't be copied." }
+        else { "Tab switches fields. Select text to replace it." }
     text(note,left,y + 338,14,if form.message.is_empty() && !form.confirm { DIM } else { PINK },512)
     if status.enabled || status.saved {
         if button(if form.confirm { "Confirm removal" } else { "Remove" },-1,left,y + 378,162,false) { a = .Account(10) }

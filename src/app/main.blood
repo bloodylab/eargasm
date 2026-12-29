@@ -9,6 +9,20 @@ priv fn continuous_motion(p: Player, now: f64) -> bool {
     p.lib.wallpaper || p.page == .Home || p.page == .Playing || p.page == .Discover
 }
 
+/// A shortcut can open a sheet while a page gesture still owns the button.
+/// Release that capture before queue autoscroll, scrubbing or EQ processing.
+priv fn cancel_background_drags(mut p: Player) {
+    if active_modal(p) == .None { return }
+    p.drag = .None
+    p.source = .None
+    p.column_drag = .None
+    p.accent_drag = .None
+    p.scrub = .None
+    p.eq_drag = false
+    p.eq_compare = false
+    p.volume_drag = false
+}
+
 /// The host clock enters the view here. Capture mode advances a fixed clock
 /// instead, so artwork QA exercises the same shader on every run.
 priv fn window(args: Vec<str>, dir: str, requests: std.sync.Channel<Job>, lookups: std.sync.Channel<Job>, results: std.sync.Channel<Import>, streams: std.sync.Channel<StreamRequest>, audio: std.sync.Channel<StreamReply>) -> u8 needs { Desk, Vault, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock } {
@@ -118,6 +132,7 @@ priv fn window(args: Vec<str>, dir: str, requests: std.sync.Channel<Job>, lookup
         }
         let playing = p.playing
         let before = p.lib.cursor
+        cancel_background_drags(mut p)
         if (p.eq_drag || p.eq_compare) && (!Desk.down(0) || !Desk.focused() || p.mini || p.page != .Settings || p.settings_tab != 15) {
             p.eq_drag = false
             p.eq_compare = false

@@ -34,6 +34,7 @@ priv fn load_accounts(mut p: Player) needs { Vault, std.sys.Env, std.sys.Fs } {
 priv fn close_accounts(mut p: Player) {
     let status = std.mem.take(mut p.accounts.status)
     p.accounts = Accounts { status: move status }
+    p.query_edit = QueryEditor {}
 }
 
 priv fn select_account(mut p: Player, kind: u64) {
@@ -68,7 +69,11 @@ priv fn account_action(mut p: Player, op: u64) {
     if s.environment { return }
     p.accounts.message = ""
     if op != 10 { p.accounts.confirm = false }
-    if op == 6 || op == 7 { p.accounts.focus_key = kind == 2 || op == 7 }
+    if op == 6 || op == 7 {
+        let key = kind == 2 || op == 7
+        if key != p.accounts.focus_key { p.query_edit = QueryEditor {} }
+        p.accounts.focus_key = key
+    }
     if op == 8 && !s.saved { p.accounts.remember = !p.accounts.remember }
     if op == 9 { p.accounts.pending = 9 }
     if op == 10 && (s.enabled || s.saved) {
@@ -77,46 +82,51 @@ priv fn account_action(mut p: Player, op: u64) {
     }
 }
 
-priv fn account_edit(mut form: Accounts, typed: str, erase: bool, clear: bool) {
-    if typed.is_empty() && !erase && !clear { return }
-    form.message = ""
-    form.confirm = false
-    let value = if form.focus_key { form.secret.clone() } else { form.address.clone() }
-    if clear { value = "" }
-    else if erase && !value.is_empty() { value = value[0..value.len() - 1].clone() }
-    else {
-        for c in typed.chars() {
-            if c < 33 || c > 126 {
-                form.message = "Enter a single value without spaces or line breaks."
-                return
-            }
-        }
-        if value.len() + typed.len() > (if form.focus_key { 2048 } else { 1024 }) {
-            form.message = "That value is too long."
+priv fn account_select(mut p: Player, key: bool, edit: QueryEditor) {
+    if !p.accounts.open || p.accounts.status[p.accounts.kind].environment || (!key && p.accounts.kind == 2) { return }
+    account_action(mut p,if key { 7 } else { 6 })
+    p.query_edit = edit
+}
+
+priv fn account_edit(mut p: Player, typed: str, erase: bool, forward: bool) {
+    if typed.is_empty() && !erase { return }
+    p.accounts.message = ""
+    p.accounts.confirm = false
+    for c in typed.chars() {
+        if c < 33 || c > 126 {
+            p.accounts.message = "Enter a single value without spaces or line breaks."
             return
         }
-        value.push(typed)
     }
-    if form.focus_key { form.secret = move value }
+    let result = if p.accounts.focus_key { query_replace(p.accounts.secret,mut p.query_edit,typed,erase,forward,2048) }
+        else { query_replace(p.accounts.address,mut p.query_edit,typed,erase,forward,1024) }
+    let .Some(value) = result else {
+        p.accounts.message = "That value is too long."
+        return
+    }
+    if p.accounts.focus_key { p.accounts.secret = move value }
     else {
-        if form.address != value { form.secret = "" }
-        form.address = move value
+        if p.accounts.address != value { p.accounts.secret = "" }
+        p.accounts.address = move value
     }
 }
 
-priv fn account_keys(mut p: Player, ctrl: bool) -> Action needs { Desk } {
-    let typed = input(-1)
-    if Desk.pressed(256) { return .Account(5) }
-    if p.accounts.status[p.accounts.kind].environment { return .Idle }
-    if Desk.pressed(258) { return .Account(if p.accounts.focus_key { 6 } else { 7 }) }
-    if Desk.pressed(257) {
+priv fn account_keys(mut p: Player, ctrl: bool, shift: bool) -> Action needs { Desk } {
+    let locked = p.accounts.status[p.accounts.kind].environment
+    if locked || Desk.pressed(256) || Desk.pressed(258) || Desk.pressed(257) {
+        let _ = input(-1)
+        if Desk.pressed(256) { return .Account(5) }
+        if locked { return .Idle }
+        if Desk.pressed(258) { return .Account(if p.accounts.focus_key { 6 } else { 7 }) }
         if p.accounts.confirm { return .Idle }
         return .Account(if p.accounts.focus_key { 9 } else { 7 })
     }
-    let paste = ctrl && Desk.pressed(86)
-    let erase = Desk.pressed(259)
-    let value = if paste { input(-2) } else if ctrl { "" } else { move typed }
-    account_edit(mut p.accounts,value,erase,ctrl && erase || Desk.pressed(261))
+    if ctrl && Desk.pressed(259) {
+        p.query_edit = if p.accounts.focus_key { query_all(p.accounts.secret) } else { query_all(p.accounts.address) }
+    }
+    let (typed,erase,forward) = if p.accounts.focus_key { text_keys(p.accounts.secret,mut p.query_edit,ctrl,shift,true) }
+        else { text_keys(p.accounts.address,mut p.query_edit,ctrl,shift,false) }
+    account_edit(mut p,typed,erase,forward)
     .Idle
 }
 

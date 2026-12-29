@@ -1,5 +1,27 @@
 namespace eargasm
 
+@derive(Copy, Eq)
+priv enum Modal { None, Stage, Accounts, ServerLists, Markets, Prompt, Quick, Menu(u64) }
+
+/// Use the same foreground owner for painting, wheel input and gestures.
+priv fn active_modal(p: Player) -> Modal {
+    if p.mini { return .None }
+    if p.stage_picker && p.page == .Playing { return .Stage }
+    if p.accounts.open { return .Accounts }
+    if p.server_lists.open { return .ServerLists }
+    if p.market_picker { return .Markets }
+    if p.prompt != .Closed { return .Prompt }
+    if p.quick { return .Quick }
+    if p.menu is .Some(id) { return .Menu(id) }
+    .None
+}
+
+priv fn begin_page_input(p: Player) -> Modal needs { Desk } {
+    let modal = active_modal(p)
+    if modal != .None { Desk.block_pointer(true) }
+    modal
+}
+
 priv fn draw(p: Player, key: Action) -> Action needs { Desk } {
     let hide = controls_hidden(p)
     let bottom = if hide { Desk.height() } else { transport_top(p) }
@@ -7,16 +29,43 @@ priv fn draw(p: Player, key: Action) -> Action needs { Desk } {
     Desk.theme(if p.lib.custom_accent { 6 } else if p.page == .Playing && p.lib.palette == 1 { 0 } else { p.lib.palette.to_i32() },if p.lib.battery { 1 } else { 0 })
     // Solo artwork is opaque. Glass can sample the finished stage directly.
     let covered = !p.mini && p.page == .Playing && p.lib.stage == 1 && current(p.lib).is_some()
+    let modal = begin_page_input(p)
     Desk.glass(if !p.lib.glass { 0 } else if !p.lib.motion { 1 } else { 2 },time_phase(p),p.peak,if covered { 1 } else { 0 },p.lib.transparency.to_i32(),p.lib.blur.to_i32())
     Desk.begin(if p.mini { 25 } else { header_center() })
     defer Desk.end()
     motion_frame(p)
-    let a = draw_content(p,hide,bottom)
+    let page = draw_page(p,hide,bottom)
+    let a = if modal == .None { page_action(p,page,bottom) } else {
+        Desk.block_pointer(false)
+        Desk.snapshot()
+        draw_modal(p,modal)
+    }
     if key is .Idle { motion_finish(p,a) } else { motion_finish(p,key) }
     a
 }
 
-priv fn draw_content(p: Player, hide: bool, bottom: i32) -> Action needs { Desk } {
+priv fn page_action(p: Player, a: Action, bottom: i32) -> Action needs { Desk } {
+    if a is .QuerySelect(_) { return a }
+    if p.drag.is_some() {
+        if !Desk.up(0) { return .Idle }
+        let w = side_width(p)
+        let local = Desk.y() - queue_origin(p)
+        let inside = queue_visible(p) && w > 0 && hover(side_left(p),queue_origin(p),w,side_bottom(p) - 20 - queue_origin(p))
+        return queue_release(p,local,inside)
+    }
+    if !p.mini && show_notice(p,bottom) {
+        // The notice owns pointer events over the rows it covers.
+        if Desk.click(0) || Desk.click(1) { return .DismissNotice }
+        return .Idle
+    }
+    let free = (a is .Idle) && p.source.is_none() && p.column_drag.is_none() && p.scrub.is_none()
+    let chrome = Desk.y() < 76 || p.mini || p.page == .Playing || Desk.x() < rail_width() ||
+        (p.page == .Home && Desk.y() < table_top(p) - 30)
+    if Desk.drag_frame(if free && chrome { 1 } else { 0 }) != 0 { return .Idle }
+    a
+}
+
+priv fn draw_page(p: Player, hide: bool, bottom: i32) -> Action needs { Desk } {
     let a: Action = .Idle
     let pointer: Action = .Idle
     if !p.mini {
@@ -48,58 +97,31 @@ priv fn draw_content(p: Player, hide: bool, bottom: i32) -> Action needs { Desk 
     if !hide { transport(p,mut a,bottom) }
     if !hide && std.os.target() != .MacOs { frame_controls(mut a) }
     if pointer is .QuerySelect(_) { return pointer }
-    if p.stage_picker && p.page == .Playing && !p.mini {
-        Desk.snapshot()
-        return scene_sheet(p)
+    a
+}
+
+/// Start with an unclaimed action. Clicks in blank space never fall through.
+priv fn draw_modal(p: Player, modal: Modal) -> Action needs { Desk } {
+    let a: Action = .Idle
+    match modal {
+        .None => return .Idle,
+        .Stage => return scene_sheet(p),
+        .Accounts => account_dialog(p,mut a),
+        .Markets => market_picker(p,mut a),
+        .Prompt => if editing_rule(p) { rule_editor(p,mut a) } else { return prompt_sheet(p) },
+        .Quick => commands(p,mut a),
+        .Menu(id) => menu(p,mut a,id),
+        .ServerLists => {
+            let w = std.num.min(680,Desk.width() - 72)
+            let h = std.num.min(520,Desk.height() - 80)
+            let x = (Desk.width() - w) / 2
+            let y = (Desk.height() - h) / 2
+            Desk.box(0,0,Desk.width(),Desk.height(),0,0x000000aa)
+            Desk.material(x,y,w,h,20,PANEL,SHEET)
+            server_list_panel(p,mut a,x + 22,y + 20,w - 44,h - 40)
+            if close_button(x + w,y,37) || (Desk.click(0) && !hover(x,y,w,h)) { return .ServerLists(.Close) }
+        },
     }
-    if p.drag.is_some() {
-        if !Desk.up(0) { return .Idle }
-        let w = side_width(p)
-        let local = Desk.y() - queue_origin(p)
-        let inside = queue_visible(p) && w > 0 && hover(side_left(p),queue_origin(p),w,side_bottom(p) - 20 - queue_origin(p))
-        return queue_release(p,local,inside)
-    }
-    if (p.quick || p.menu.is_some()) && !p.mini { Desk.snapshot() }
-    if p.quick && !p.mini { commands(p,mut a) }
-    if !p.mini && p.menu is .Some(id) { menu(p,mut a,id) }
-    if !p.mini && p.accounts.open {
-        Desk.snapshot()
-        account_dialog(p,mut a)
-        return a
-    }
-    if !p.mini && p.server_lists.open {
-        a = .Idle
-        Desk.snapshot()
-        let w = std.num.min(680,Desk.width() - 72)
-        let h = std.num.min(520,Desk.height() - 80)
-        let x = (Desk.width() - w) / 2
-        let y = (Desk.height() - h) / 2
-        Desk.box(0,0,Desk.width(),Desk.height(),0,0x000000aa)
-        Desk.material(x,y,w,h,20,PANEL,SHEET)
-        server_list_panel(p,mut a,x + 22,y + 20,w - 44,h - 40)
-        if close_button(x + w,y,37) || (Desk.click(0) && !hover(x,y,w,h)) { return .ServerLists(.Close) }
-        return a
-    }
-    if p.prompt != .Closed && !p.mini {
-        Desk.snapshot()
-        if editing_rule(p) { rule_editor(p,mut a) }
-        else { a = prompt_sheet(p) }
-        return a
-    }
-    if p.market_picker && !p.mini {
-        Desk.snapshot()
-        market_picker(p,mut a)
-        return a
-    }
-    if !p.mini && !p.quick && p.menu.is_none() && show_notice(p,bottom) {
-        // The notice owns pointer events over the rows it covers.
-        if Desk.click(0) || Desk.click(1) { return .DismissNotice }
-        return .Idle
-    }
-    let free = (a is .Idle) && !p.quick && p.menu.is_none() && p.source.is_none() && p.column_drag.is_none() && p.drag.is_none() && p.scrub.is_none()
-    let chrome = Desk.y() < 76 || p.mini || p.page == .Playing || Desk.x() < rail_width() ||
-        (p.page == .Home && Desk.y() < table_top(p) - 30)
-    if Desk.drag_frame(if free && chrome { 1 } else { 0 }) != 0 { return .Idle }
     a
 }
 

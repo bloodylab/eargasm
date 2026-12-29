@@ -68,7 +68,7 @@ priv fn rule_editor(p: Player, mut a: Action) needs { Desk } {
     if close_button(x + 620,y,32) { a = .Dismiss }
     let raw = p.draft
     let valid = p.prompt_error.is_empty() && valid_rule(raw.trim())
-    draft_field(p,"Type a rule or choose filters below",IC_TUNE,left,y + 62,572)
+    draft_field(p,mut a,"Type a rule or choose filters below",IC_TUNE,left,y + 62,572)
     let hint = if !p.prompt_error.is_empty() { p.prompt_error.clone() } else if !valid { "Check the rule syntax before saving." }
         else if raw.trim().is_empty() { "An empty rule restores the manual playlist." }
         else { "Add custom terms such as liked, genre:jazz or since:2020." }

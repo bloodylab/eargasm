@@ -24,6 +24,10 @@ priv fn query_bounds(raw: str, edit: QueryEditor) -> (u64,u64) {
     (std.num.min(a,b),std.num.max(a,b))
 }
 
+priv fn query_all(raw: str) -> QueryEditor {
+    QueryEditor { anchor:0, caret:raw.len() }
+}
+
 priv fn query_selection(raw: str, edit: QueryEditor) -> str {
     let (lo,hi) = query_bounds(raw,edit)
     raw[lo..hi].clone()

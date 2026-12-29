@@ -24,41 +24,46 @@ priv fn escape_action(mut p: Player) -> Action {
     .Back
 }
 
-priv fn query_keys(mut p: Player, ctrl: bool, shift: bool) -> bool needs { Desk } {
+/// Always drain typed characters, including those delivered with shortcuts.
+/// Select All may arrive in the same frame as Paste or Delete.
+priv fn text_keys(raw: str, mut edit: QueryEditor, ctrl: bool, shift: bool, private_field: bool) -> (str,bool,bool) needs { Desk } {
+    let typed = input(-1)
+    // AltGr can appear as Ctrl + Right Alt on Windows keyboard layouts.
+    if std.os.target() == .Windows && Desk.held(346) && !typed.is_empty() {
+        return (move typed,false,false)
+    }
     let left = Desk.pressed(263) || Desk.pressed(268)
     let right = Desk.pressed(262) || Desk.pressed(269)
     if left || right {
         let edge = ctrl || Desk.pressed(268) || Desk.pressed(269)
-        p.query_edit = if p.market_picker { query_move(p.market_filter,p.query_edit,right,edge,shift) }
-            else { query_move(p.query,p.query_edit,right,edge,shift) }
+        edit = query_move(raw,edit,right,edge,shift)
     }
-    if Desk.click(0) && !shift { p.query_edit.anchor = p.query_edit.caret }
+    if ctrl && Desk.pressed(65) { edit = query_all(raw) }
     if ctrl && (Desk.pressed(67) || Desk.pressed(88)) {
-        let part = if p.market_picker { query_selection(p.market_filter,p.query_edit) }
-            else { query_selection(p.query,p.query_edit) }
-        if !part.is_empty() {
-            Desk.copy(part)
-            if Desk.pressed(88) { edit_text(mut p,"",true,false) }
-        }
-        return true
+        if private_field { return ("",false,false) }
+        let part = query_selection(raw,edit)
+        if part.is_empty() { return ("",false,false) }
+        Desk.copy(part)
+        return ("",Desk.pressed(88),false)
     }
-    if Desk.pressed(261) { edit_query(mut p,"",true,true,false); return true }
-    false
+    if ctrl && Desk.pressed(86) { return (input(-2),false,false) }
+    if Desk.pressed(261) { return ("",true,true) }
+    if Desk.pressed(259) {
+        if std.os.target() == .MacOs && ctrl && edit.anchor == edit.caret {
+            edit = query_move(raw,edit,false,true,true)
+            if edit.anchor == edit.caret { return ("",false,false) }
+        }
+        return ("",true,false)
+    }
+    (if ctrl { "" } else { move typed },false,false)
 }
 
-/// Drain the character queue even for shortcuts so their key never becomes text.
 priv fn edit_keys(mut p: Player, ctrl: bool, shift: bool) needs { Desk } {
-    let typed = input(-1)
-    if p.select_draft && (Desk.click(0) || Desk.pressed(262) || Desk.pressed(263) || Desk.pressed(269)) {
-        p.select_draft = false
-    }
-    // A quick Select All and Paste or Delete can arrive in the same frame.
-    let select = ctrl && Desk.pressed(65)
-    if select { edit_text(mut p,"",false,true) }
-    if (p.market_picker || search_focused(p)) && query_keys(mut p,ctrl,shift) { return }
-    let value = if ctrl && Desk.pressed(86) { input(-2) } else if select { "" } else { move typed }
-    let erase = Desk.pressed(259) || (p.select_draft && Desk.pressed(261))
-    edit_text(mut p,value,erase,false)
+    let (typed,erase,forward) = if p.market_picker { text_keys(p.market_filter,mut p.query_edit,ctrl,shift,false) }
+        else if p.quick { text_keys(p.quick_query,mut p.query_edit,ctrl,shift,false) }
+        else if p.prompt != .Closed { text_keys(p.draft,mut p.query_edit,ctrl,shift,false) }
+        else { text_keys(p.query,mut p.query_edit,ctrl,shift,false) }
+    edit_text(mut p,typed,erase,forward)
 }
 
 priv fn keys(mut p: Player) -> Action needs { Desk } {
@@ -71,12 +76,16 @@ priv fn keys(mut p: Player) -> Action needs { Desk } {
     let command = Desk.held(343) || Desk.held(347) || Desk.pressed(343) || Desk.pressed(347)
     if std.os.target() == .MacOs && control && command && Desk.pressed(70) { return .Idle }
     let ctrl = control || command
-    if p.accounts.open { return account_keys(mut p,ctrl) }
+    let shift = Desk.held(340) || Desk.held(344) || Desk.pressed(340) || Desk.pressed(344)
+    if p.accounts.open { return account_keys(mut p,ctrl,shift) }
+    if active_modal(p) is .Menu(_) {
+        let _ = input(-1)
+        return if Desk.pressed(256) { .Dismiss } else { .Idle }
+    }
     if p.server_lists.open {
         if Desk.pressed(256) { return .ServerLists(.Close) }
         return .Idle
     }
-    let shift = Desk.held(340) || Desk.held(344) || Desk.pressed(340) || Desk.pressed(344)
     if p.market_picker {
         if Desk.pressed(256) { return .Dismiss }
         if Desk.pressed(257) { return .Market(p.market_scroll.to_u64()) }

@@ -48,7 +48,7 @@ static int glass_accessible(void) {
 }
 static void lens(float x,float y,float w,float h,int radius,int kind,Color color) {
     float rect[]={x,y,w,h};
-    float optics[]={radius,kind,glass.pointer[0],glass.pointer[1]};
+    float optics[]={radius,kind,pointer_blocked ? -1000 : glass.pointer[0],pointer_blocked ? -1000 : glass.pointer[1]};
     SetShaderValue(glass.shader,glass.rect,rect,SHADER_UNIFORM_VEC4);
     SetShaderValue(glass.shader,glass.optics,optics,SHADER_UNIFORM_VEC4);
     Texture2D tex=kind ? glass.backdrop.texture : glass.pixel;

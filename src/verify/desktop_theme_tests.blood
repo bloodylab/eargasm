@@ -69,7 +69,7 @@ test "native navigation discards account fields without mutating library prefere
         for i in 0..4 { p.accounts.status.push(AccountStatus {}) }
         dispatch(mut p,.Account(0))
         dispatch(mut p,.Account(7))
-        account_edit(mut p.accounts,"draft",false,false)
+        account_edit(mut p,"draft",false,false)
         assert p.accounts.secret == "draft"
         dispatch(mut p,.Go(.Home))
         assert !p.accounts.open && p.accounts.secret.is_empty() && p.accounts.status.len() == 4

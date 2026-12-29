@@ -32,24 +32,24 @@ priv fn query_pointer(raw: str, current: QueryEditor, px: i32, origin: i32, x: i
     next
 }
 
-/// Search and the country filter use identical geometry for drawing,
-/// hit testing and dragging. A press owns the pointer through release.
-priv fn query_field(p: Player, mut a: Action, raw: str, hint: str, x: i32, cy: i32, width: i32, px: i32, dim: u32) needs { Desk } {
-    let edit = p.query_edit
+/// Use the same shaped text for pointer positions, highlighting and the caret.
+/// The enclosing control owns its hit rectangle, including icon and padding.
+priv fn text_field(raw: str, hint: str, edit: QueryEditor, x: i32, cy: i32, width: i32,
+    px: i32, dim: u32, hot: bool) -> Option<QueryEditor> needs { Desk } {
+    let next: Option<QueryEditor> = .None
     let anchor = query_position(raw,edit.anchor)
     let caret = query_position(raw,edit.caret)
     let end = Desk.text_x(raw,px,caret)
     let total = Desk.text_width(raw,px)
     let offset = query_scroll(edit.scroll,end,width,total)
     let origin = x - offset
-    let hot = hover(x - 9,cy - 20,width + 14,40)
-    if p.menu.is_none() && (hot || edit.dragging) {
+    if hot || edit.dragging {
         Desk.text_cursor()
         if (hot && Desk.click(0)) || edit.dragging {
             let current = edit
             current.scroll = offset
             let shift = Desk.held(340) || Desk.held(344) || Desk.pressed(340) || Desk.pressed(344)
-            a = .QuerySelect(query_pointer(raw,current,px,origin,Desk.x(),Desk.y(),Desk.click(0),Desk.down(0),shift,Desk.now()))
+            next = .Some(query_pointer(raw,current,px,origin,Desk.x(),Desk.y(),Desk.click(0),Desk.down(0),shift,Desk.now()))
         }
     }
     Desk.clip(x - 2,cy - 15,width + 4,30)
@@ -64,4 +64,11 @@ priv fn query_field(p: Player, mut a: Action, raw: str, hint: str, x: i32, cy: i
     else { Desk.input_text(raw,origin,cy,px,WHITE) }
     if anchor == caret { Desk.box(origin + end,cy - 9,2,18,1,PINK) }
     Desk.unclamp()
+    next
+}
+
+priv fn query_field(p: Player, mut a: Action, raw: str, hint: str, x: i32, cy: i32, width: i32, px: i32, dim: u32, hot: bool) needs { Desk } {
+    if text_field(raw,hint,p.query_edit,x,cy,width,px,dim,hot && p.menu.is_none()) is .Some(edit) {
+        a = .QuerySelect(edit)
+    }
 }

@@ -222,17 +222,17 @@
 (pop)
 (pop)
 
-; Single-line search and filter. Offsets are bytes, with valid UTF-8 edit
+; Single-line fields. Offsets are bytes, with valid UTF-8 edit
 ; boundaries assumed. Track byte origins so equal byte values cannot hide a loss.
 (reset)
 (set-logic QF_LIA)
-(declare-const filter Bool)
+(declare-const cap Int)
 (declare-const size Int)
 (declare-const anchor Int)
 (declare-const caret Int)
 (declare-const inserted Int)
 (declare-const k Int)
-(define-fun cap () Int (ite filter 80 255))
+(assert (or (= cap 64) (= cap 80) (= cap 255) (= cap 280) (= cap 1024) (= cap 2048)))
 (assert (and (<= 0 size cap) (<= 0 anchor size) (<= 0 caret size) (>= inserted 0)))
 (define-fun low ((a Int) (b Int)) Int (ite (< a b) a b))
 (define-fun high ((a Int) (b Int)) Int (ite (< a b) b a))
@@ -281,5 +281,56 @@
 (check-sat) ; assumptions
 (assert (or (distinct outSize kept) (< shifted 0) (>= shifted outSize)
             (distinct (origin shifted) k)))
+(check-sat)
+(pop)
+
+; A visible dialog owns even a click over an inactive part of the sheet.
+; Replacing the whole page beneath it must leave the result unchanged.
+(reset)
+(set-logic QF_LIA)
+(declare-const modal Int)
+(declare-const pageA Int)
+(declare-const pageB Int)
+(declare-const sheet Int)
+(declare-const keyAction Int)
+(declare-const captured Bool)
+(define-fun route ((page Int)) Int
+  (ite (> keyAction 0) keyAction
+    (ite (> modal 0) sheet (ite captured 1 page))))
+(push)
+(assert (and (<= 1 modal 7) (>= sheet 0) (>= keyAction 0) (distinct pageA pageB)))
+(check-sat) ; assumptions
+(assert (or (distinct (route pageA) (route pageB))
+            (and (= keyAction 0) (distinct (route pageA) sheet))))
+(check-sat)
+(pop)
+
+; Masked account input: a printable ASCII byte maps to one UTF-8 bullet.
+; Model the two spare glyphs for extending a drag beyond the viewport.
+(reset)
+(set-logic QF_LIA)
+(declare-const n Int)
+(declare-const caret Int)
+(declare-const prev Int)
+(declare-const room Int)
+(declare-const pos Int)
+(define-fun smaller ((a Int) (b Int)) Int (ite (< a b) a b))
+(define-fun larger ((a Int) (b Int)) Int (ite (> a b) a b))
+(define-fun span () Int (smaller n room))
+(define-fun start () Int (smaller (smaller caret (- n span)) (larger prev (- caret span))))
+(define-fun base () Int (larger 0 (- start 1)))
+(define-fun end () Int (smaller n (+ start span 1)))
+(assert (and (<= 0 caret n 2048) (<= 1 room 126) (<= 0 prev)))
+(push)
+(check-sat) ; assumptions
+(assert (not (and (<= 0 base start caret (+ start span) end n)
+                  (<= (* 3 (- end base)) 384))))
+(check-sat)
+(pop)
+(push)
+(assert (<= base pos end))
+(define-fun bullet () Int (* 3 (- pos base)))
+(check-sat) ; assumptions
+(assert (not (and (<= 0 bullet (* 3 (- end base))) (= (+ base (div bullet 3)) pos))))
 (check-sat)
 (pop)

@@ -16,7 +16,7 @@ pub enum Action {
     Theme(u64), Tint(AccentDraft,Option<AccentDrag>), ApplyAccent,
     StagePicker, Compose(u64), Atmosphere(u64), Sensitivity(u64), Drift(u64),
     Visualizer(u64), ProgressStyle(u64), VisualSettings, PreviewStage,
-    Account(u64), ServerLists(ServerListAction), Episode(u64,bool),
+    Account(u64), AccountSelect(bool,QueryEditor), ServerLists(ServerListAction), Episode(u64,bool),
     RuleChoice(u64,u64), ApplyRule, ClearRule, SubmitPrompt, ConfirmDelete,
     Tracks(u64), OpenParent, PlayMatches, QuerySelect(QueryEditor),
     Matched(u64), ServerTrack(u64,bool), News, MoreTracks, RetryLookup, Markets, Market(u64), Releases(u64), Subscriptions, Subscribe(u64), Episodes(u64), Shows, OpenShow,
@@ -172,8 +172,7 @@ priv fn rail(p: Player, mut a: Action, bottom: i32) needs { Desk } {
 }
 
 priv fn search_focused(p: Player) -> bool {
-    p.page == .Search && p.editing && !p.mini && p.prompt == .Closed && !p.quick &&
-        !p.market_picker && !p.accounts.open && !p.server_lists.open
+    p.page == .Search && p.editing && !p.mini && active_modal(p) == .None
 }
 
 priv fn toolbar(p: Player, mut a: Action, x: i32, w: i32) needs { Desk } {
@@ -186,7 +185,7 @@ priv fn toolbar(p: Player, mut a: Action, x: i32, w: i32) needs { Desk } {
     } else { surface(x,header_top(),width,40,20,0x1e1b1fff,HOVER,BUTTON,hover(x,header_top(),width,40)) }
     Desk.icon(IC_SEARCH,x + 15,cy - 10,20,DIM)
     if focus {
-        query_field(p,mut a,p.query,"Type to search",x + 44,cy,width - 85,15,MUTED)
+        query_field(p,mut a,p.query,"Type to search",x + 44,cy,width - 85,15,MUTED,hover(x + 35,cy - 20,width - 71,40))
         if hit(x,header_top(),35,40) { a = .Search }
         if close_button(x + width,header_top(),20) { a = .Dismiss }
     } else {

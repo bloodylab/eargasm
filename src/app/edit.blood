@@ -90,21 +90,42 @@ priv fn commit_edit(mut p: Player) -> Action needs { Desk } {
     .List(idx)
 }
 
-priv fn edit_query(mut p: Player, typed: str, erase: bool, forward: bool, select_all: bool) {
-    let filter = p.market_picker
-    if !filter && !search_focused(p) { return }
-    if select_all {
-        let end = if filter { p.market_filter.len() } else { p.query.len() }
-        p.query_edit = QueryEditor { anchor:0, caret:end }
+/// Only the foreground text control owns the shared caret.
+priv fn editing_text(p: Player) -> bool {
+    match active_modal(p) {
+        .Markets | .Quick => true,
+        .Prompt => p.prompt != .Delete,
+        .None => search_focused(p),
+        _ => false,
+    }
+}
+
+priv fn select_text(mut p: Player) {
+    if !editing_text(p) { return }
+    p.query_edit = if p.market_picker { query_all(p.market_filter) }
+        else if p.quick { query_all(p.quick_query) }
+        else if p.prompt != .Closed { query_all(p.draft) }
+        else { query_all(p.query) }
+}
+
+priv fn edit_text(mut p: Player, typed: str, erase: bool, forward: bool) {
+    if (typed.is_empty() && !erase) || !editing_text(p) { return }
+    if p.prompt == .Proxy && typed.contains("@") {
+        p.prompt_error = "Use a proxy without credentials."
         return
     }
-    for c in typed.chars() { if c < 32 || c == 127 { return } }
-    if filter {
+    for c in typed.chars() {
+        if c < 32 || c == 127 {
+            if p.quick || p.prompt != .Closed { p.prompt_error = "Enter a single line." }
+            return
+        }
+    }
+    if p.market_picker {
         let value = query_replace(p.market_filter,mut p.query_edit,typed,erase,forward,80) ?? return
         if value == p.market_filter { return }
         p.market_filter = move value
         reset_market_scroll(mut p)
-    } else {
+    } else if search_focused(p) {
         let value = query_replace(p.query,mut p.query_edit,typed,erase,forward,255) ?? return
         if value == p.query { return }
         p.query = move value
@@ -112,41 +133,15 @@ priv fn edit_query(mut p: Player, typed: str, erase: bool, forward: bool, select
         p.remote.clear()
         p.server_query = ""
         refresh(mut p)
-    }
-}
-
-priv fn edit_text(mut p: Player, typed: str, erase: bool, select_all: bool) {
-    if typed.is_empty() && !erase && !select_all { return }
-    if p.market_picker || search_focused(p) {
-        edit_query(mut p,typed,erase,false,select_all)
-        return
-    }
-    if !p.quick && (p.prompt == .Closed || p.prompt == .Delete) { return }
-    let raw = if p.quick { p.quick_query.clone() } else { p.draft.clone() }
-    if select_all {
-        p.select_draft = !raw.is_empty()
-        return
-    }
-    if p.prompt == .Proxy && typed.contains("@") {
-        p.prompt_error = "Use a proxy without credentials."
-        return
-    }
-    for c in typed.chars() {
-        if c < 32 || c == 127 {
-            p.prompt_error = "Enter a single line."
+    } else {
+        let limit: u64 = if p.prompt == .Proxy { 280 } else if p.prompt == .Preset { 64 } else { 255 }
+        let result = if p.quick { query_replace(p.quick_query,mut p.query_edit,typed,erase,forward,limit) }
+            else { query_replace(p.draft,mut p.query_edit,typed,erase,forward,limit) }
+        let .Some(value) = result else {
+            p.prompt_error = "Maximum length is $limit bytes."
             return
         }
+        p.prompt_error = ""
+        if p.quick { p.quick_query = move value } else { p.draft = move value }
     }
-    if p.select_draft { raw = "" }
-    let limit: u64 = if p.prompt == .Proxy { 280 } else if p.prompt == .Preset { 64 } else { 255 }
-    if !typed.is_empty() && raw.len() + typed.len() > limit {
-        p.prompt_error = "Maximum length is $limit bytes."
-        return
-    }
-    p.select_draft = false
-    p.prompt_error = ""
-    raw.push(typed)
-    if erase && !raw.is_empty() { raw = raw[0..raw.floor_char_boundary(raw.len() - 1)].clone() }
-    if p.quick { p.quick_query = move raw }
-    else { p.draft = move raw }
 }

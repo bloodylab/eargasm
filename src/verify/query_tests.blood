@@ -70,7 +70,7 @@ test "search drag selection keeps remote rows until replacement and never starts
         dispatch(mut p,.QuerySelect(QueryEditor { anchor:6,caret:6 }))
         edit_text(mut p,"red ",false,false)
         assert p.query == "Focus red study" && p.query_edit.caret == 10
-        edit_query(mut p,"",true,true,false)
+        edit_text(mut p,"",true,true)
         assert p.query == "Focus red tudy"
         edit_text(mut p,"",true,false)
         assert p.query == "Focus redtudy"

@@ -1,0 +1,84 @@
+namespace eargasm
+
+test "only the foreground dialog owns pointer input" {
+    let p = Player { lib:initial(),page:.Search,editing:true }
+    assert active_modal(p) == .None
+    p.menu = .Some(1)
+    assert active_modal(p) is .Menu(1)
+    p.quick = true
+    assert active_modal(p) == .Quick
+    p.prompt = .Rule
+    assert active_modal(p) == .Prompt
+    p.market_picker = true
+    assert active_modal(p) == .Markets
+    p.server_lists.open = true
+    assert active_modal(p) == .ServerLists
+    p.accounts.open = true
+    assert active_modal(p) == .Accounts
+    p.page = .Playing
+    p.stage_picker = true
+    assert active_modal(p) == .Stage
+    p.mini = true
+    assert active_modal(p) == .None
+}
+
+test "painting under a sheet hides the flag hit area and restores the pointer for the filter" {
+    provide { Desk } {
+        let x = Desk.x()
+        let y = Desk.y()
+        assert hover(x - 22,y - 16,44,32)
+        let p = Player { lib:initial(),market_picker:true }
+        let modal = begin_page_input(p)
+        defer Desk.block_pointer(false)
+        assert modal == .Markets
+        assert !hover(x - 22,y - 16,44,32) && !hit(x - 22,y - 16,44,32)
+        for button in [0i32,1] {
+            assert !Desk.click(button) && !Desk.down(button) && !Desk.up(button)
+        }
+        Desk.block_pointer(false)
+        assert hover(x - 212,y - 20,424,40)
+    }
+}
+
+test "a country selection drag cancels page captures without moving the query" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { lib:initial(),query:"Focus music" }
+        go(mut p,.Search)
+        dispatch(mut p,.Markets)
+        p.market_filter = "Japan"
+        let edit = QueryEditor { anchor:1,caret:4,dragging:true }
+        dispatch(mut p,.QuerySelect(edit))
+        p.drag = .Some(0)
+        p.source = .Some(1)
+        p.scrub = .Some(3.0)
+        p.column_drag = .Some(2)
+        p.accent_drag = .Some(.Hue)
+        p.eq_drag = true
+        p.volume_drag = true
+        cancel_background_drags(mut p)
+        assert p.drag.is_none() && p.source.is_none() && p.scrub.is_none() && p.column_drag.is_none()
+        assert p.accent_drag.is_none() && !p.eq_drag && !p.volume_drag
+        assert p.query_edit.dragging && query_selection(p.market_filter,p.query_edit) == "apa"
+        assert p.query == "Focus music" && active_modal(p) == .Markets
+        dispatch(mut p,.Dismiss)
+        p.scrub = .Some(2.0)
+        cancel_background_drags(mut p)
+        assert active_modal(p) == .None && p.scrub == .Some(2.0)
+    }
+}
+
+test "country and menu scrolling never clamp the page or queue behind them" {
+    provide { Desk } {
+        let p = Player { lib:initial(),market_picker:true,scroll:140,side_scroll:85 }
+        p.glide = ScrollMotion { area:.Main,last:140,pending:26 }
+        let _ = scroll(mut p,1.0)
+        assert p.scroll == 140 && p.side_scroll == 85 && p.glide.area == .Markets
+        p.market_picker = false
+        p.menu = .Some(0)
+        let _ = scroll(mut p,1.1)
+        assert p.scroll == 140 && p.side_scroll == 85 && p.glide.area == .Menu
+        p.accounts.open = true
+        assert !scroll(mut p,1.2) && p.glide.area == .None
+        assert p.scroll == 140 && p.side_scroll == 85
+    }
+}

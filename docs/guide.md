@@ -58,12 +58,14 @@ See the [command reference](commands.md) for all 62 commands, JSON examples, pag
 | Ctrl + Left / Right | Previous or next track |
 | Ctrl + Up / Down | Volume |
 | Ctrl + K / O | Search or add folder |
-| Ctrl + A | Select the full search query or country filter. Type or paste to replace it, or press Backspace to clear it. |
+| Ctrl + A | Select all text in the active field. Type or paste to replace it, or press Backspace to clear it. |
 | Ctrl + 1 through 4 | Home, search, library, discover |
 | Ctrl + L / Y / M | Queue, lyrics, mini player |
 | Ctrl + Shift + P | Quick actions |
 | F11, S, B, F | Now playing, switch stage, switch backdrop, toggle fullscreen |
 | F1 | Edit up to two shortcuts per action |
+
+Drag to select part of a field, double-click a word or triple-click to select the whole line. Hold Shift while clicking or using the arrow keys to extend the selection. Account keys and tokens stay masked, with Copy and Cut disabled.
 
 Command also works as Ctrl on macOS. The player remembers the queue and position and waits for play on launch. Your library lives under `~/.eargasm` or the Windows user profile. Set `EARGASM_HOME` to choose another directory. Closing the window stops the app by default. **Settings → Desktop** can enable background playback, notifications and sleep inhibition. Use **Show Eargasm** in the tray or pass `--show` to restore the window. A second invocation controls the open window for that profile.
 

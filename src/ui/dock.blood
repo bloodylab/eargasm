@@ -134,8 +134,8 @@ priv fn update_dock(mut p: Player, dt: f32, checking: bool) -> bool needs { Desk
         p.play_changed = if motion { p.frame_time } else { -1.0 }
     }
     let animated = dock_phase(p,p.play_changed) < 1.0 || (p.menu.is_some() && dock_phase(p,p.menu_start) < 1.0)
-    if p.mini || checking || p.stage_picker || !Desk.focused() || controls_hidden(p) || p.menu.is_some() || p.quick || p.accounts.open ||
-        p.server_lists.open || p.prompt != .Closed || p.market_picker || p.drag.is_some() || p.scrub.is_some() || p.source.is_some() || p.column_drag.is_some() {
+    if p.mini || checking || active_modal(p) != .None || !Desk.focused() || controls_hidden(p) ||
+        p.drag.is_some() || p.scrub.is_some() || p.source.is_some() || p.column_drag.is_some() {
         p.volume_drag = false
         p.volume_focus = 0.0
         return animated

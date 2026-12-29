@@ -36,7 +36,11 @@ priv fn dispatch(mut p: Player, request: Action) needs { Desk, std.sys.Fs } {
     }
     if a is .Idle { return }
     if a is .QuerySelect(edit) {
-        if p.market_picker || search_focused(p) { p.query_edit = edit }
+        if editing_text(p) { p.query_edit = edit }
+        return
+    }
+    if a is .AccountSelect(key,edit) {
+        account_select(mut p,key,edit)
         return
     }
     if !(a is .Eq(_)) { p.eq_drag = false; p.eq_compare = false }
@@ -89,7 +93,7 @@ priv fn dispatch(mut p: Player, request: Action) needs { Desk, std.sys.Fs } {
     }
     if p.quick {
         p.quick = false
-        p.select_draft = false
+        p.query_edit = QueryEditor {}
         p.quick_query = ""
         if a is .Dismiss { return }
     }
@@ -124,12 +128,12 @@ priv fn dispatch(mut p: Player, request: Action) needs { Desk, std.sys.Fs } {
         .InstallUpdate => if p.page == .Settings && p.settings_tab == 17 { request_update(mut p.updates,true) },
         .AutoUpdates => if !p.updates.path.is_empty() { p.lib.auto_updates = !p.lib.auto_updates },
         .RuleChoice(row,col) => if editing_rule(p) {
-            p.select_draft = false
+            p.query_edit = QueryEditor {}
             p.prompt_error = ""
             p.draft = change_rule(p.draft,row,col)
         },
         .ClearRule => if editing_rule(p) {
-            p.select_draft = false
+            p.query_edit = QueryEditor {}
             p.prompt_error = ""
             p.draft = ""
         },
@@ -145,7 +149,7 @@ priv fn dispatch(mut p: Player, request: Action) needs { Desk, std.sys.Fs } {
         .ColumnDrag(_) => {},
         .MoveColumn(from,to) => move_song_column(mut p.lib,from,to),
         .FindLyrics => request_lyrics(mut p),
-        .Idle | .QuerySelect(_) | .PrivateSession | .DismissNotice | .SubmitPrompt | .ConfirmDelete => {},
+        .Idle | .QuerySelect(_) | .AccountSelect(_,_) | .PrivateSession | .DismissNotice | .SubmitPrompt | .ConfirmDelete => {},
         .Bind(slot) => p.binding = .Some(slot),
         .KeysPage(i) => {
             p.key_page = i
@@ -177,7 +181,7 @@ priv fn dispatch(mut p: Player, request: Action) needs { Desk, std.sys.Fs } {
         .Proxy(mode) => {
             if mode == 2 {
                 open_prompt(mut p,.Proxy)
-                if p.proxy.contains("://") { p.draft = p.proxy.clone(); p.select_draft = true }
+                if p.proxy.contains("://") { p.draft = p.proxy.clone(); select_text(mut p) }
             } else {
                 p.pending_proxy = if mode == 0 { "system" } else { "direct" }
                 close_prompt(mut p)
@@ -263,14 +267,14 @@ priv fn dispatch(mut p: Player, request: Action) needs { Desk, std.sys.Fs } {
             }
             p.query = ""
             p.editing = false
-            p.select_draft = false
+            p.query_edit = QueryEditor {}
             if p.page == .Search { return_page(mut p) }
         },
         .Search => {
             if p.page == .Search && !browsing_releases(p) {
                 close_prompt(mut p)
                 p.editing = true
-                p.query_edit = QueryEditor { anchor:0, caret:p.query.len() }
+                select_text(mut p)
             } else {
                 p.query = ""
                 go(mut p,.Search)
@@ -279,7 +283,7 @@ priv fn dispatch(mut p: Player, request: Action) needs { Desk, std.sys.Fs } {
         .Edit(mode) => {
             if p.page == .Playlist && p.list < p.lib.lists.len() && (mode == .Rename || mode == .Rule || mode == .Delete) {
                 open_prompt(mut p,mode)
-                if mode == .Rename { p.draft = p.lib.lists[p.list].name.clone(); p.select_draft = true }
+                if mode == .Rename { p.draft = p.lib.lists[p.list].name.clone(); select_text(mut p) }
                 if mode == .Rule { p.draft = p.lib.lists[p.list].rule.clone() }
             }
         },
@@ -443,6 +447,7 @@ priv fn dispatch(mut p: Player, request: Action) needs { Desk, std.sys.Fs } {
         .Artist(id) => open_detail(mut p,.Artist,id),
         .Genre(id) => open_detail(mut p,.Genre,id),
         .Menu(id) => {
+            p.query_edit = QueryEditor {}
             p.glide = ScrollMotion {}
             p.menu_scroll = 0
             p.menu_start = p.frame_time

@@ -36,3 +36,13 @@ static int read_presses(void) {
 bool eg_pressed(int key) {
     return key>0 && key<=KEY_KB_MENU && pressedKeys[key];
 }
+
+// Only the foreground layer sees the frame's pointer. Keep the actual input
+// intact so a sheet can use the same press, drag and release after painting.
+static bool pointer_blocked;
+void eg_block_pointer(bool blocked) { pointer_blocked=blocked; }
+int eg_pointer_x(void) { return pointer_blocked ? -32768 : GetMouseX(); }
+int eg_pointer_y(void) { return pointer_blocked ? -32768 : GetMouseY(); }
+bool eg_pointer_press(int button) { return !pointer_blocked && IsMouseButtonPressed(button); }
+bool eg_pointer_down(int button) { return !pointer_blocked && IsMouseButtonDown(button); }
+bool eg_pointer_up(int button) { return !pointer_blocked && IsMouseButtonReleased(button); }

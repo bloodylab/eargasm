@@ -69,18 +69,96 @@ test "accounts replace and clear the whole session atomically" {
 }
 
 test "accounts never retain a key after editing its destination" {
-    let draft = Accounts { address: "https://host.test", secret: "fixture" }
-    assert account_mask(draft.secret) == account_mask("x")
+    let p = Player { lib:initial(), accounts:Accounts { open:true, address:"https://host.test", secret:"fixture" } }
+    p.accounts.status.push(AccountStatus {})
+    assert account_mask(p.accounts.secret) == "••••••••" && account_mask("x") == "••••••••"
     assert account_mask("").is_empty()
-    account_edit(mut draft,"/music",false,false)
-    assert draft.secret.is_empty() && draft.address == "https://host.test/music"
-    draft.focus_key = true
-    account_edit(mut draft,"fixture",false,false)
-    account_edit(mut draft,"\nunsafe",false,false)
-    assert draft.secret == "fixture" && !draft.message.is_empty()
-    draft.focus_key = false
-    account_edit(mut draft,"",true,false)
-    assert draft.secret.is_empty()
+    account_edit(mut p,"bad paste",false,false)
+    assert p.accounts.secret == "fixture" && p.accounts.address == "https://host.test"
+    account_edit(mut p,"/music",false,false)
+    assert p.accounts.secret.is_empty() && p.accounts.address == "https://host.test/music"
+    account_action(mut p,7)
+    account_edit(mut p,"fixture",false,false)
+    account_edit(mut p,"\nunsafe",false,false)
+    assert p.accounts.secret == "fixture" && !p.accounts.message.is_empty()
+    account_select(mut p,false,QueryEditor { anchor:12, caret:8 })
+    account_edit(mut p,"new",false,false)
+    assert p.accounts.secret.is_empty() && p.accounts.address == "https://new.test/music"
+    assert p.query_edit.anchor == 11 && p.query_edit.caret == 11
+}
+
+test "accounts edit masked tokens and reset selection when switching fields or providers" {
+    let p = Player { lib:initial() }
+    for _ in 0..4 { p.accounts.status.push(AccountStatus {}) }
+    account_action(mut p,0)
+    account_select(mut p,true,QueryEditor {})
+    account_edit(mut p,"fixture",false,false)
+    account_select(mut p,true,QueryEditor { anchor:5, caret:2 })
+    for invalid in ["two words","\r\n","é"] {
+        account_edit(mut p,invalid,false,false)
+        assert p.accounts.secret == "fixture" && p.query_edit.anchor == 5 && p.query_edit.caret == 2
+    }
+    account_edit(mut p,"X",false,false)
+    assert p.accounts.secret == "fiXre"
+    account_edit(mut p,"",true,true)
+    assert p.accounts.secret == "fiXe"
+    account_edit(mut p,"",true,false)
+    assert p.accounts.secret == "fie"
+    account_action(mut p,6)
+    assert !p.accounts.focus_key && p.query_edit.caret == std.u64.MAX
+    account_select(mut p,true,QueryEditor { anchor:2, caret:0, dragging:true })
+    account_action(mut p,3)
+    assert p.accounts.focus_key && p.accounts.secret.is_empty() && !p.query_edit.dragging
+    account_select(mut p,false,QueryEditor { anchor:1, caret:1 })
+    assert p.accounts.focus_key && p.query_edit.anchor == std.u64.MAX
+    account_action(mut p,5)
+    assert !p.accounts.open && p.query_edit.caret == std.u64.MAX
+}
+
+test "accounts bound pastes after subtracting the selection" {
+    let p = Player { lib:initial() }
+    for key in [false,true] {
+        let value = ""
+        let limit: u64 = if key { 2048 } else { 1024 }
+        for _ in 0..limit { value.push("x") }
+        p.accounts.focus_key = key
+        account_edit(mut p,value,false,false)
+        assert p.query_edit.caret == limit && p.accounts.message.is_empty()
+        p.query_edit = QueryEditor { anchor:limit, caret:limit - 2 }
+        account_edit(mut p,"ABC",false,false)
+        assert !p.accounts.message.is_empty() && p.query_edit.anchor == limit && p.query_edit.caret == limit - 2
+        account_edit(mut p,"AB",false,false)
+        assert p.accounts.message.is_empty() && p.query_edit.caret == limit
+        if key { assert p.accounts.secret.ends_with("AB") && p.accounts.secret.len() == limit }
+        else { assert p.accounts.address.ends_with("AB") && p.accounts.address.len() == limit }
+    }
+}
+
+test "accounts map long masked selections to ASCII bytes and keep offscreen drag anchors" {
+    for n in 0..2049 {
+        for caret in [0u64,n / 2,n] {
+            let (lo,left,hi) = token_window(n,QueryEditor { caret, scroll:120 },126)
+            assert lo <= left && left <= caret && caret <= hi && hi <= n
+            assert hi - lo <= 128
+            let position = (caret - lo) * 3
+            let point = QueryEditor { anchor:position, caret:position, clicks:1 }
+            let roundtrip = token_selection(n,QueryEditor {},point,lo,left,false)
+            assert roundtrip.anchor == caret && roundtrip.caret == caret
+        }
+    }
+    let edit = QueryEditor { anchor:6, caret:2048 }
+    let (base,first,end) = token_window(2048,edit,60)
+    assert first == 1988 && base == 1987 && end == 2048
+    let hit = QueryEditor { anchor:9, caret:9, clicks:1 }
+    let click = token_selection(2048,edit,hit,base,first,false)
+    assert click.anchor == 1990 && click.caret == 1990
+    let drag = token_selection(2048,edit,hit,base,first,true)
+    assert drag.anchor == 6 && drag.caret == 1990
+    let (start,visible,stop) = token_window(2048,QueryEditor { anchor:2048, caret:0, scroll:1988 },60)
+    assert start == 0 && visible == 0 && stop == 61
+    hit.clicks = 2
+    let all = token_selection(2048,edit,hit,base,first,false)
+    assert all.anchor == 0 && all.caret == 2048
 }
 
 /// Supply only a host override. An absent key must never fall back to a
@@ -101,7 +179,7 @@ test "accounts discard draft credentials on cancel and never prefill old keys" {
     for i in 0..4 { p.accounts.status.push(AccountStatus { enabled: i == 0, address: "https://fixture.test" }) }
     account_action(mut p,0)
     assert p.accounts.open && p.accounts.secret.is_empty()
-    account_edit(mut p.accounts,"fixture-key",false,false)
+    account_edit(mut p,"fixture-key",false,false)
     assert !std.json.encode(p.lib).contains("fixture-key")
     account_action(mut p,2)
     assert p.accounts.secret.is_empty()
@@ -121,18 +199,19 @@ test "accounts apply and remove optional Cider credentials without touching disk
         defer publish_account(3,"")
         account_action(mut p,0)
         account_action(mut p,4)
-        account_edit(mut p.accounts,"19884",false,false)
+        account_edit(mut p,"19884",false,false)
         account_action(mut p,7)
-        account_edit(mut p.accounts,"fixture-key",false,false)
+        account_edit(mut p,"fixture-key",false,false)
         account_action(mut p,9)
         apply_account(mut p)
         assert p.cider_enabled && p.accounts.secret.is_empty()
         let .Some(cider_account) = active_account(3) else { assert false
             return }
         assert cider_account.address == "19884" && cider_account.secret == "fixture-key"
-        account_action(mut p,6)
-        account_edit(mut p.accounts,"",false,true)
-        account_edit(mut p.accounts,"19885",false,false)
+        let port = query_all(p.accounts.address)
+        account_select(mut p,false,port)
+        account_edit(mut p,"",true,true)
+        account_edit(mut p,"19885",false,false)
         account_action(mut p,9)
         apply_account(mut p)
         let .Some(changed) = active_account(3) else { assert false
@@ -158,9 +237,9 @@ test "replacing a server account waits for writes and clears previous playlist r
         defer publish_account(1,"")
         account_action(mut p,0)
         account_action(mut p,2)
-        account_edit(mut p.accounts,"https://music.example.org",false,false)
+        account_edit(mut p,"https://music.example.org",false,false)
         account_action(mut p,7)
-        account_edit(mut p.accounts,"fixture-key",false,false)
+        account_edit(mut p,"fixture-key",false,false)
         p.server_lists = ServerLists { busy: true, prefix: "old" }
         account_action(mut p,9)
         apply_account(mut p)

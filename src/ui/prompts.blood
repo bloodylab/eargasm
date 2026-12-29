@@ -1,36 +1,10 @@
 namespace eargasm
 
-/// Preserve the insertion end of long URLs, rules and Unicode playlist names.
-priv fn draft_label(raw: str, hint: str, width: i32, size: i32) -> str needs { Desk } {
-    if raw.is_empty() { return hint.clone() }
-    if Desk.measure("$raw|",size) <= width { return "$raw|" }
-    let lo: u64 = 0
-    let hi = raw.len()
-    while lo < hi {
-        let at = (lo + hi) / 2
-        let pos = raw.floor_char_boundary(at)
-        if Desk.measure(raw[pos..raw.len()],size) > width - 26 { lo = at + 1 }
-        else { hi = at }
-    }
-    let start = raw.floor_char_boundary(hi)
-    "…${raw[start..raw.len()]}|"
-}
-
-priv fn field_text(raw: str, hint: str, selected: bool, x: i32, cy: i32, width: i32, size: i32, dim: u32) needs { Desk } {
-    if selected && !raw.is_empty() {
-        Desk.box(x - 3,cy - 12,std.num.min(width + 2,Desk.measure(raw,size) + 6),24,4,0xff405766)
-        Desk.system_text(raw,x,cy,size,0,WHITE,width)
-    } else {
-        let label = draft_label(raw,hint,width - 4,size)
-        Desk.system_text(label,x,cy,size,0,if raw.is_empty() { dim } else { WHITE },width)
-    }
-}
-
-priv fn draft_field(p: Player, hint: str, icon: i32, x: i32, y: i32, w: i32) needs { Desk } {
+priv fn draft_field(p: Player, mut a: Action, hint: str, icon: i32, x: i32, y: i32, w: i32) needs { Desk } {
     Desk.box(x,y,w,40,12,PINK)
     Desk.material(x + 1,y + 1,w - 2,38,11,HOVER,BUTTON)
     Desk.icon(icon,x + 12,y + 11,18,PINK)
-    field_text(p.draft,hint,p.select_draft,x + 42,y + 20,w - 54,15,DIM)
+    query_field(p,mut a,p.draft,hint,x + 42,y + 20,w - 54,15,DIM,hover(x,y,w,40))
 }
 
 priv fn prompt_sheet(p: Player) -> Action needs { Desk } {
@@ -49,6 +23,7 @@ priv fn prompt_sheet(p: Player) -> Action needs { Desk } {
     let y = (Desk.height() - h) / 2
     let left = x + 24
     let right = x + w - 24
+    let a: Action = .Idle
     let remove = p.prompt == .Delete
     Desk.box(0,0,Desk.width(),Desk.height(),0,0x000000aa)
     Desk.material(x,y,w,h,CHROME_RADIUS,PANEL,SHEET)
@@ -58,7 +33,7 @@ priv fn prompt_sheet(p: Player) -> Action needs { Desk } {
         Desk.material(left,y + 64,w - 48,40,12,HOVER,BUTTON)
         Desk.icon(IC_QUEUE,left + 12,y + 75,18,PINK)
         Desk.system_text(p.lib.lists[p.list].name,left + 42,y + 84,15,1,WHITE,w - 102)
-    } else { draft_field(p,placeholder,icon,left,y + 64,w - 48) }
+    } else { draft_field(p,mut a,placeholder,icon,left,y + 64,w - 48) }
     if p.prompt_error.is_empty() { Desk.system_text(help,left,y + 124,14,0,DIM,w - 48) }
     else { Desk.system_text(p.prompt_error,left,y + 124,14,1,PINK,w - 48) }
     if close_button(x + w,y,35) || (Desk.click(0) && !hover(x,y,w,h)) { return .Dismiss }
@@ -68,5 +43,5 @@ priv fn prompt_sheet(p: Player) -> Action needs { Desk } {
     } else if button(submit,if remove { IC_TRASH } else { IC_CHECK },right - 128,y + 154,128,true) {
         return if remove { .ConfirmDelete } else { .SubmitPrompt }
     }
-    .Idle
+    a
 }

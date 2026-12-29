@@ -12,7 +12,7 @@ Package {
         Batch { name: "verify", marks: [.Test, .Leaf], include: ["src/verify/*.blood"] }
     ]
     ffi: Ffi {
-        symbols: ["eg_*", "PollInputEvents", "GetScreenWidth", "GetScreenHeight", "GetMouseX", "GetMouseY", "IsMouseButtonPressed", "IsMouseButtonDown", "IsMouseButtonReleased", "IsKeyDown", "GetTime", "BeginScissorMode", "EndScissorMode", "WindowShouldClose", "IsWindowFocused", "SetTargetFPS", "GetRandomValue"]
+        symbols: ["eg_*", "PollInputEvents", "GetScreenWidth", "GetScreenHeight", "IsKeyDown", "GetTime", "BeginScissorMode", "EndScissorMode", "WindowShouldClose", "IsWindowFocused", "SetTargetFPS", "GetRandomValue"]
         common: Link {
             c_sources: ["src/host/desktop.c", "src/host/menus.c", "src/host/text.c"]
             include_dirs: ["vendor/include"]
