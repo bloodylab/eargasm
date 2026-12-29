@@ -381,7 +381,12 @@ priv fn jump(mut p: Player, seconds: f32) needs { Desk } {
     if !p.loaded { return }
     p.stream_recovery = StreamRecovery {}
     let target = seek_target(seconds,p.length)
-    Desk.seek(target)
+    // Buffered seeks keep the decoder and its unread replies. A queued seek
+    // or a replaced deck already has a new owner and must restart the worker.
+    if p.stream.active && p.stream.deck == p.deck_serial && p.stream.seeks == p.seeks &&
+        p.stream.failure.is_empty() && !p.handoff.armed && Desk.stream_seek(target) {
+        p.stream.seeks += 1
+    } else { Desk.seek(target) }
     p.seeks += 1
     p.elapsed = target
     bookmark(mut p.lib,target.to_u64(),false)

@@ -15,7 +15,7 @@ priv struct StreamReply {
     event: StreamEvent
 }
 
-priv const STREAM_BLOCKS: u64 = 24
+priv const STREAM_BLOCKS: u64 = 8
 priv const STREAM_RATE: u64 = 48000
 
 priv fn interrupted(requests: std.sync.Channel<StreamRequest>) -> bool {
@@ -62,8 +62,10 @@ priv fn close_peer(move peer: Option<std.os.Fd>) needs { std.sys.Net } {
 }
 
 priv fn decoder_command(port: u16, path: str, ext: str, frame: u64) -> std.sys.Command needs { std.sys.Fs, std.sys.Env } {
+    // The local socket's generous receive window says nothing about network
+    // cost. Let the range cache serve seeks instead of reading through gaps.
     let args: Vec<str> = [media_tool("ffmpeg"),"-nostdin","-hide_banner","-loglevel","error",
-        "-xerror","-protocol_whitelist","http,tcp","-seekable","1","-probesize","65536",
+        "-xerror","-protocol_whitelist","http,tcp","-seekable","1","-short_seek_size","1","-probesize","65536",
         "-f",if ext == "m4a" { "mov" } else { "matroska" }]
     if frame > 0 {
         args.push("-ss")
@@ -82,7 +84,7 @@ priv fn decoder_command(port: u16, path: str, ext: str, frame: u64) -> std.sys.C
 
 // Both pipes and sockets belong to one worker. Drain PCM before servicing
 // another range. A full handoff queue then stops both decoding and downloads.
-priv fn decode_stream(source: YtFormat, head: AudioRange, ticket: u64, mut frame: u64,
+priv fn decode_stream(source: YtFormat, head: AudioRange, mut windows: Vec<AudioRange>, ticket: u64, mut frame: u64,
     requests: std.sync.Channel<StreamRequest>, replies: std.sync.Channel<StreamReply>) -> bool
     needs { std.sys.Net, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random } {
     let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0),std.sys.ListenOptions { reuse_addr:false, backlog:2 }) ?? return false
@@ -97,7 +99,6 @@ priv fn decode_stream(source: YtFormat, head: AudioRange, ticket: u64, mut frame
     let peer: Option<std.os.Fd> = .None
     defer close_peer(move peer)
     let state = DecoderRequest {}
-    let window: Option<AudioRange> = .None
     let audio = std.bytes.Bytes.new()
     let last = std.sys.Clock.now()
     let initial = frame
@@ -131,7 +132,7 @@ priv fn decode_stream(source: YtFormat, head: AudioRange, ticket: u64, mut frame
             state = DecoderRequest {}
         }
         if peer is .Some(fd) {
-            let step = decoder_step(mut state,fd,path,source,head,mut window,requests)
+            let step = decoder_step(mut state,fd,path,source,head,mut windows,requests)
             if step == .Failed { return false }
             if step == .Close { close_peer(move peer); peer = .None }
         }
@@ -174,7 +175,7 @@ priv fn next_stream(video: str, requests: std.sync.Channel<StreamRequest>, mut w
             .Ready(source) => {
                 walk.offered = true
                 if source.seconds > 86400 { walk.reason = "Streams longer than 24 hours aren’t supported."; return .None }
-                if stream_range(source,0,0,requests) is .Some(head) {
+                if stream_range(source,0,0,SOURCE_LIMIT,true,requests) is .Some(head) {
                     return .Some(OpenStream { source:move source, head:move head })
                 }
                 walk.reason = "Couldn’t read this YouTube Music stream."
@@ -194,10 +195,11 @@ priv fn stream_worker(requests: std.sync.Channel<StreamRequest>, replies: std.sy
     needs { CatalogAudio, std.sys.Net, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random } {
     let owner = ""
     let cached: Option<OpenStream> = .None
+    let windows: Vec<AudioRange> = []
     while !requests.is_closed() {
         let request = requests.recv() ?? break
         while requests.try_recv() is .Ok(newer) { request = move newer }
-        if request.video != owner { cached = .None; owner = request.video.clone() }
+        if request.video != owner { cached = .None; windows.clear(); owner = request.video.clone() }
         if request.video.is_empty() || requests.is_closed() { continue }
         if yt_tool("ffmpeg").is_none() {
             let _ = publish_audio(requests,replies,request.ticket,.Failed("Install FFmpeg to play YouTube Music.",request.frame == 0))
@@ -213,12 +215,13 @@ priv fn stream_worker(requests: std.sync.Channel<StreamRequest>, replies: std.sy
             let .Some(open) = cached else { break }
             let before = frame
             if !publish_audio(requests,replies,request.ticket,.Length(open.source.seconds)) { break }
-            if decode_stream(open.source,open.head,request.ticket,mut frame,requests,replies) {
+            if decode_stream(open.source,open.head,mut windows,request.ticket,mut frame,requests,replies) {
                 complete = true
                 break
             }
             if interrupted(requests) { break }
             cached = .None
+            windows.clear()
             // A stream that already delivered audio may expire hours later.
             // Refresh once, starting at its first unpublished frame. A failure
             // before any audio simply advances to the next unused provider.

@@ -122,3 +122,5 @@ Apple M5 Pro, macOS 27.3.1, Blood 0.0.26 native device tests, yt-dlp 2026.12.12,
 | Same, second run | 94 | 541 | 4453 | 4463 | 4941 | 4950 | 4986 | 5074 |
 
 In the last run a seek to one second at 5084 ms reached the probe at 5197 ms. The sample is too small to attribute all the variation to any one change or predict latency on another connection. The synthetic eight-hour fixture separately exercises long seeks.
+
+Using the same machine and toolchain with the four-range cache, the loopback test served a 75,465,079-byte, 29,557-second M4A tone. The first request covered bytes 0–65,535. Decoding the first two minutes used nine further 32 KiB requests, through byte 360,447. Seeking back to 105 seconds made no new request. The jump to 14,000 seconds read bytes 35,757,030–35,789,797. Seeking again to 14,001 seconds made no new request. The last jump to 29,553 seconds read bytes 75,453,579–75,465,078. These are media payload ranges from one local run, excluding HTTP overhead.

@@ -250,6 +250,34 @@ static void reset_cursor(PCM *p,unsigned frame,unsigned end) {
     p->step=p->hop=p->buffering=0;
 }
 
+// Reposition only the consumer. The UI owns both writes and seeks, so the
+// retained span cannot be overwritten while the callback fades out. With no
+// prepared deck the callback cannot switch sources during that interval.
+bool eg_stream_seek(float seconds) {
+    PCM *p=stream_pcm;
+    if (!p || !IsAudioDeviceReady() || !(seconds>=0 && seconds<=86400)) return false;
+    unsigned frame=(unsigned)((double)seconds*STREAM_RATE);
+    eg_audio_lock();
+    unsigned retained=history(p);
+    int hit=mix.current==p && !mix.next && !mix.tail && !mix.changed &&
+        retained<=frame && frame<p->written;
+    int fade=mix.armed && !mix.paused;
+    eg_audio_unlock();
+    if (!hit) return false;
+    if (fade) fade_out();
+    eg_audio_lock();
+    mix.armed=0;
+    mix.reserve_gain=1;
+    atomic_fetch_add(&flush,1);
+    // A rewind must not reclaim history already reused by the producer.
+    // Clamp the next refill and grain search to the same retained span.
+    p->start=retained;
+    p->position=frame;
+    p->step=p->hop=p->buffering=0;
+    eg_audio_unlock();
+    return true;
+}
+
 void eg_seek(float seconds) {
     if (!IsAudioDeviceReady()) return;
     eg_unprepare();

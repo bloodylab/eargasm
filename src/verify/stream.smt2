@@ -1,17 +1,38 @@
 ; stream_range.blood. Model parsed byte positions and lengths in integers.
 (set-logic QF_LIA)
 (define-fun minimum ((a Int) (b Int)) Int (ite (< a b) a b))
-(define-fun window () Int 262144)
+(define-fun window () Int 131072)
 (declare-const total Int)
 (declare-const first Int)
-(assert (and (<= 0 first) (< first total) (<= total 8589934592)))
-(define-fun size () Int (ite (= first 0) 65536 window))
-(define-fun last () Int (- (+ first (minimum size (- total first))) 1))
-; range_end always requests a full window or the exact final suffix.
+(declare-const ceiling Int)
+(declare-const jump Bool)
+; The estimated bytes for eight seconds may be inaccurate or unknown.
+(declare-const estimate Int)
+(assert (and (<= 0 first) (< first ceiling) (<= ceiling total 8589934592) (>= estimate 0)))
+(define-fun steady () Int (minimum window (ite (< estimate 32768) 32768 estimate)))
+(define-fun size () Int (ite (= first 0) 65536 (ite jump (minimum 65536 steady) steady)))
+(define-fun last () Int (- (+ first (minimum size (- ceiling first))) 1))
+; range_end respects both the request and the first cached byte ahead.
 (push)
 (check-sat) ; assumptions
-(assert (not (and (<= first last) (< last total) (<= (+ 1 (- last first)) size) (<= size window)
-                  (or (= (+ last 1) total) (= (+ 1 (- last first)) size)))))
+(assert (not (and (<= first last) (< last ceiling) (<= (+ 1 (- last first)) size) (<= size window)
+                  (=> (or jump (= first 0)) (<= size 65536))
+                  (or (= (+ last 1) ceiling) (= (+ 1 (- last first)) size)))))
+(check-sat)
+(pop)
+
+; One range_slot iteration. On a miss, the next request still makes
+; progress and cannot overlap the block checked here.
+(declare-const cached Int)
+(declare-const cached-end Int)
+(assert (and (<= 0 cached) (< cached cached-end) (<= cached-end total)))
+(define-fun hit () Bool (and (<= cached first) (< first cached-end)))
+(define-fun next-ceiling () Int (ite (< first cached) (minimum ceiling cached) ceiling))
+(push)
+(assert (not hit))
+(check-sat) ; assumptions
+(assert (not (and (< first next-ceiling) (<= next-ceiling ceiling)
+                  (or (<= cached-end first) (<= next-ceiling cached)))))
 (check-sat)
 (pop)
 
@@ -46,8 +67,9 @@
 (pop)
 
 (reset)
-; feed_stream. Changing deck or seek increments the ticket even when the
-; same video is requested. A failed enqueue returns before writing or reading.
+; feed_stream. A deck change or unbuffered seek increments the ticket.
+; A retained seek updates both seek counters, so seek-changed stays false.
+; A failed enqueue returns before writing or reading.
 (set-logic QF_LIA)
 (declare-const was-active Bool)
 (declare-const active Bool)
@@ -132,5 +154,17 @@
 (check-sat) ; assumptions
 (assert (or (> bytes-used (* 4 frames)) (< bytes-used (* 4 used))
             (distinct can-receive (= count (- frames used)))))
+(check-sat)
+(pop)
+
+; eg_stream_seek. Retain the old lower bound as the new start, even for
+; a rewind over a full ring. No new frame is published during the seek.
+(declare-const target Int)
+(define-fun lower () Int (ite (> (- target 4008) retained) (- target 4008) retained))
+(push)
+(assert (and (<= retained target) (< target written)))
+(check-sat) ; assumptions
+(assert (not (and (<= retained lower target) (<= 1 (- written lower) 131072)
+                  (<= (+ written (- 131072 (- written lower))) (+ target 131072)))))
 (check-sat)
 (pop)

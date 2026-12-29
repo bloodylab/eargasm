@@ -71,6 +71,72 @@ static void reset(unsigned frames,unsigned rate) {
     b=(Source){.frames=5000,.rate=48000,.level=-.5f};
 }
 
+static void buffered_seeks(void) {
+    static uint8_t bytes[4*PCM_CAPACITY];
+    for (size_t i=0;i<sizeof bytes;i+=4) {
+        bytes[i+1]=32;
+        bytes[i+3]=224;
+    }
+    reset(48000,48000);
+    assert(!eg_stream_seek(0));
+    assert(eg_stream_load(20) && !eg_stream_seek(0));
+    assert(eg_stream_write(bytes,sizeof bytes)==sizeof bytes);
+    assert(eg_pump(1,1,0,1)==1);
+    // At 52,008 frames, retaining 4,008 history frames leaves exactly one
+    // second to overwrite. Fill it with the opposite polarity after wrap.
+    render(52008);
+    assert(history(stream_pcm)==48000);
+    for (size_t i=0;i<sizeof bytes;i+=4) {
+        bytes[i+1]=192;
+        bytes[i+3]=64;
+    }
+    assert(eg_stream_write(bytes,sizeof bytes)==4*48000);
+    unsigned written=stream_pcm->written;
+    int epoch=atomic_load(&flush);
+    assert(!eg_stream_seek(.99999f) && !eg_stream_seek(4));
+    assert(!eg_stream_seek(-1) && !eg_stream_seek(NAN) && !eg_stream_seek(INFINITY));
+    assert(atomic_load(&flush)==epoch && mix.armed && stream_pcm->position==52008);
+    // Rewind exactly to retained. The next refill must see a full ring.
+    assert(eg_stream_seek(1) && eg_time(0)==1 && stream_pcm->written==written);
+    assert(!mix.armed && atomic_load(&flush)==epoch+1 && eg_stream_write(bytes,4)==0);
+    assert(eg_pump(1,1,0,1)==1);
+    render(1);
+    assert(out[0]==.25f && stream_pcm->position==48001);
+    assert(eg_stream_seek(3) && eg_pump(1,1,0,1)==1);
+    render(1);
+    assert(out[0]==-.5f && stream_pcm->position==144001);
+    assert(eg_stream_write(bytes,4*2000)==4*2000 && stream_pcm->written==written+2000);
+    assert(eg_stream_seek(3.75f) && eg_stream_pending());
+    assert(eg_stream_write(bytes,4*8192)==4*8192 && !eg_stream_pending());
+    assert(eg_pump(1,1,0,1)==1);
+    eg_pause(1);
+    assert(eg_stream_seek(3.7f) && eg_stream_seek(3.8f) && mix.paused);
+    render(256);
+    assert(out[0]==0 && fabsf(eg_time(0)-3.8f)<.00003f);
+    eg_stream_end();
+    float length=eg_time(1);
+    assert(eg_prepare("a",1,0) && !eg_stream_seek(3.9f) && mix.next);
+    assert(!eg_unprepare() && eg_stream_seek(3.9f));
+    assert(eg_time(1)==length && stream_pcm->written==stream_pcm->end);
+    assert(eg_stream_write(bytes,4)==0);
+    eg_pause(0);
+    assert(eg_pump(1,1,0,1)==1);
+    render(8000);
+    assert(out[0]==-.5f && eg_time(0)==length && eg_pump(1,1,0,1)==0);
+
+    // The write cursor is exclusive. A new deck (including an output
+    // replacement) must never retain samples from the previous decoder.
+    assert(eg_stream_load(86400) && !eg_stream_seek(0));
+    eg_seek(86399);
+    assert(eg_stream_write(bytes,48000*4)==48000*4);
+    assert(!eg_stream_seek(86400) && eg_stream_seek(86399.75f));
+    assert(eg_time(0)==86399.75f && stream_pcm->end==UINT32_MAX);
+    eg_seek(1);
+    assert(!eg_stream_seek(1) && !eg_stream_seek(86399.75f));
+    assert(eg_load("a",1,0) && !eg_stream_seek(0));
+    eg_stop();
+}
+
 static void stream_tests(void) {
     static uint8_t bytes[4*(PCM_CAPACITY+1)];
     for (size_t i=0;i<sizeof bytes;i+=4) {
@@ -301,6 +367,7 @@ int main(void) {
     spectrum_tests();
     scene_tests();
     response_tests();
+    buffered_seeks();
     stream_tests();
     boundary(0);
     boundary(1201);

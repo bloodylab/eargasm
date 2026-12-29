@@ -1,0 +1,66 @@
+namespace eargasm
+
+// Keep the output paused. Only the producer writes to the stream, and the
+// request mailbox tells us directly whether a decoder restart was requested.
+@tag("device")
+test "buffered stream seeks keep the worker, replies and desktop seek count" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { lib:initial(), loaded:true, length:120.0, deck_serial:7 }
+        p.lib.songs[0].path = "youtube:short000000"
+        let requests = std.sync.Channel.new<StreamRequest>(4)
+        let replies = std.sync.Channel.new<StreamReply>(STREAM_BLOCKS)
+        defer std.sync.Channel.release(move requests)
+        defer std.sync.Channel.release(move replies)
+        defer Desk.close_audio()
+        assert Desk.stream_load(120) == 1
+        Desk.pause(1)
+        assert feed_stream(mut p,requests,replies)
+        let .Ok(first) = requests.try_recv() else { assert false
+            return }
+        let pcm: Vec<u8> = Vec.filled(384000,0)
+        assert Desk.stream_write(pcm) == pcm.len()
+        p.stream.samples = [1,2,3,4,5,6,7,8]
+        p.stream.used = 4
+        jump(mut p,0.25)
+        jump(mut p,0.5)
+        assert p.seeks == 2 && p.stream.seeks == 2 && !p.playing
+        assert p.stream.used == 4 && p.stream.samples.len() == 8
+        assert replies.try_send(StreamReply { ticket:first.ticket, event:.End }).is_ok()
+        assert feed_stream(mut p,requests,replies)
+        assert requests.len() == 0 && p.stream.ticket == first.ticket && p.stream.finished
+        assert p.stream.samples.is_empty() && p.length > 2.0
+        jump(mut p,1.0)
+        assert !feed_stream(mut p,requests,replies) && requests.len() == 0
+        assert p.stream.finished && p.seeks == 3 && p.stream.seeks == 3
+
+        // A pending miss cannot be mistaken for a subsequent buffered hit.
+        jump(mut p,0.0)
+        jump(mut p,1.25)
+        assert p.seeks == 5 && p.stream.seeks == 3
+        assert feed_stream(mut p,requests,replies)
+        let .Ok(second) = requests.try_recv() else { assert false
+            return }
+        assert second.ticket == first.ticket + 1 && second.frame == 60000
+        assert !p.stream.finished && p.stream.seeks == 5
+
+        // Device restoration opens an empty ring before seeking to the
+        // previous position. It keeps the occurrence but needs fresh PCM.
+        assert Desk.stream_load(120) == 1
+        Desk.pause(1)
+        jump(mut p,0.0)
+        assert feed_stream(mut p,requests,replies)
+        assert p.stream.ticket == second.ticket + 1 && requests.len() == 1
+
+        // Even when the requested frame exists, an old occurrence or a
+        // pending fallback must never supply the next stream's bytes.
+        assert Desk.stream_write(pcm) == pcm.len()
+        p.deck_serial += 1
+        jump(mut p,0.5)
+        assert feed_stream(mut p,requests,replies) && requests.len() == 2
+        assert Desk.stream_write(pcm) == pcm.len()
+        p.stream.failure = "Waiting for a library match"
+        jump(mut p,1.0)
+        assert feed_stream(mut p,requests,replies) && requests.len() == 3
+        assert p.stream.failure.is_empty() && p.stream.deck == p.deck_serial
+    }
+}

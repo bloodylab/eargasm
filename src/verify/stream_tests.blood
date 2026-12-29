@@ -29,10 +29,20 @@ test "stream windows reject shifted short inconsistent or non audio replies" {
     assert range_size("200:audio/mp4|bytes 40-59/60",40,20).is_none()
     assert range_size("206:audio/mp4|bytes 0-262144/900000",0,262145).is_none()
     assert range_size("206:audio/mp4|bytes 0-65536/900000",0,65537).is_none()
-    assert range_end(0,900000) == 65535
-    assert range_end(0,512) == 511
-    assert range_end(20,21) == 20
-    assert range_end(10,900000) == 262153
+    assert range_end(0,900000,900000,0,true) == 65535
+    assert range_end(0,512,512,0,true) == 511
+    assert range_end(20,21,900000,0,false) == 20
+    assert range_end(10,900000,900000,0,false) == 131081
+    assert range_end(10,900000,900000,0,true) == 65545
+    assert range_end(10,900000,900000,90,false) == 80009
+    assert range_end(10,900000,900000,600,false) == 32777
+    let windows: Vec<AudioRange> = [AudioRange { first:100, data:[1,2], total:200 }, AudioRange { first:40, data:[3,4], total:200 }]
+    let limit = 200u64
+    assert range_slot(windows,30,mut limit).is_none() && limit == 40
+    assert range_slot(windows,41,mut limit) == .Some(1)
+    limit = 200
+    assert range_slot(windows,42,mut limit).is_none() && limit == 100
+    assert range_slot(windows,100,mut limit) == .Some(0)
     let seek = "GET /abc HTTP/1.1\r\nRange: bytes=999-\r\n\r\n"
     assert decoder_range(seek,"abc",1000) == .Some((999,999))
     assert decoder_range(seek,"xyz",1000).is_none()
@@ -78,6 +88,15 @@ test "catalog streams begin before completion and seek by range" {
                 consumed += count
             }
             let continued = std.sys.Fs.read_text(log) ?? ""
+            assert requests.try_send(StreamRequest { ticket:9,video:"long0000000",frame:105 * STREAM_RATE }).is_ok()
+            let nearby = await_pcm(replies,9)
+            let reused = std.sys.Fs.read_text(log) ?? ""
+            assert requests.try_send(StreamRequest { ticket:10,video:"long0000000",frame:14000 * STREAM_RATE }).is_ok()
+            let middle = await_pcm(replies,10)
+            let distant = std.sys.Fs.read_text(log) ?? ""
+            assert requests.try_send(StreamRequest { ticket:11,video:"long0000000",frame:14001 * STREAM_RATE }).is_ok()
+            let repeated = await_pcm(replies,11)
+            let again = std.sys.Fs.read_text(log) ?? ""
             assert requests.try_send(StreamRequest { ticket:2,video:"long0000000",frame:29553 * STREAM_RATE }).is_ok()
             let deep = await_pcm(replies,2)
             let after = std.sys.Fs.read_text(log) ?? ""
@@ -132,7 +151,9 @@ test "catalog streams begin before completion and seek by range" {
             replies.close()
             std.tasks.Task.join_ok(move job)
             assert first > 0 && buffered > 0
-            assert consumed >= 120 * STREAM_RATE * 4 && continued.contains("long 65536 327679 ")
+            assert consumed >= 120 * STREAM_RATE * 4 && continued.contains("long 65536 98303 ")
+            assert nearby > 0 && reused == continued
+            assert middle > 0 && repeated > 0 && again == distant
             assert deep > 0
             assert short > 0 && finished
             assert switched > 0
@@ -152,7 +173,7 @@ test "catalog streams begin before completion and seek by range" {
                 assert total > 52428800 && end >= start && end - start < RANGE_SIZE
                 if start > total - 1048576 { jumped = true }
             }
-            assert jumped && after.lines().len() <= 8
+            assert jumped && after.lines().len() <= 16
         }
     }
 }
@@ -272,8 +293,13 @@ test "playlist Play drives streamed PCM through the native mixer and rejects sta
             let length = p.length
             dispatch(mut p,.Toggle)
             let paused = Desk.time(0)
-            Desk.wait(30)
-            let stable = !p.playing && Desk.time(0) == paused
+            let log = std.path.join(std.sys.Env.var("EARGASM_HOME") ?? "","stream.requests")
+            let at_pause = std.sys.Fs.read_text(log) ?? ""
+            for _ in 0..50 {
+                let _ = feed_stream(mut p,streams,audio)
+                Desk.wait(5)
+            }
+            let stable = !p.playing && Desk.time(0) == paused && (std.sys.Fs.read_text(log) ?? "") == at_pause
             let ticket = p.stream.ticket
             dispatch(mut p,.Seek(29553.0))
             dispatch(mut p,.Toggle)

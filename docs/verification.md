@@ -1,6 +1,6 @@
 # Verification
 
-The verification suite contains **198 symbolic obligations in 35 models**. Each obligation has a separate satisfiability check for its assumptions. Another 15 positive examples show concrete classes of behavior the models admit. These 213 satisfiable cases are reported separately from the 198 proofs.
+The verification suite contains **200 symbolic obligations in 35 models**. Each obligation has a separate satisfiability check for its assumptions. Another 15 positive examples show concrete classes of behavior the models admit. These 215 satisfiable cases are reported separately from the 200 proofs.
 
 ## Reproduce the results
 
@@ -53,7 +53,7 @@ On macOS, package the app and run `scripts/check-window-macos --live-resize` wit
 | [Pulse](../src/verify/pulse.smt2) | 4 | Bounded phase advance, level smoothing without overshoot, pause and reduced motion, and the height of the ECG trace |
 | [Loading](../src/verify/loading.smt2) | 3 | Skeleton geometry and spacing |
 | [Catalog](../src/verify/catalog.smt2) | 4 | Header and row clearance, stale result tickets, uniqueness across two complete result pages |
-| [Streaming](../src/verify/stream.smt2) | 8 | 64 KiB initial and 256 KiB subsequent range bounds and progress, decoder request clamping, stale replies and pending samples after a seek or track change, ring capacity and partial PCM writes |
+| [Streaming](../src/verify/stream.smt2) | 10 | 64 KiB startup and seek bounds, 128 KiB steady range limit, progress without overlapping cached bytes, decoder request clamping, stale replies and pending samples, retained audio seeks, ring capacity and partial PCM writes |
 | [Stream recovery](../src/verify/stream_recovery.smt2) | 3 | Decreasing automatic retry budget, explicit and paused playback protection, eligible forward and wrapped queue positions |
 | [Privacy](../src/verify/private.smt2) | 5 | Suppression of history and reporting while private and through the rest of the active track |
 | [Queue undo](../src/verify/undo.smt2) | 4 | Restoring occurrence order and cursor, invalidation on edits, retry after a failed decoder open |
@@ -64,7 +64,7 @@ On macOS, package the app and run `scripts/check-window-macos --live-resize` wit
 
 The SMT files are hand-written models. The solver checks the mathematical statements in those files. A separate set of tests calls production functions to catch disagreements between the models and the program.
 
-- [Stream tests](../src/verify/stream_tests.blood) exercise range handling and seeking. The model assumes parsed byte positions, tickets that never wrap, whole stereo frames and a valid ring snapshot. It excludes HTTP parsing, decoder behavior and thread scheduling.
+- [Stream tests](../src/verify/stream_tests.blood) exercise range handling and seeking. [Buffered seek tests](../src/verify/buffered_seek_tests.blood) check when the player can reuse the decoder. The model assumes parsed byte positions, an arbitrary nonnegative size estimate, tickets that never wrap, whole stereo frames and a valid ring snapshot. It excludes HTTP parsing, decoder behavior and thread scheduling.
 - [Update tests](../src/verify/update_tests.blood) exercise the production state transitions and process protocol. [Helper tests](../packaging/updater/install_test.go) use temporary directories and a disposable signing key. The model assumes correct signature and digest verdicts, file operations and OS notifications. It does not prove cryptography, process scheduling or AppKit behavior.
 - [Catalog tests](../src/verify/catalog_playback_tests.blood) cover ambiguous versions and real loopback requests. [Private listening](../src/verify/private_tests.blood) and [queue undo](../src/verify/undo_tests.blood) exercise the state machine, including the boundary between private and public playback. The model treats decoder availability as an input.
 - [YouTube tests](../src/verify/youtube_tests.blood) use synthetic responses to check video IDs, format selection, refusals, resolver output, proxy routing and recognition of earlier offline copies. [Convert tests](../src/verify/convert_tests.blood) check local cache naming and rejection of incomplete output.
