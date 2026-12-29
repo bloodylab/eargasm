@@ -8,6 +8,7 @@ static struct {
     float still;
     int history, detail, primary, secondary, optics, setting, picture;
     float gain, speed, phase, previous;
+    double distance, last_distance;
     int light, layout, motion;
     bool attempted;
     Texture2D backdrop;
@@ -56,6 +57,13 @@ void eg_atmosphere(const char *p,size_t n,int light,int layout,float gain,float 
     if (light!=3 || !n || n>=ART_PATH_CAP) n=0;
     if (n) memcpy(record_stage.path,p,n);
     record_stage.path[n]=0;
+    double advance=scene.distance-record_stage.last_distance;
+    record_stage.last_distance=scene.distance;
+    if (!motion || advance<0.) record_stage.distance=0.;
+    else if (advance<.1) {
+        // All longitudinal frequencies in the mesh are multiples of 0.1.
+        record_stage.distance=fmod(record_stage.distance+speed*advance,62.83185307179586);
+    }
     float delta=response.phase-record_stage.previous;
     record_stage.previous=response.phase;
     if (delta<-3.14f) delta+=6.283185307f;
@@ -110,7 +118,8 @@ int eg_record(const char *p,size_t n,int variant,float still,int x,int y,int siz
     float geometry[]={tile ? (w-1.5f*size)*.5f : x,tile ? (h-size)*.5f : y,size,spin};
     if (!tile) motion_geometry(geometry);
     float environment[]={w,h,strength,generated};
-    float resonance[]={mode,record_stage.phase,response.drive*record_stage.gain};
+    float clock=mode==4 ? (float)record_stage.distance : record_stage.phase;
+    float resonance[]={mode,clock,response.drive*record_stage.gain};
     Shader program=record_stage.shader;
     SetShaderValue(program,record_stage.geometry,geometry,SHADER_UNIFORM_VEC4);
     SetShaderValue(program,record_stage.environment,environment,SHADER_UNIFORM_VEC4);
@@ -135,6 +144,6 @@ int eg_record(const char *p,size_t n,int variant,float still,int x,int y,int siz
     if (picture.id) SetShaderValueTexture(program,record_stage.picture,picture);
     DrawTexturePro(cover,(Rectangle){0,0,cover.width,cover.height},(Rectangle){tile ? x : 0,tile ? y : 0,w,h},(Vector2){0},0,WHITE);
     EndShaderMode();
-    if (landscape) tide_draw(w,h,geometry,primary,secondary,record_stage.phase,record_stage.gain,record_stage.layout);
+    if (landscape) tide_draw(w,h,geometry,primary,secondary,clock,record_stage.gain,record_stage.layout);
     return 1;
 }

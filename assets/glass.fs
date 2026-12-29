@@ -29,7 +29,13 @@ vec3 atmosphere(vec2 uv) {
     // A broad secondary reflection keeps the material legible where no
     // artwork is present. It follows the same clock as the primary glow.
     vec2 lobe = p - vec2(-.37+.09*sin(t),.27+.13*cos(t));
-    vec3 pearl = vec3(.046,.029,.065)*exp(-17.*dot(lobe,lobe));
+    vec3 pearl = vec3(.067,.041,.105)*exp(-14.*dot(lobe,lobe));
+    // Broad pools of light give clear surfaces something to refract even
+    // without wallpaper. Keep the middle of the library dark for reading.
+    vec2 flare = p-vec2(.36,-.37);
+    pearl += vec3(.12,.026,.046)*exp(-12.*dot(flare,flare));
+    float sweep = p.y+.21*cos(4.2*p.x+t*.3)-.045;
+    pearl += vec3(.048,.014,.026)*exp(-28.*sweep*sweep);
     return fragColor.rgb + (vec3(.014,.014,.021)+pearl)*(1.-tint.a)
         + (dye - tint.a*.86)*light*(1.16+min(scene.w,.6)*.55);
 }
@@ -96,38 +102,47 @@ void main() {
     // Fade back to the undistorted image at the flat center of the lens.
     float band = min(radius,player ? 15. : pane || sheet ? 11. : 7.);
     float slope = clamp(1.-depth/max(1.,band),0.,1.);
-    float bend = 1.-sqrt(max(0.,1.-slope*slope));
-    vec2 sampleAt = pos - normal*(band*1.35*bend);
+    float bend = slope*slope*(2.-slope);
+    vec2 sampleAt = pos - normal*(band*1.12*bend);
     vec3 backdrop = frost(sampleAt,sheet ? 13. : player ? 12. : pane ? 7. : 4.);
     float luminance = dot(backdrop,vec3(.2126,.7152,.0722));
-    vec3 transmitted = mix(vec3(luminance),backdrop,1.22);
+    // Keep a warm backdrop from looking like a selected tab.
+    float saturation = pane && size.y <= 52. ? .62 : 1.22;
+    vec3 transmitted = mix(vec3(luminance),backdrop,saturation);
     // Keep lettering legible even as bright album covers pass behind it.
     transmitted = mix(transmitted/(1.+1.65*luminance),clamp(transmitted,0.,1.),light);
-    float opacity = sheet ? .74 : red ? .94 : player ? .43 : pane ? .34 : .53;
-    // Preserve the original material at midpoint. Keep a minimum backing
+    float opacity = sheet ? .73 : red ? .94 : player ? .39 : pane ? .26 : .42;
+    // Keep a minimum backing
     // under text even at the most transparent setting.
     float limit = sheet ? .40 : red ? .10 : player ? .72 : .82;
     float passThrough = primary.w<=1. ? primary.w*(1.-opacity)
         : mix(1.-opacity,limit,primary.w-1.);
     vec3 body = mix(base,transmitted,passThrough);
+    if (!red) body=mix(body,max(body,base*.79),light);
     if (tint.a<0. && !red) body += mix(primary.rgb,secondary.rgb,uv.x)*.036;
     vec2 diff = (pos-optics.zw)/vec2(152.,105.);
     float spot = exp(-dot(diff,diff));
-    float lift = player ? .060 : pane ? .038 : sheet ? .063 : red ? .0 : .063;
-    body += vec3(.97,.985,1.)*lift*(1.-light);
-    // A narrow directional reflection, brightest at two opposing corners.
-    float key = max(dot(normal,vec2(-.55,-.835)),0.);
-    float fill = max(dot(normal,vec2(.65,.76)),0.);
-    float rim = 1.-smoothstep(.20,1.03,depth);
-    float glint = .075 + .35*pow(key,4.) + .22*pow(fill,5.) + .14*spot;
-    // Broad, slanted skylight with a soft return at the bottom. Keep the
-    // brightest reflection confined to the curved inner edge.
-    float sky = clamp(1.-uv.y-.18*(uv.x-.5),0.,1.);
-    float edgeLight = exp(-depth*.40)*(.018+.042*key+.009*fill);
-    float coat = (pane ? .028 : .043)*sky*sky + (pane ? .02 : .038)*spot;
-    body += (1.-light)*(coat+edgeLight);
-    body += bend*(.018+.046*key);
-    body = mix(body,vec3(1.),rim*glint);
-    body -= light*(.095*rim+.02*bend);
+    float lift = player ? .066 : pane ? .033 : sheet ? .060 : red ? .0 : .058;
+    vec3 pearl = vec3(.95,.975,1.);
+    body += pearl*lift*(1.-light);
+
+    // Reflections change direction around the corners. The inside of the
+    // bevel darkens opposite the light before a thin ray returns at the lip.
+    float key = max(dot(normal,vec2(-.52,-.854)),0.);
+    float fill = max(dot(normal,vec2(.61,.792)),0.);
+    float rim = 1.-smoothstep(.15,1.08,depth);
+    float shoulder = 4.*bend*(1.-bend);
+    float cool = clamp(.5+.5*normal.x,0.,1.);
+    vec3 edge = mix(vec3(1.,.945,.94),vec3(.86,.95,1.),cool);
+    float reflection = key*key*(.26+.26*(1.-uv.x)) + fill*fill*(.14+.24*uv.x);
+    float glint = .064+reflection+.19*spot;
+    float sky = clamp(.94-uv.y-.36*(uv.x-.5),0.,1.);
+    float coat = (pane ? .021 : .041)*sky*sky + (pane ? .016 : .039)*spot;
+    body += pearl*(1.-light)*coat;
+    body += edge*shoulder*(.062*key*key+.039*fill*fill+.033*spot);
+    body *= 1.-shoulder*(.064+.076*(1.-key))*(1.-.78*light);
+    body += edge*bend*(.014+.052*key+.024*fill);
+    body = mix(body,edge,clamp(rim*glint,0.,.86));
+    body -= light*(.104*rim+.02*bend);
     finalColor = vec4(body,coverage*fragColor.a);
 }

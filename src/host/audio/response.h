@@ -38,7 +38,7 @@ static void follow_bands(VisualResponse *s,const float bands[8],float dt) {
 
 typedef struct {
     float detail[24], history[32][4], previous[4], beat, onset;
-    double elapsed;
+    double elapsed, distance;
 } SceneResponse;
 
 static float scene_follow(float value,float target,float attack,float release) {
@@ -58,6 +58,9 @@ static void follow_scene(SceneResponse *s,const float bands[24],float beat,float
     s->beat=scene_follow(s->beat,beat,attack,release);
     s->onset=scene_follow(s->onset,onset,attack,release);
     row[3]=s->beat;
+    // One world-space clock for the ridges and water. A beat nudges the
+    // camera without tying forward speed to the number of active bands.
+    s->distance+=dt*(.60+.09*s->beat);
 
     // Sample at 30 Hz, interpolating across frame boundaries. Keep rows
     // contiguous for a single uniform upload in newest-first order.

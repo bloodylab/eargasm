@@ -34,10 +34,10 @@ static bool tide_open(void) {
     return tide.grid.vaoId!=0;
 }
 
-static void tide_draw(int w,int h,float *geometry,float *primary,float *secondary,float phase,float gain,int layout) {
+static void tide_draw(int w,int h,float *geometry,float *primary,float *secondary,float travel,float gain,int layout) {
     const float s=geometry[2];
     float view[]={w,h,geometry[0]+s*.75f,geometry[1]+s*.5f};
-    float sea[]={s,phase,gain,(float)(scene.elapsed*30.)};
+    float sea[]={s,travel,gain,(float)(scene.elapsed*30.)};
     float lens[]={layout==4?.76f:1,layout==3?-.03f:.07f};
     Shader program=tide.material.shader;
     rlDrawRenderBatchActive();

@@ -62,7 +62,15 @@ static void scene_tests(void) {
     // A half-second of the same signal fills exactly fifteen rows.
     for (int fps=30;fps<=120;fps*=2) {
         eg_visual_frame(0,0);
-        for (int i=0;i<fps/2;i++) visual_update(&hit,1.f/fps);
+        SpectrumFrame silent={0};
+        for (int i=0;i<fps;i++) visual_update(&silent,1.f/fps);
+        assert(fabs(scene.distance-.60)<1e-6);
+        for (int i=0;i<fps/2;i++) {
+            double before=scene.distance;
+            visual_update(&hit,1.f/fps);
+            double speed=(scene.distance-before)*fps;
+            assert(speed>.60 && speed<=.690001);
+        }
         assert(scene.history[14][3]>0 && scene.history[15][3]==0);
         assert(fabsf(scene.history[0][3]-hit.beat)<.001f);
     }

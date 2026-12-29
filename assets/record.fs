@@ -75,7 +75,7 @@ vec3 sky(vec2 uv,vec2 q,vec3 base) {
         vec3 bottom=mix(art(vec2(.2,.8)),art(vec2(.8,.8)),u.x);
         return mix(base,mix(top,bottom,u.y),.46*environment.z);
     }
-    float d=length(q-vec2(.33*sin(resonance.y*.18),-.16));
+    float d=length(q-vec2(.33*sin(resonance.y*(resonance.x==4.?.2:.18)),-.16));
     return base+primary*(.065+.04*resonance.z)*exp(-d*d*2.)*environment.z;
 }
 
@@ -97,20 +97,23 @@ vec3 tide(vec2 q,vec3 base,float aa) {
     }
     if (y<-.11 || x>2.4) return c;
     float pos=sqrt(max(0.,y)*1.45);
-    float start=max(0.,floor(pos*32.)-3.);
+    // The preview and shader-only layout move their rows out from the
+    // horizon. The full scene projects a persistent world-space mesh.
+    float travel=fract(t*(30./6.28318530718));
+    float start=max(0.,floor(pos*32.-travel)-3.);
     float edge=smoothstep(.04,.65,x);
     float mid=.28*exp(-sq(x*4.));
-    float flow=.015*sin(8.*q.x+t*.63)+.01*cos(q.x*20.-t*.32);
+    float flow=.015*sin(8.*q.x+t*.6)+.01*cos(q.x*20.-t*.3);
     float fine=energyAt(x*.9);
     float peak=0.,shine=0.;
     for(int j=0;j<13;j++) {
-        float i=start+float(j);
+        float i=start+float(j)+travel;
         if(i>32.) break;
         float z=i/32.;
         // New samples enter at the horizon, matching the mesh in tide.vs.
         vec4 v=past(31.*z);
-        float shape=.5+.5*sin(7.*x+z*9.-t*.38);
-        float ridge=(.031+.052*v.x+.038*v.w)*shape+.023*v.y*cos(x*21.+9.*z+t*.42);
+        float shape=.5+.5*sin(7.*x+z*9.-t*1.3);
+        float ridge=(.031+.052*v.x+.038*v.w)*shape+.023*v.y*cos(x*21.+9.*z-t*1.3);
         ridge+=.018*(v.z+fine)*sin(56.*x+z*13.-t);
         float lift=(edge*ridge+flow)*(.22+.78*z);
         float distance=y-(.69*z*z-lift);

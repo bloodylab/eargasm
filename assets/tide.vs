@@ -3,7 +3,7 @@
 // follow the view frustum, so detail stays evenly distributed on screen.
 in vec3 vertexPosition;
 uniform vec4 view;   // screen dimensions, center of the stage in pixels
-uniform vec4 sea;    // projection scale, time, response gain, subframe
+uniform vec4 sea;    // projection scale, travel, response gain, subframe
 uniform vec4 history[32];
 uniform vec4 detail[6];
 uniform vec2 lens;
@@ -25,22 +25,27 @@ void main() {
     float sx=(vertexPosition.x+.5)*view.x;
     float u=(sx-view.z)/sea.x;
     float x=u*z*lens.x;
-    float t=sea.y;
+    // A ridge at fixed world depth approaches the eye as travel increases.
+    // The projected grid stays fixed, so no vertices pop in at the near plane.
+    float depth=z+sea.y;
     float h=clamp(31.*row-sea.w,0.,31.);
     vec4 sound=mix(swellAt(int(h)),swellAt(min(31,int(h)+1)),fract(h))*sea.z;
     float bin=clamp(abs(u)*16.,0.,23.);
     int a=int(bin),b=min(23,a+1);
     float band=mix(detail[a/4][a%4],detail[b/4][b%4],fract(bin))*sea.z;
-    float phase=z*.97+t*.37;
-    float river=abs(x+.13*sin(phase*.62)+.04*cos(phase*1.2));
-    float bank=smoothstep(.30,1.70,river);
-    float broad=.5+.5*sin(2.5*x+.8*sin(phase*1.6)+phase);
-    float ridge=.5+.5*sin(4.6*x-2.8*phase+.86*sin(3.*x+phase));
-    float fold=.5+.5*cos(9.*x+phase*5.);
-    float swell=.11+.22*broad+.19*ridge+.055*fold;
-    swell+=.25*sound.x+.13*sound.w+.11*sound.y*ridge+.09*band*fold;
-    float water=.003*sin(11.*z+t*.89+x*4.)+.002*sin(x*17.-z*8.-t*.71);
-    float height=mix(water,swell,bank)*smoothstep(.0,.13,row)*(1.-smoothstep(.84,1.,row));
+    float river=abs(x+.115*sin(.9*depth)+.045*cos(1.7*depth));
+    float bank=smoothstep(.23,1.43,river);
+    float broad=.5+.5*sin(2.5*x+.8*sin(1.6*depth)+depth);
+    float ridge=.5+.5*sin(4.6*x-2.8*depth+.86*sin(3.*x+depth));
+    float fold=.5+.5*cos(9.*x+5.*depth);
+    float swell=.065+.24*broad+.245*ridge+.055*fold;
+    // Sound accents the profile without moving landmarks in reverse.
+    swell+=.085*sound.x+.055*sound.w+.075*sound.y*ridge+.06*band*fold;
+    float water=.003*sin(11.*depth+x*4.)+.002*sin(x*17.-depth*8.);
+    // Higher outer ridges frame the horizon. Keep the central channel
+    // low so the near field expands to the sides as well as downwards.
+    swell+=.25*smoothstep(.72,2.4,river)*(.3+.7*broad);
+    float height=mix(water,swell,bank)*smoothstep(.025,.20,row)*(1.-smoothstep(.86,1.,row));
     float v=(.72-height)*inv+lens.y;
     float sy=view.w+v*sea.x;
     world=vec3(x,height,z);
