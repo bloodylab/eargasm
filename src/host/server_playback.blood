@@ -70,10 +70,11 @@ priv fn choose_server(mut p: Player, i: u64, intent: AfterSave) needs { Desk, st
     if catalog_song(t) {
         if intent == .Library || !remote_view(p) { return }
         if p.local_hits.contains(i) {
-            let id = playable_match(p,i) ?? return
-            if intent == .Play { p.server_ticket += 1 }
-            apply_library_action(mut p,id,intent)
-            return
+            if playable_match(p,i) is .Some(id) {
+                if intent == .Play { p.server_ticket += 1 }
+                apply_library_action(mut p,id,intent)
+                return
+            }
         }
         if !can_resolve(p,i) { return }
         for job in p.pending {

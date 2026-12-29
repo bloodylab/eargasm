@@ -55,11 +55,7 @@ priv fn enclosure_transfer(first: str, temp: str, fixture: bool) -> bool needs {
             if fixture { "=http" } else { "=https" },"--connect-timeout","5","--max-time","60",
             "--max-filesize","104857600","--output",temp.clone(),"--write-out","%{http_code}:%{redirect_url}",
             "--variable","%EARGASM_MEDIA_URL","--expand-url","{{EARGASM_MEDIA_URL}}"])
-        let env: Vec<str> = ["EARGASM_MEDIA_URL=$url"]
-        for key in ["PATH","SystemRoot","HTTPS_PROXY","https_proxy","ALL_PROXY","all_proxy","NO_PROXY","no_proxy","SSL_CERT_FILE","CURL_CA_BUNDLE"] {
-            if std.sys.Env.var(key) is .Some(v) { env.push("$key=$v") }
-        }
-        cmd.env = .Some(move env)
+        cmd.env = .Some(transfer_env(url))
         cmd.timeout_ns = 62000000000
         cmd.stdout = .Capture
         let status = service_reply(routed(move cmd,url)) ?? return false

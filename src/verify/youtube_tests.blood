@@ -1,0 +1,148 @@
+namespace eargasm
+
+test "only eleven character video identifiers can be played" {
+    assert video_id("dQw4w9WgXcQ")
+    assert video_id("9bZkp7q19f0")
+    assert video_id("___________")
+    assert !video_id("")
+    assert !video_id("dQw4w9WgXc")
+    assert !video_id("dQw4w9WgXcQQ")
+    assert !video_id("never-a-server-id")
+    assert !video_id("MPREb_4P4Z2X8r0W")
+}
+
+test "the best audio offer wins and video offers are ignored" {
+    let data = "{\"playabilityStatus\":{\"status\":\"OK\"},\"streamingData\":{\"adaptiveFormats\":[{\"itag\":137,\"mimeType\":\"video/mp4\",\"bitrate\":4000000,\"url\":\"https://v\"},{\"itag\":249,\"mimeType\":\"audio/webm\",\"bitrate\":49496,\"url\":\"https://low\"},{\"itag\":140,\"mimeType\":\"audio/mp4\",\"bitrate\":130677,\"url\":\"https://mp4\"},{\"itag\":251,\"mimeType\":\"audio/webm\",\"bitrate\":136544,\"url\":\"https://high\"}]}}"
+    let format = (yt_audio(data,YT_AGENT) ?? .None) ?? {
+        assert false
+        return
+    }
+    assert format.url == "https://high" && format.ext == "webm" && format.agent == YT_AGENT
+}
+
+test "an offer without a plain address is skipped" {
+    let data = "{\"playabilityStatus\":{\"status\":\"OK\"},\"streamingData\":{\"adaptiveFormats\":[{\"itag\":251,\"mimeType\":\"audio/webm\",\"bitrate\":136544,\"signatureCipher\":\"s=abc\"},{\"itag\":140,\"mimeType\":\"audio/mp4\",\"bitrate\":130677,\"url\":\"https://mp4\"}]}}"
+    let format = (yt_audio(data,YT_AGENT) ?? .None) ?? {
+        assert false
+        return
+    }
+    assert format.url == "https://mp4" && format.ext == "m4a"
+}
+
+test "a refusal carries no sound" {
+    let refused = "{\"playabilityStatus\":{\"status\":\"UNPLAYABLE\",\"reason\":\"No\"}}"
+    assert (yt_audio(refused,YT_AGENT) ?? .None).is_none()
+    let signed = "{\"playabilityStatus\":{\"status\":\"LOGIN_REQUIRED\"},\"streamingData\":{\"adaptiveFormats\":[]}}"
+    assert (yt_audio(signed,YT_AGENT) ?? .None).is_none()
+}
+
+test "the answer supplies a duration in seconds" {
+    assert yt_seconds("{\"videoDetails\":{\"lengthSeconds\":\"213\"}}") == 213
+    assert yt_seconds("{\"playabilityStatus\":{\"status\":\"OK\"}}") == 0
+    assert yt_seconds("{\"videoDetails\":{\"lengthSeconds\":\"unknown\"}}") == 0
+}
+
+priv layer YtHome: std.sys.Env {
+    fn var(name: str) -> Option<str> {
+        if name == "EARGASM_HOME" { .Some("/fixture/home") } else { .None }
+    }
+    fn var_bytes(_name: str) -> Option<std.bytes.Bytes> { .None }
+    fn vars_bytes() -> Vec<std.sys.EnvEntryBytes> { [] }
+    fn arg(_i: u64) -> Option<str> { .None }
+    fn arg_bytes(_i: u64) -> Option<std.bytes.Bytes> { .None }
+    fn hostname() -> str fails { std.sys.IoError } { "localhost" }
+}
+
+test "the refusal word moves the request to the other client" {
+    assert yt_status("{\"playabilityStatus\":{\"status\":\"UNPLAYABLE\"}}") == "UNPLAYABLE"
+    assert yt_status("{\"playabilityStatus\":{\"status\":\"OK\"}}") == "OK"
+    assert yt_status("{\"videoDetails\":{}}") == ""
+    // The VR client is asked first; the phone client only covers its refusals.
+    assert yt_client(false).starts_with("{\"clientName\":\"ANDROID_VR\"")
+    assert yt_client(true).starts_with("{\"clientName\":\"IOS\"")
+    assert yt_client(false) != yt_client(true)
+}
+
+test "a finished download plays without the network" {
+    provide { std.sys.MemFs, YtHome } {
+        let path = yt_cache("dQw4w9WgXcQ","webm") ?? ""
+        assert yt_cached("dQw4w9WgXcQ").is_none()
+        // A stub short of a second of audio is not a song.
+        let stub: Vec<u8> = []
+        for _ in 0..1023 { stub.push(0) }
+        std.sys.Fs.write(path,stub)?
+        assert yt_cached("dQw4w9WgXcQ").is_none()
+        let sound: Vec<u8> = []
+        for _ in 0..1024 { sound.push(0) }
+        std.sys.Fs.write(path,sound)?
+        assert (yt_cached("dQw4w9WgXcQ") ?? "").ends_with(".webm")
+    }
+}
+
+test "a partial transfer is not mistaken for a download" {
+    provide { std.sys.MemFs, YtHome } {
+        let path = yt_cache("dQw4w9WgXcQ","webm") ?? ""
+        let stub: Vec<u8> = []
+        for _ in 0..4096 { stub.push(0) }
+        std.sys.Fs.write("$path.123.part",stub)?
+        assert yt_cached("dQw4w9WgXcQ").is_none()
+    }
+}
+
+test "a killed run leaves no partial behind" {
+    provide { std.sys.MemFs, YtHome } {
+        let path = yt_cache("dQw4w9WgXcQ","webm") ?? ""
+        let stub: Vec<u8> = []
+        for _ in 0..4096 { stub.push(0) }
+        let stale = "$path.123.part"
+        let mine = "$path.456.part"
+        std.sys.Fs.write(stale,stub)?
+        std.sys.Fs.write(mine,stub)?
+        // Another song in the same folder and the finished name stay.
+        std.sys.Fs.write("${path[0..path.len() - 5].clone()}m4a.7.part",stub)?
+        std.sys.Fs.write(path,stub)?
+        yt_sweep(path,mine)
+        assert !(std.sys.Fs.exists(stale) ?? false)
+        assert std.sys.Fs.exists(mine) ?? false
+        assert std.sys.Fs.exists("${path[0..path.len() - 5].clone()}m4a.7.part") ?? false
+        assert std.sys.Fs.exists(path) ?? false
+    }
+}
+
+test "a downloaded song is kept under its identifier" {
+    provide { std.sys.MemFs, YtHome } {
+        let path = yt_cache("dQw4w9WgXcQ","webm") ?? ""
+        assert path.ends_with("/offline/yt-dQw4w9WgXcQ.webm")
+        assert (yt_cache("dQw4w9WgXcQ","m4a") ?? "").ends_with(".m4a")
+        assert yt_cache("browse","webm").is_none()
+        assert yt_cache("dQw4w9WgXcQ","mp3").is_none()
+    }
+}
+
+/// The extraction itself needs the site, so it only runs when asked for.
+@tag("loopback")
+test "the site is asked, the transfer is ranged and the replay is local" {
+    provide { std.sys.Host } {
+        if std.sys.Env.var("EARGASM_YOUTUBE") != .Some("1") { return }
+        let row = Remote { server:.Catalog, id:"dQw4w9WgXcQ", title:"Never Gonna Give You Up",
+            artist:"Rick Astley", album:"Whenever You Need Somebody", origin:"" }
+        let song = play_youtube(row) ?? {
+            assert false
+            return
+        }
+        assert song.duration > 100 && media_complete(song.path) && media_complete(song.decoded)
+        // The cache answers a replay without the network and keeps its length.
+        let again = play_youtube(row) ?? {
+            assert false
+            return
+        }
+        assert again.path == song.path && again.duration > 100
+        // An identifier the site does not have ends the walk instead of
+        // stalling the worker, even with both clients asked.
+        let missing = Remote { server:.Catalog, id:"aaaaaaaaaaa", title:"Nothing", artist:"Nobody",
+            album:"", origin:"" }
+        let started = std.sys.Clock.wall().ns
+        assert play_youtube(missing).is_none()
+        assert (std.sys.Clock.wall().ns - started) / 1000000000 < 30
+    }
+}

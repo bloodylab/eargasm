@@ -11,14 +11,33 @@ priv fn media_tool(name: str) -> str needs { std.sys.Fs } {
     name.clone()
 }
 
-/// Cache locally decoded media outside the source folder. Publish only
-/// complete conversions. FFmpeg never needs network access for these files.
+/// A published file is never retried on its name alone, so a stub must not
+/// count as one. The floor only guards a stub: the content type of a finished
+/// download already rules error pages out, and a second of audio can be small.
+priv fn media_complete(path: str) -> bool needs { std.sys.Fs } {
+    let info = std.sys.Fs.stat(path) ?? return false
+    info.kind == .File && info.len >= 1024
+}
+
+/// One name per source state. Size, modification time and the file identity
+/// ride along, so an edited or replaced file lands on a new name and is decoded
+/// again.
+priv fn decode_name(stamp: str) -> str {
+    std.enc.hex_32(std.hash.blake3(stamp))
+}
+
+/// Cache locally decoded media outside the source folder. A finished decode is
+/// reused, which keeps a replay from encoding the same audio twice. Publish
+/// only complete conversions; FFmpeg never needs network access for these files.
 priv fn convert(path: str, picture: bool) -> Option<str> needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
     let base = std.path.join(std.path.parent(state_path()) ?? return .None,"decoded")
     std.sys.Fs.make_dir_all(base) ?? return .None
-    let name = std.enc.hex_32(std.hash.blake3(path))
+    let info = std.sys.Fs.stat(path) ?? return .None
+    let name = decode_name("${path}:${info.len}:${info.modified.ns}:${info.dev}:${info.inode}")
     let ext = if picture { "jpg" } else { "flac" }
     let output = std.path.join(base,"$name.$ext")
+    // A published but stunted file is decoded again rather than served.
+    if media_complete(output) { return .Some(output) }
     let tmp = "$output.${std.sys.Process.pid()}.$ext"
     let args: Vec<str> = [media_tool("ffmpeg"),"-nostdin","-v","error","-y","-protocol_whitelist","file","-i",path.clone()]
     if picture {
@@ -28,11 +47,19 @@ priv fn convert(path: str, picture: bool) -> Option<str> needs { std.sys.Process
     }
     args.push(tmp.clone())
     let cmd = std.sys.argv_command(args)
-    cmd.timeout_ns = 120000000000
-    let _ = std.sys.Process.run(cmd) ?? {
+    cmd.timeout_ns = 60000000000
+    let done = std.sys.Process.run(cmd) ?? {
         std.sys.Fs.remove(tmp) ?? return .None
         return .None
     }
-    std.sys.Fs.rename(tmp,output) ?? return .None
+    // A cached name is never retried, so a cut decode must not be published.
+    if done.timed_out || done.status != (std.sys.Exit.Code { code: 0 }) || !media_complete(tmp) {
+        std.sys.Fs.remove(tmp) ?? return .None
+        return .None
+    }
+    std.sys.Fs.rename(tmp,output) ?? {
+        std.sys.Fs.remove(tmp) ?? return .None
+        return .None
+    }
     .Some(output)
 }

@@ -36,6 +36,8 @@ priv fn tag(mut t: Track, json: str) {
     t.year = tags.str_or("date","") ?? ""
 }
 
+/// Tags, embedded art and a decoded copy. A track that needs a decode and gets
+/// none is not playable, so the caller drops it instead of storing it.
 priv fn inspect(mut t: Track) needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
     let cmd = std.sys.argv_command([media_tool("ffprobe"),"-v","error","-protocol_whitelist","file","-show_entries","format=duration:format_tags=artist,title,album,date,genre,rating,replaygain_track_gain:stream_disposition=attached_pic","-of","json","-i",t.path.clone()])
     cmd.timeout_ns = 4000000000
@@ -45,7 +47,12 @@ priv fn inspect(mut t: Track) needs { std.sys.Process, std.sys.Fs, std.sys.Env }
     if t.art.is_empty() && out.stdout.replace(" ","").contains("\"attached_pic\":1") {
         t.art = convert(t.path,true) ?? ""
     }
-    if needs_decode(t.path) { t.decoded = convert(t.path,false) ?? "" }
+    if needs_decode(t.path) && t.decoded.is_empty() {
+        // A track that already carries a decoded copy, such as a played catalog
+        // song, keeps it; the cache would answer the same path anyway.
+        let decoded = convert(t.path,false) ?? return
+        if !decoded.is_empty() { t.decoded = move decoded }
+    }
 }
 
 priv enum Import {
@@ -223,7 +230,7 @@ priv fn drain(mut p: Player, requests: std.sync.Channel<Job>, lookups: std.sync.
                     saved_track(mut p,move track,intent,ticket)
                     changed = true
                 } else if key.starts_with("catalog:") {
-                    if ticket == save_ticket(p,intent) { notify(mut p,"No unique copy available. Try searching your servers.") }
+                    if ticket == save_ticket(p,intent) { notify(mut p,"Couldn’t play this song. Check your connection, or search your servers.") }
                 } else if key.starts_with("episode:") {
                     notify(mut p,"Couldn’t save the episode. Check your connection and FFmpeg.")
                 } else { notify(mut p,"Couldn’t save this track. Check your server connection.") }

@@ -6,10 +6,22 @@ priv fn catalog_song(row: Remote) -> bool {
     row.server == .Catalog || row.server == .Chart
 }
 
+// Playback needs a title and an artist. Song keys keep the queue from
+// resolving one row twice, so a row without either is left to its page.
+// An excluded local copy does not block the row: the site or a library still
+// answers it, and the site needs no library at all.
 priv fn can_resolve(p: Player, i: u64) -> bool {
-    if !p.connected || !remote_view(p) || i >= p.remote.len() || p.local_hits.contains(i) { return false }
+    if !remote_view(p) || i >= p.remote.len() { return false }
+    if p.local_hits.contains(i) && playable_match(p,i).is_some() { return false }
     let row = p.remote[i]
-    catalog_song(row) && row.title.len() <= 512 && song_key(row.artist,row.title).is_some()
+    if !catalog_song(row) || row.title.len() > 512 || song_key(row.artist,row.title).is_none() { return false }
+    site_song(row) || p.connected
+}
+
+// A song result is a video ID and plays from the site. A chart row is an Apple
+// ID, so the site cannot answer it and it goes straight to the libraries.
+priv fn site_song(row: Remote) -> bool {
+    row.server == .Catalog && video_id(row.id)
 }
 
 // Require one unambiguous result across the connected libraries. A full
@@ -26,14 +38,22 @@ priv fn unique_server_match(wanted: str, move rows: Vec<Remote>) -> Option<Remot
     candidate
 }
 
-priv fn resolve_catalog_song(row: Remote) -> Option<Track> needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+priv fn resolve_catalog_song(row: Remote) -> Option<Track> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     if !catalog_song(row) || row.title.len() > 512 { return .None }
+    // The catalog holds the song itself; a library copy is only the fallback
+    // for when the site refuses it.
+    if site_song(row) {
+        if play_youtube(row) is .Some(song) { return .Some(move song) }
+    }
     let key = song_key(row.artist,row.title) ?? return .None
     let rows: Vec<Remote> = []
     for server in [Server.Jellyfin,Server.Subsonic] {
         if server_base(server).is_none() { continue }
-        let batch = search_offset(server,row.title,0) ?? return .None
-        if batch.len() >= 25 { return .None }
+        // One unreachable library must not hide the other, so a failed search
+        // only drops that server from the match.
+        let batch = search_offset(server,row.title,0) ?? continue
+        // A full page may hide another version, so server search decides.
+        if batch.len() >= 25 { continue }
         for item in move batch { rows.push(move item) }
     }
     let match_row = unique_server_match(key,move rows) ?? return .None

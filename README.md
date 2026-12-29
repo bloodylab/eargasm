@@ -64,7 +64,7 @@ Compare the archive digest with `SHA256SUMS` from the same release or the **chec
 
 The renderer requires OpenGL 3.3. On Linux, use a recent glibc distribution with X11 or XWayland. Zenity enables the folder chooser. Dragging files works without it.
 
-Install FFmpeg and ffprobe for metadata, embedded covers, additional codecs and audio analysis. Local video needs libmpv 2. Connected services use curl 8.3 or later.
+Install FFmpeg and ffprobe for metadata, embedded covers, additional codecs, audio analysis and catalog playback. Local video needs libmpv 2. Connected services use curl 8.3 or later.
 
 </details>
 

@@ -24,7 +24,9 @@ for _ in {1..100}; do
     sleep 0.05
 done
 test -f "$EARGASM_HOME/ready"
-blood test --tag loopback --timeout 12
+# The live site test returns at once unless EARGASM_YOUTUBE=1. A real transfer
+# and its decode need far more than the default cap, so it gets its own.
+blood test --tag loopback --timeout 12 --timeout "the site is asked, the transfer is ranged and the replay is local=180"
 grep -q 'X-Emby-Token: fixture' "$EARGASM_HOME/jelly.requests"
 grep -q 'apiKey=fixture' "$EARGASM_HOME/sub.requests"
 grep -q 'apptoken: fixture' "$EARGASM_HOME/cider.requests"

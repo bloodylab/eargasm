@@ -93,6 +93,16 @@ priv fn routed(move cmd: std.sys.Command, base: str) -> std.sys.Command needs { 
     move cmd
 }
 
+/// The child environment for a media transfer: the signed address plus only
+/// what curl needs to reach it. Server keys and tokens stay out of it.
+priv fn transfer_env(url: str) -> Vec<str> needs { std.sys.Env } {
+    let env: Vec<str> = ["EARGASM_MEDIA_URL=$url"]
+    for key in ["PATH","SystemRoot","HTTPS_PROXY","https_proxy","ALL_PROXY","all_proxy","NO_PROXY","no_proxy","SSL_CERT_FILE","CURL_CA_BUNDLE"] {
+        if std.sys.Env.var(key) is .Some(v) { env.push("$key=$v") }
+    }
+    env
+}
+
 /// A started process can still time out, exit nonzero, or leave partial JSON.
 /// Do not translate transport errors into empty lists or successful commands.
 priv fn service_reply(move cmd: std.sys.Command) -> Option<str> needs { std.sys.Process } {

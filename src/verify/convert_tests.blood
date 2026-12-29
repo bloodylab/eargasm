@@ -1,0 +1,32 @@
+namespace eargasm
+
+// The decode cache is named by the source state, so an edited or replaced file
+// decodes again while an untouched one is a hit. Both halves matter: the first
+// keeps sound from going stale, the second keeps a replay from encoding twice.
+test "a decoded copy is named by its source state" {
+    let one = decode_name("/music/one.flac:1024:500:7:11")
+    assert one == decode_name("/music/one.flac:1024:500:7:11")
+    assert one.len() == 64
+    assert one != decode_name("/music/one.flac:1024:501:7:11")
+    assert one != decode_name("/music/one.flac:1025:500:7:11")
+    assert one != decode_name("/music/two.flac:1024:500:7:11")
+    // A same-size replacement on another device or inode is a new state.
+    assert one != decode_name("/music/one.flac:1024:500:8:11")
+    assert one != decode_name("/music/one.flac:1024:500:7:12")
+}
+
+// The name alone is never retried, so a published stub must not count as done.
+test "a stunted copy is not served from the cache" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/decoded")?
+        let stub: Vec<u8> = []
+        for _ in 0..1023 { stub.push(0) }
+        std.sys.Fs.write("/decoded/one.flac",stub)?
+        assert !media_complete("/decoded/one.flac")
+        let sound: Vec<u8> = []
+        for _ in 0..1024 { sound.push(0) }
+        std.sys.Fs.write("/decoded/one.flac",sound)?
+        assert media_complete("/decoded/one.flac")
+        assert !media_complete("/decoded/missing.flac")
+    }
+}

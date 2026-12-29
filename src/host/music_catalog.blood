@@ -1,6 +1,7 @@
 namespace eargasm
 
-/// Public metadata only. The official client handles external playback.
+/// Public metadata. Every song row carries the video ID that the player
+/// endpoint turns into audio.
 priv fn music_rows(provider: Server, data: str) -> Vec<Remote> fails { std.json.Bad } {
     let tabs = std.json.Cursor.new(data).field("contents")?.field("tabbedSearchResultsRenderer")?.field("tabs")?
     let .Some(tab) = tabs.next_elem()? else { return [] }

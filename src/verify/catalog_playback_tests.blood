@@ -17,21 +17,50 @@ test "catalog queue uses a local copy first and never queues an excluded song" {
         let p = Player { page:.Search,connected:true,lib:initial() }
         lookup(mut p,.Catalog,"Title",0)
         receive_lookup(mut p,p.lookup.ticket,.Some([
-            Remote { server:.Catalog,id:"local-song",title:"Vermilion",artist:"Eargasm Originals",album:"" },
-            Remote { server:.Catalog,id:"remote-song",title:"Title",artist:"Band",album:"" }]))
+            Remote { server:.Catalog,id:"dQw4w9WgXcQ",title:"Vermilion",artist:"Eargasm Originals",album:"" },
+            Remote { server:.Catalog,id:"9bZkp7q19f0",title:"Title",artist:"Band",album:"" }]))
         p.pending.clear()
         assert !can_resolve(p,0) && can_resolve(p,1)
         dispatch(mut p,.ServerTrack(0,false))
         assert p.lib.queue == [0,1,2,0] && p.pending.is_empty()
+        // An excluded local copy does not block the row: the site answers it.
         p.lib.songs[0].blocked = true
+        assert playable_match(p,0).is_none() && can_resolve(p,0)
         dispatch(mut p,.ServerTrack(0,false))
-        assert p.lib.queue == [0,1,2,0] && p.pending.is_empty()
+        assert p.lib.queue == [0,1,2,0] && p.pending.len() == 1
+        p.pending.clear()
         dispatch(mut p,.ServerTrack(1,true))
         let ticket = p.server_ticket
         dispatch(mut p,.ServerTrack(1,true))
         assert p.pending.len() == 1 && p.server_ticket == ticket
         dispatch(mut p,.Clear)
         assert p.server_ticket != ticket
+        // The site itself is enough. A library is only the fallback, so a
+        // press with nothing configured still books a play.
+        p.connected = false
+        assert can_resolve(p,1)
+        p.pending.clear()
+        dispatch(mut p,.ServerTrack(1,true))
+        assert p.pending.len() == 1
+        let .Keep(row,_,sent) = p.pending[0] else {
+            assert false
+            return
+        }
+        assert row.id == "9bZkp7q19f0" && sent == p.server_ticket
+        // A chart row is an Apple ID, so the site is skipped but a library
+        // still answers it. Without one the row keeps its open behavior.
+        p.remote[1].id = "1234567890"
+        p.remote[1].server = .Chart
+        assert !site_song(p.remote[1]) && !can_resolve(p,1)
+        p.connected = true
+        assert can_resolve(p,1)
+        p.pending.clear()
+        dispatch(mut p,.ServerTrack(1,true))
+        assert p.pending.len() == 1
+        // A song result without a video ID has no site answer either, so only a
+        // library can play it.
+        p.remote[1].server = .Catalog
+        assert !site_song(p.remote[1])
         p.connected = false
         assert !can_resolve(p,1)
     }
@@ -43,7 +72,9 @@ test "catalog playback resolves only from authenticated loopback libraries" {
         if std.sys.Env.var("EARGASM_FIXTURE") != .Some("1") { return }
         if server_base(.Jellyfin) != .Some("http://127.0.0.1:19882") ||
             server_base(.Subsonic) != .Some("http://127.0.0.1:19883") { return }
-        let query = Remote { server:.Catalog,id:"never-a-server-id",title:"Catalog demo",artist:"Band",album:"" }
+        // A chart row never asks the site, so this stays offline: only the
+        // authenticated libraries can answer it.
+        let query = Remote { server:.Chart,id:"1234567890",title:"Catalog demo",artist:"Band",album:"" }
         let .Some(result) = resolve_catalog_song(query) else { assert false
             return }
         assert result.server_origin == server_origin(.Jellyfin,"http://127.0.0.1:19882","catalog")
