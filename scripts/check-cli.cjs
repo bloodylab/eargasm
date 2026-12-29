@@ -13,9 +13,13 @@ const env = { ...process.env, EARGASM_HOME: profile }
 for (const name of Object.keys(env)) {
   if (name.startsWith('EARGASM_') && name !== 'EARGASM_HOME') delete env[name]
 }
-function invoke(args, expected = 0) {
-  const result = spawnSync(program, args, {env, encoding:'utf8', timeout:7000})
+function execute(args, timeout = 7000) {
+  const result = spawnSync(program, args, {env, encoding:'utf8', timeout})
   assert.ifError(result.error)
+  return result
+}
+function invoke(args, expected = 0) {
+  const result = execute(args)
   assert.equal(result.status, expected, JSON.stringify({args,stderr:result.stderr}))
   if (expected) assert.ok(result.stderr.trim(), args.join(' '))
   return result.stdout
@@ -74,15 +78,33 @@ function offline() {
   console.log('CLI verified',commands.length,'commands, offline queries and errors')
 }
 
+// The window takes its lock before it opens the renderer and starts serving
+// requests. Only the read-only startup probe may retry a missing reply.
+async function waitForWindow(app) {
+  const deadline = performance.now() + 10000
+  for (;;) {
+    assert.equal(app.exitCode,null,'Eargasm exited during startup')
+    assert.equal(app.signalCode,null,'Eargasm was stopped during startup')
+    const remaining = Math.ceil(deadline - performance.now())
+    assert.ok(remaining > 0,'Eargasm did not answer status within 10 seconds')
+    const result = execute(['status'],Math.min(7000,remaining))
+    if (result.status === 0) {
+      const state = JSON.parse(result.stdout)
+      if (state.status !== 'closed') return state
+    } else {
+      assert.equal(result.status,3,result.stderr)
+      assert.match(result.stderr,/^No reply from Eargasm\./)
+    }
+    await delay(100)
+  }
+}
+
 async function live() {
   const app = spawn(program, ['volume','0'],{env,stdio:['ignore','ignore','inherit']})
   const done = once(app,'exit')
   try {
-    for (let i=0;i<100 && json('status').status==='closed';i++) {
-      assert.equal(app.exitCode,null)
-      await delay(100)
-    }
-    assert.equal(json('status').volume,0)
+    const ready = await waitForWindow(app)
+    assert.equal(ready.volume,0)
     assert.equal(json('devices').devices[0].id,1)
     assert.equal(json('output','1').volume,0)
     assert.equal(json('queue-list').total,3)
