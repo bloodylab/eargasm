@@ -202,7 +202,7 @@ Set `EARGASM_SERVER_SCROBBLE=1` to report qualifying plays to the original Jelly
 
 ## Software updates
 
-In packaged 0.1.2 builds, choose **Check for Updates** from the app menu or open **Settings → Desktop → Software updates**. Automatic checks run daily on a normal launch. Disable them on that panel to use manual checks only. Automatic checks skip custom profiles and command-line launches. A check contacts GitHub for a signed manifest and signature. Until a release has published these files the check reports a failure.
+In packaged builds from 0.1.2 onward, choose **Check for Updates** from the app menu or open **Settings → Desktop → Software updates**. Automatic checks run daily on a normal launch. Disable them on that panel to use manual checks only. Automatic checks skip custom profiles and command-line launches. A check contacts GitHub for the latest update manifest and verifies its signature. If you have 0.1.1 or earlier, quit Eargasm and install the new version manually.
 
 **Install & Restart** downloads the archive for your platform and verifies its size, digest and signed version. Leave the app open during preparation. The helper replaces a writable installation after exit and starts the new version. Run the installed app outside the Mac disk image and retain the original folder name for a portable installation. If installation fails, keep your profile and replace the app using the appropriate package.
 

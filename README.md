@@ -26,26 +26,22 @@ Drop a folder onto the window, pick a track and press <kbd>F11</kbd>. Eargasm tu
 <a id="install"></a>
 ## 📦 Install
 
-[Download the latest release](https://github.com/bloodylab/eargasm/releases/latest) or see [what’s coming in 0.1.2](docs/releases/v0.1.2.md). For a development build, sign in to GitHub, open a successful [Native checks run](https://github.com/bloodylab/eargasm/actions/workflows/check.yml?query=branch%3Amain+is%3Asuccess) and download the `eargasm-*` artifact for your platform.
+[Download the latest release](https://github.com/bloodylab/eargasm/releases/latest) or see [what’s new in 0.1.2](docs/releases/v0.1.2.md). For a development build, sign in to GitHub, open a successful [Native checks run](https://github.com/bloodylab/eargasm/actions/workflows/check.yml?query=branch%3Amain+is%3Asuccess) and download the `eargasm-*` artifact for your platform.
 
 | Platform | Archive | Start listening |
 | --- | --- | --- |
 | 🍎 macOS 15+ · Apple Silicon | [**Mac DMG**](https://github.com/bloodylab/eargasm/releases/latest/download/Eargasm-macos-arm64.dmg) · [ZIP](https://github.com/bloodylab/eargasm/releases/latest/download/Eargasm-macos-arm64.zip) | Open the DMG, drag **Eargasm** to **Applications**, eject the disk and launch the installed copy. |
-| 🪟 Windows · x64 | [Portable ZIP](https://github.com/bloodylab/eargasm/releases/latest/download/Eargasm-windows-x86_64.zip) | Extract the entire folder and open **Eargasm.exe**. |
+| 🪟 Windows · x64 | [**Windows Setup**](https://github.com/bloodylab/eargasm/releases/latest/download/Eargasm-windows-x86_64-setup.exe) · [Portable ZIP](https://github.com/bloodylab/eargasm/releases/latest/download/Eargasm-windows-x86_64.zip) | Run Setup for your account, or extract the whole ZIP and open **Eargasm.exe**. |
 | 🐧 Linux · x86-64 | [`Eargasm-linux-x86_64.tar.gz`](https://github.com/bloodylab/eargasm/releases/latest/download/Eargasm-linux-x86_64.tar.gz) | Extract and run `./eargasm` in the folder, or run `./install` for a per-user desktop entry. |
 | 🐧 Linux · ARM64 | [`Eargasm-linux-arm64.tar.gz`](https://github.com/bloodylab/eargasm/releases/latest/download/Eargasm-linux-arm64.tar.gz) | Use the same steps on an AArch64 system. |
 
-### In development · 0.1.2
-
-The Windows installer and signed updates are in the development build. The current public release predates these features. Windows Setup installs for your account, creates a Start menu shortcut and offers a desktop shortcut.
-
-**Install from the terminal** on Linux or an Apple Silicon Mac with curl and a POSIX shell. This command works with the current public archives and the script in this checkout.
+**Install from the terminal** on Linux or an Apple Silicon Mac. Download [install.sh](https://github.com/bloodylab/eargasm/releases/latest/download/install.sh), inspect it, and run it from your download folder.
 
 ```sh
 sh ./install.sh
 ```
 
-[Inspect the script](install.sh) before running it. It checks the archive against the published SHA-256 checksum and installs for your account without sudo.
+The [installer](install.sh) uses curl to download the latest archive, checks the published SHA-256 checksum and installs for your account without sudo.
 
 **Updates** · Open **Settings → Desktop → Software updates**. Packaged builds check daily. Choose **Install & Restart** when you’re ready. You can turn off automatic checks and check manually at any time. The updater verifies a signed release manifest and the archive digest before installation.
 
@@ -91,7 +87,9 @@ The three included tracks let you try the player immediately. Manage them under 
 
 ## 🌍 Beyond your folders
 
-Search YouTube Music or open a playlist in **Discover**. Choose **Play** to stream a song or **Queue** to add it for later. Streams need a connection each time you play them. **Play local** uses a matching file on your computer.
+Search YouTube Music or open a playlist in **Discover**. Choose **Play** to stream a song or **Queue** to add it for later. Eargasm buffers audio in memory and needs a connection for replay. **Play local** uses a matching file on your computer.
+
+Streaming requires FFmpeg and curl 8.3 or later. If YouTube requests sign-in, Eargasm can use yt-dlp with cookies from your browser. [Streaming requirements and privacy](docs/guide.md#catalog-and-podcasts)
 
 Browse charts for 68 countries, new releases, podcasts and artists you follow. Podcast episodes download before playback and remember their own position.
 
