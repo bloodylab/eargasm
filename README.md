@@ -5,7 +5,7 @@
   Built in Blood for macOS, Windows and Linux.</p>
   <p>
     <a href="https://github.com/bloodylab/eargasm/actions/workflows/check.yml"><img alt="Native build and CI status" src="https://github.com/bloodylab/eargasm/actions/workflows/check.yml/badge.svg?branch=main"></a>
-    <a href="https://github.com/bloodylab/eargasm/releases"><img alt="Release 0.1.0" src="https://img.shields.io/badge/release-0.1.0-ff305e?labelColor=251921"></a>
+    <a href="https://github.com/bloodylab/eargasm/releases"><img alt="Release 0.1.1" src="https://img.shields.io/badge/release-0.1.1-ff305e?labelColor=251921"></a>
     <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.25"><img alt="Blood 0.0.25" src="https://img.shields.io/badge/Blood-0.0.25-c82046?labelColor=251921"></a>
     <a href="docs/verification.md"><img alt="158 Z3 proofs" src="https://img.shields.io/badge/Z3-158%20proofs-943453?labelColor=251921"></a>
   </p>
@@ -25,7 +25,7 @@ Drop a folder onto the window, pick a track and press <kbd>F11</kbd>. Eargasm tu
 <a id="install"></a>
 ## 📦 Install
 
-[Download the latest release](https://github.com/bloodylab/eargasm/releases/latest) or read the [v0.1.0 release notes](docs/releases/v0.1.0.md). For a development build, sign in to GitHub, open a successful [Native checks run](https://github.com/bloodylab/eargasm/actions/workflows/check.yml?query=branch%3Amain+is%3Asuccess) and download the `eargasm-*` artifact for your platform.
+[Download the latest release](https://github.com/bloodylab/eargasm/releases/latest) or read the [v0.1.1 release notes](docs/releases/v0.1.1.md). For a development build, sign in to GitHub, open a successful [Native checks run](https://github.com/bloodylab/eargasm/actions/workflows/check.yml?query=branch%3Amain+is%3Asuccess) and download the `eargasm-*` artifact for your platform.
 
 | Platform | Archive | Start listening |
 | --- | --- | --- |

@@ -187,7 +187,7 @@ priv fn listen_config(token: str, body: str) -> Option<str> {
 
 priv fn listen_request() -> std.sys.Command {
     let cmd = std.sys.argv_command(["curl","--disable","--silent","--proto","=https","--connect-timeout","4","--max-time","10",
-        "--max-filesize","65536","--header","Content-Type: application/json","--user-agent","Eargasm/0.1.0",
+        "--max-filesize","65536","--header","Content-Type: application/json","--user-agent","Eargasm/0.1.1",
         "--write-out","%{http_code}","--config","-","https://api.listenbrainz.org/1/submit-listens"])
     cmd.timeout_ns = 12000000000
     cmd
