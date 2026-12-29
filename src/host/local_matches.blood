@@ -34,7 +34,7 @@ priv fn local_matches(l: Library, rows: Vec<Remote>) -> Map<u64,u64> {
     if wanted.is_empty() { return matches }
     for id in 0..l.songs.len() {
         let song = l.songs[id]
-        if song.missing || song.path.is_empty() { continue }
+        if song.missing || song.path.is_empty() || stream_id(song.path).is_some() { continue }
         let key = song_key(song.artist,song.title) ?? continue
         let state = wanted.get(key) ?? continue
         if state is .Unseen { wanted.insert(move key,.Unique(id)) }

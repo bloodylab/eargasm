@@ -8,7 +8,7 @@
     <a href="https://github.com/bloodylab/eargasm/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/bloodylab/eargasm?color=ff305e&amp;labelColor=251921"></a>
     <a href="docs/releases/v0.1.2.md"><img alt="Source 0.1.2" src="https://img.shields.io/badge/source-0.1.2-ff305e?labelColor=251921"></a>
     <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26"><img alt="Blood 0.0.26" src="https://img.shields.io/badge/Blood-0.0.26-c82046?labelColor=251921"></a>
-    <a href="docs/verification.md"><img alt="187 Z3 proofs" src="https://img.shields.io/badge/Z3-187%20proofs-943453?labelColor=251921"></a>
+    <a href="docs/verification.md"><img alt="195 Z3 proofs" src="https://img.shields.io/badge/Z3-195%20proofs-943453?labelColor=251921"></a>
   </p>
   <p>
     <a href="#install"><strong>Get Eargasm</strong></a> &nbsp;·&nbsp;
@@ -64,7 +64,7 @@ Compare the archive digest with `SHA256SUMS` from the same release or the **chec
 
 The renderer requires OpenGL 3.3. On Linux, use a recent glibc distribution with X11 or XWayland. Zenity enables the folder chooser. Dragging files works without it.
 
-Install FFmpeg and ffprobe for metadata, embedded covers, additional codecs, audio analysis and catalog playback. Local video needs libmpv 2. Connected services use curl 8.3 or later.
+Install FFmpeg and ffprobe for metadata, embedded covers, additional codecs and audio analysis. Local video needs libmpv 2. Connected services use curl 8.3 or later. [YouTube Music streaming](docs/guide.md#catalog-and-podcasts) also needs FFmpeg and can use yt-dlp with Deno.
 
 </details>
 
@@ -91,7 +91,9 @@ The three included tracks let you try the player immediately. Manage them under 
 
 ## 🌍 Beyond your folders
 
-Browse charts for 68 countries, new releases, podcasts and artists you follow. Catalog results let you play or queue a matching local track, look for a unique copy on connected servers, or open the provider. Podcast episodes download before playback and remember their own position.
+Search YouTube Music or open a playlist in **Discover**. Choose **Play** to stream a song or **Queue** to add it for later. Streams need a connection each time you play them. **Play local** uses a matching file on your computer.
+
+Browse charts for 68 countries, new releases, podcasts and artists you follow. Podcast episodes download before playback and remember their own position.
 
 Connect **Jellyfin** or **OpenSubsonic** in **Settings → Desktop → Accounts**. Save music locally, browse remote playlists and preview matches before confirming changes. ListenBrainz reporting and control of a separate local Cider session are optional.
 
@@ -163,6 +165,6 @@ blood build -o eargasm.exe
 
 [GitHub Actions](.github/workflows/check.yml) builds four packages on GitHub-hosted runners. Pushing a tag that matches the package version starts a release. The workflow checks the version, archives and SHA-256 digests before publishing the downloads.
 
-The [verification suite](docs/verification.md) checks 187 properties across 33 Z3 models, including queue reordering, seek bounds and layout spacing. Device tests exercise rendering and playback separately.
+The [verification suite](docs/verification.md) checks 195 properties across 34 Z3 models, including queue reordering, seek bounds and layout spacing. Device tests exercise rendering and playback separately.
 
 [Architecture](ARCHITECTURE.md) · [Measurements](perf/README.md) · [Contributor guide](AGENTS.md) · [Credits and asset licenses](docs/guide.md#credits)

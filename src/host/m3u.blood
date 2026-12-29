@@ -244,7 +244,7 @@ priv fn export_m3u(l: Library, name: str, path: str, today: u64) -> bool needs {
     for id in ids {
         if id >= l.songs.len() { continue }
         let t = l.songs[id]
-        if t.path.is_empty() || m3u_has_control(t.path) { continue }
+        if t.path.is_empty() || stream_id(t.path).is_some() || m3u_has_control(t.path) { continue }
         if t.path.len() > M3U_LINE_LIMIT || t.artist.len() + t.title.len() > M3U_LINE_LIMIT - 32 { return false }
         let file = if m3u_is_abs(t.path) { t.path.clone() } else { std.sys.Fs.resolve(t.path) ?? return false }
         if m3u_has_control(file) || m3u_is_url(file) || file.len() > M3U_LINE_LIMIT { return false }

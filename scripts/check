@@ -26,7 +26,7 @@ if [ "${1:-}" = --device ]; then
     EARGASM_HOME=$(mktemp -d "$PWD/target/device.XXXXXX")
     export EARGASM_HOME
     trap 'rm -rf "$EARGASM_HOME"' EXIT
-    BLOOD_NO_VERDICT_CACHE=1 blood test --tag device --show-output --timeout 12
+    scripts/loopback --stream blood test --tag device --show-output --timeout 12
     target/eargasm --capture --controls
     if [ "$(uname -s)" = Darwin ]; then
         clang -mmacosx-version-min=15.0 -fobjc-arc -Wall -Wextra -Werror -framework Cocoa src/host/macos/window.m src/verify/window_tests.m -o target/window-buttons

@@ -6,16 +6,14 @@ priv fn catalog_song(row: Remote) -> bool {
     row.server == .Catalog || row.server == .Chart
 }
 
-// Playback needs a title and an artist. Song keys keep the queue from
-// resolving one row twice, so a row without either is left to its page.
-// An excluded local copy does not block the row: the site or a library still
-// answers it, and the site needs no library at all.
+// Site songs have a stable ID even when a playlist omits the artist.
+// Connected libraries still require an unambiguous title and artist.
 priv fn can_resolve(p: Player, i: u64) -> bool {
     if !remote_view(p) || i >= p.remote.len() { return false }
     if p.local_hits.contains(i) && playable_match(p,i).is_some() { return false }
     let row = p.remote[i]
-    if !catalog_song(row) || row.title.len() > 512 || song_key(row.artist,row.title).is_none() { return false }
-    site_song(row) || p.connected
+    if !catalog_song(row) || row.title.len() > 512 { return false }
+    site_song(row) || (p.connected && song_key(row.artist,row.title).is_some())
 }
 
 // A song result is a video ID and plays from the site. A chart row is an Apple
@@ -38,13 +36,17 @@ priv fn unique_server_match(wanted: str, move rows: Vec<Remote>) -> Option<Remot
     candidate
 }
 
-priv fn resolve_catalog_song(row: Remote) -> Option<Track> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+priv fn resolve_catalog_song(row: Remote) -> Option<Track> needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
     if !catalog_song(row) || row.title.len() > 512 { return .None }
     // The catalog holds the song itself; a library copy is only the fallback
     // for when the site refuses it.
     if site_song(row) {
-        if play_youtube(row) is .Some(song) { return .Some(move song) }
+        return .Some(catalog_track(row))
     }
+    resolve_library_song(row)
+}
+
+priv fn resolve_library_song(row: Remote) -> Option<Track> needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
     let key = song_key(row.artist,row.title) ?? return .None
     let rows: Vec<Remote> = []
     for server in [Server.Jellyfin,Server.Subsonic] {

@@ -19,14 +19,14 @@ static const char *cstring(const char *p,size_t n) { assert(n==strlen(p)); retur
 
 typedef struct { unsigned pos, frames, rate; int tone; float level; } Source;
 static Source a,b;
-static int locked;
+static int locked,expect_close;
 void eg_audio_lock(void) { assert(!locked); locked=1; }
 void eg_audio_unlock(void) { assert(locked); locked=0; }
 unsigned eg_audio_rate(void) { return 48000; }
 int eg_open_sink(int index) { (void)index; return 0; }
 bool IsAudioDeviceReady(void) { return true; }
 void InitAudioDevice(void) { assert(0); }
-void CloseAudioDevice(void) { assert(0); }
+void CloseAudioDevice(void) { assert(expect_close && !locked); expect_close=0; }
 void SetAudioStreamBufferSizeDefault(int size) { (void)size; }
 void AttachAudioMixedProcessor(AudioCallback callback) { (void)callback; }
 void DetachAudioMixedProcessor(AudioCallback callback) { (void)callback; }
@@ -70,6 +70,105 @@ static void reset(unsigned frames,unsigned rate) {
     a=(Source){.frames=frames,.rate=rate,.level=.25f};
     b=(Source){.frames=5000,.rate=48000,.level=-.5f};
 }
+
+static void stream_tests(void) {
+    static uint8_t bytes[4*(PCM_CAPACITY+1)];
+    for (size_t i=0;i<sizeof bytes;i+=4) {
+        bytes[i+1]=32; // signed little-endian stereo, +0.25 and -0.25
+        bytes[i+3]=224;
+    }
+    reset(48000,48000);
+    assert(!eg_stream_load(0) && !eg_stream_load(86401));
+    assert(eg_stream_load(1) && eg_time(1)==1);
+    assert(eg_stream_pending() && !eg_prepare("a",1,0));
+    assert(eg_pump(1,1,0,1)==1);
+    render(1024);
+    assert(eg_time(0)==0 && out[0]==0);
+    assert(eg_stream_write(bytes,3)==0);
+    assert(eg_stream_write(bytes,32003)==32000 && eg_stream_pending());
+    assert(eg_stream_write(bytes,32000)==32000 && !eg_stream_pending());
+    render(16000);
+    float stalled=eg_time(0);
+    assert(stalled>.2f && stalled<.3f && out[0]==.25f && out[31998]==0);
+    assert(eg_stream_pending() && eg_pump(1,1,0,1)==1);
+    render(2048);
+    assert(eg_time(0)==stalled);
+    eg_pause(1);
+    assert(!eg_stream_pending());
+    eg_pause(0);
+    assert(eg_stream_pending());
+    assert(eg_stream_write(bytes,60000)==60000 && !eg_stream_pending());
+    assert(eg_pump(1,1,0,1)==1);
+    render(1000);
+    assert(out[1998]==.25f && eg_time(0)>stalled);
+    eg_stream_end();
+    assert(!eg_stream_pending() && eg_stream_write(bytes,4)==0);
+    assert(eg_time(1)==31000/48000.f);
+    render(32000);
+    assert(out[0]==.25f && out[63998]==0 && eg_time(0)==eg_time(1));
+    assert(eg_pump(1,1,0,1)==0);
+
+    // Fill the ring, play past a one-second estimate, wrap, then hand off.
+    assert(eg_stream_load(1));
+    assert(eg_stream_write(bytes,sizeof bytes)==4*PCM_CAPACITY);
+    assert(eg_stream_write(bytes,4)==0 && eg_pump(1,1,0,1)==1);
+    render(96000);
+    assert(eg_time(0)==2 && eg_time(1)>2 && out[191998]==.25f);
+    for (size_t i=0;i<sizeof bytes;i+=4) {
+        bytes[i+1]=192;
+        bytes[i+3]=64;
+    }
+    unsigned free_frames=96000-(48000/12+8);
+    assert(eg_stream_write(bytes,sizeof bytes)==4*free_frames);
+    assert(eg_stream_write(bytes,4)==0);
+    render(60000);
+    unsigned boundary=PCM_CAPACITY-96000;
+    assert(out[2*(boundary-1)]==.25f && out[2*boundary]==-.5f);
+    eg_stream_end();
+    assert(eg_prepare("a",1,0));
+    unsigned left=boundary+free_frames-60000;
+    render(left+1);
+    assert(out[2*(left-1)]==-.5f && out[2*left]==.25f);
+    assert(eg_pump(1,1,0,1)==2 && !eg_stream_pending());
+    assert(eg_stream_write(bytes,sizeof bytes)==0);
+
+    // Seek past the signed 32-bit frame boundary and across a rounded
+    // duration. Seeking again after EOF reopens the producer with no old PCM.
+    assert(eg_stream_load(86400) && eg_time(1)==86400);
+    eg_seek(86399.5f);
+    assert(eg_stream_pending() && eg_time(0)==86399.5f);
+    assert(eg_stream_write(bytes,192000)==192000);
+    assert(eg_pump(1,1,0,1)==1);
+    render(28000);
+    assert(eg_time(0)>86400 && out[55998]==-.5f);
+    eg_stream_end();
+    assert(eg_time(1)==86400.5f);
+    eg_seek(3.25f);
+    assert(eg_stream_pending() && eg_time(0)==3.25f);
+    assert(eg_pump(1,1,0,1)==1);
+    render(1024);
+    assert(eg_time(0)==3.25f && out[0]==0);
+    assert(eg_stream_write(bytes,4)==4);
+    eg_stream_end();
+    render(2);
+    assert(out[0]==-.5f && out[2]==0 && eg_pump(1,1,0,1)==0);
+
+    assert(eg_stream_load(60) && eg_pump(1,1,0,1)==1);
+    assert(eg_load("a",1,1) && !mix.tail && !eg_stream_pending());
+    assert(eg_stream_write(bytes,sizeof bytes)==0 && eg_pump(1,1,0,1)==1);
+    render(1);
+    assert(out[0]==.25f);
+    assert(eg_stream_load(60) && eg_stream_load(30) && eg_time(1)==30);
+    eg_stream_end();
+    assert(!eg_stream_pending() && eg_pump(1,1,0,1)==0 && eg_time(1)==0);
+    assert(eg_stream_load(10));
+    eg_stop();
+    assert(!eg_stream_pending() && eg_stream_write(bytes,4)==0);
+    expect_close=1;
+    assert(eg_stream_load(60) && !eg_switch_output(0) && !expect_close);
+    assert(!eg_stream_pending() && eg_stream_write(bytes,4)==0);
+}
+
 static void boundary(unsigned overlap) {
     reset(4410,44100);
     assert(eg_load("a",1,0));
@@ -202,6 +301,7 @@ int main(void) {
     spectrum_tests();
     scene_tests();
     response_tests();
+    stream_tests();
     boundary(0);
     boundary(1201);
     // A single device callback straddles the boundary. The first frame

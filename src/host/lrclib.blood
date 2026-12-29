@@ -127,7 +127,7 @@ priv fn fetch_words(q: LyricQuery) -> LyricReply needs { std.sys.Process, std.sy
 
 priv fn select_lyrics(mut p: Player, id: u64) needs { std.sys.Fs } {
     let t = p.lib.songs[id]
-    let words = Words { lines: read_lyrics(t.path) }
+    let words = Words { lines: if stream_id(t.path).is_some() { [] } else { read_lyrics(t.path) } }
     if words.lines.is_empty() && !p.lyric_dir.is_empty() && lyric_query(t) is .Some(q) {
         words = cached_words(p.lyric_dir,q)
     }
@@ -159,7 +159,8 @@ priv fn receive_lyrics(mut p: Player, key: str, move reply: LyricReply) needs { 
         .Missing => notify(mut p,"No matching lyrics for this recording"),
         .Unavailable => notify(mut p,"Could not reach LRCLIB"),
         .Found(words,saved) => {
-            let local = read_lyrics(p.lib.songs[id].path)
+            let path = p.lib.songs[id].path
+            let local = if stream_id(path).is_some() { [] } else { read_lyrics(path) }
             p.plain_lyrics = local.is_empty() && words.plain
             p.lyrics = if local.is_empty() { move words.lines } else { move local }
             annotate_lyrics(mut p.lyrics)

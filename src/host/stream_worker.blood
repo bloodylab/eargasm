@@ -1,0 +1,190 @@
+namespace eargasm
+
+priv struct StreamRequest {
+    ticket: u64
+    video: str
+    frame: u64
+}
+
+priv enum StreamEvent {
+    Length(u64), Samples(Vec<u8>), End, Failed(str,bool)
+}
+
+priv struct StreamReply {
+    ticket: u64
+    event: StreamEvent
+}
+
+priv const STREAM_BLOCKS: u64 = 24
+priv const STREAM_RATE: u64 = 48000
+
+priv fn interrupted(requests: std.sync.Channel<StreamRequest>) -> bool {
+    requests.is_closed() || requests.len() != 0
+}
+
+// Interrupt a blocked extractor or range request on a new playhead, including
+// a stop during DNS or TLS setup. Child output is bounded and stays private.
+priv fn stream_read(cmd: std.sys.Command, requests: std.sync.Channel<StreamRequest>, limit: u64,
+    diagnostics: bool) -> Option<(Vec<u8>,bool)> needs { std.sys.Process, std.sys.Clock } {
+    if interrupted(requests) { return .None }
+    let options = std.sys.SpawnOptions { stdin:.Null, stdout:.Capture, stderr:if diagnostics { .MergeStdout } else { .Null },
+        own_group:true, reset_sigpipe:true }
+    let start = std.sys.Clock.now()
+    let child = std.sys.spawn_io(cmd,options) ?? return .None
+    defer std.sys.IoChild.abort(move child)
+    let bytes = std.bytes.Bytes.new()
+    while !interrupted(requests) && std.sys.Clock.now() - start < cmd.timeout_ns {
+        match try std.sys.IoChild.read_stdout_within(mut child,mut bytes,50000000) {
+            .Err(e) => if !(e.kind is .TimedOut) { return .None },
+            .Ok(0) => {
+                let status = std.sys.IoChild.wait_within(mut child,500000000) ?? return .None
+                return .Some((std.bytes.Bytes.into_vec(move bytes),status == .Some(.Code { code:0 })))
+            },
+            .Ok(_) => if bytes.len() > limit { return .None },
+        }
+    }
+    .None
+}
+
+priv fn publish_audio(requests: std.sync.Channel<StreamRequest>, replies: std.sync.Channel<StreamReply>,
+    ticket: u64, move event: StreamEvent) -> bool needs { std.sys.Clock } {
+    // At most one producer. Checking capacity before sending lets a new seek
+    // or stop interrupt a paused decoder even when its output queue is full.
+    while replies.len() >= STREAM_BLOCKS {
+        if interrupted(requests) || replies.is_closed() { return false }
+        std.sys.Clock.sleep(std.time.Duration { ns: 25000000 })
+    }
+    !interrupted(requests) && replies.try_send(StreamReply { ticket, event:move event }).is_ok()
+}
+
+priv fn close_peer(move peer: Option<std.os.Fd>) needs { std.sys.Net } {
+    if move peer is .Some(fd) { std.sys.Net.close(move fd) ?? return }
+}
+
+priv fn decoder_command(port: u16, path: str, ext: str, frame: u64) -> std.sys.Command needs { std.sys.Fs, std.sys.Env } {
+    let args: Vec<str> = [media_tool("ffmpeg"),"-nostdin","-hide_banner","-loglevel","error",
+        "-xerror","-protocol_whitelist","http,tcp","-seekable","1","-probesize","65536",
+        "-f",if ext == "m4a" { "mov" } else { "matroska" }]
+    if frame > 0 {
+        args.push("-ss")
+        args.push("${frame * 1000000 / STREAM_RATE}us")
+    }
+    for arg in ["-i","http://127.0.0.1:$port/$path","-map","0:a:0","-vn","-sn","-dn",
+        "-ac","2","-ar","$STREAM_RATE","-f","s16le","pipe:1"] { args.push(arg.clone()) }
+    let cmd = std.sys.argv_command(args)
+    let env: Vec<str> = ["no_proxy=127.0.0.1"]
+    for key in ["PATH","SystemRoot","TMPDIR","TMP","TEMP"] {
+        if std.sys.Env.var(key) is .Some(v) { env.push("$key=$v") }
+    }
+    cmd.env = .Some(move env)
+    move cmd
+}
+
+// Both pipes and sockets belong to one worker. Drain PCM before servicing
+// another range. A full handoff queue then stops both decoding and downloads.
+priv fn decode_stream(source: YtFormat, head: AudioRange, ticket: u64, mut frame: u64,
+    requests: std.sync.Channel<StreamRequest>, replies: std.sync.Channel<StreamReply>) -> bool
+    needs { std.sys.Net, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random } {
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0),std.sys.ListenOptions { reuse_addr:false, backlog:2 }) ?? return false
+    defer { let _ = try std.sys.Net.close(move listener) }
+    std.sys.Net.set_nonblocking(listener,true) ?? return false
+    let port = std.sys.Net.local_port(listener) ?? return false
+    let path = std.enc.hex_32(std.hash.blake3(std.sys.Random.bytes(16) ?? return false))
+    let cmd = decoder_command(port,path,source.ext,frame)
+    let options = std.sys.SpawnOptions { stdin:.Null, stdout:.Capture, stderr:.Null, own_group:true, reset_sigpipe:true }
+    let child = std.sys.spawn_io(cmd,options) ?? return false
+    defer std.sys.IoChild.abort(move child)
+    let peer: Option<std.os.Fd> = .None
+    defer close_peer(move peer)
+    let state = DecoderRequest {}
+    let window: Option<AudioRange> = .None
+    let audio = std.bytes.Bytes.new()
+    let last = std.sys.Clock.now()
+    let initial = frame
+    while !interrupted(requests) {
+        let read = try std.sys.IoChild.read_stdout_within(mut child,mut audio,4000000)
+        if read is .Ok(n) {
+            if n == 0 || (audio.len() >= 32768 && audio.len() % 4 == 0) {
+                if audio.len() % 4 != 0 || frame + audio.len()/4 > STREAM_RATE * 86400 { return false }
+                let count = audio.len() / 4
+                if count > 0 {
+                    let bytes = std.bytes.Bytes.into_vec(move audio)
+                    audio = std.bytes.Bytes.new()
+                    if !publish_audio(requests,replies,ticket,.Samples(move bytes)) { return false }
+                    frame += count
+                }
+            }
+            if n == 0 {
+                let status = std.sys.IoChild.wait_within(mut child,1000000000) ?? return false
+                return status == .Some(.Code { code:0 }) && frame > initial &&
+                    (source.seconds == 0 || frame + STREAM_RATE * 2 >= source.seconds * STREAM_RATE)
+            }
+            last = std.sys.Clock.now()
+            continue
+        }
+        if read is .Err(e) && !(e.kind is .TimedOut) { return false }
+        if std.sys.Clock.now() - last > 20000000000 { return false }
+        // A seeking demuxer can open the new request before closing the old one.
+        if (try std.sys.Net.accept_nonblocking(listener)) is .Ok(next) {
+            close_peer(move peer)
+            peer = .Some(move next)
+            state = DecoderRequest {}
+        }
+        if peer is .Some(fd) {
+            let step = decoder_step(mut state,fd,path,source,head,mut window,requests)
+            if step == .Failed { return false }
+            if step == .Close { close_peer(move peer); peer = .None }
+        }
+    }
+    false
+}
+
+priv fn stream_worker(requests: std.sync.Channel<StreamRequest>, replies: std.sync.Channel<StreamReply>)
+    needs { CatalogAudio, std.sys.Net, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random } {
+    let owner = ""
+    let cached: Option<YtFormat> = .None
+    while !requests.is_closed() {
+        let request = requests.recv() ?? break
+        while requests.try_recv() is .Ok(newer) { request = move newer }
+        if request.video != owner { cached = .None; owner = request.video.clone() }
+        if request.video.is_empty() || requests.is_closed() { continue }
+        if yt_tool("ffmpeg").is_none() {
+            let _ = publish_audio(requests,replies,request.ticket,.Failed("Install FFmpeg to play YouTube Music.",request.frame == 0))
+            continue
+        }
+        let frame = request.frame
+        let reason = "YouTube Music couldn’t open this track."
+        let complete = false
+        // Reuse a still-valid offer on seek. On expiry refresh it once and
+        // resume at the first frame that has not already been delivered.
+        for _ in 0..2 {
+            if interrupted(requests) { break }
+            if cached.is_none() {
+                match CatalogAudio.resolve(request.video,requests) {
+                    .Ready(offer) => cached = .Some(move offer),
+                    .LoginRequired => { reason = "YouTube requires sign-in. Check your browser session."; break },
+                    .Unavailable => {},
+                }
+            }
+            let .Some(source) = cached else {
+                if frame == 0 && (yt_tool("yt-dlp").is_none() || yt_tool("deno").is_none()) {
+                    reason = "YouTube Music unavailable. Check yt-dlp and Deno."
+                }
+                break
+            }
+            if source.seconds > 86400 { reason = "Streams longer than 24 hours aren’t supported."; break }
+            if interrupted(requests) { break }
+            if stream_range(source,0,0,requests) is .Some(head) {
+                if !publish_audio(requests,replies,request.ticket,.Length(source.seconds)) { break }
+                if decode_stream(source,head,request.ticket,mut frame,requests,replies) {
+                    complete = true
+                    break
+                }
+                reason = "Stream interrupted. Check FFmpeg and your connection."
+            } else { reason = "Couldn’t read this YouTube Music stream." }
+            if !interrupted(requests) { cached = .None }
+        }
+        let result: StreamEvent = if complete { .End } else { .Failed(reason,frame == 0) }
+        let _ = publish_audio(requests,replies,request.ticket,move result)
+    }
+}

@@ -1,28 +1,7 @@
 namespace eargasm
 
-// Two routes reach the same sound. From most home connections the player
-// endpoint already answers an anonymous client with plain addresses, and the
-// walk below takes them: the VR client is asked first and the phone client
-// covers the songs it refuses. From a datacenter address nearly every song is
-// instead refused with "Sign in to confirm you're not a bot", and the one
-// client that still answers signs its addresses with transforms that need a
-// JavaScript engine. So the extractor is asked first when it is installed: it
-// holds the signed-in browser cookies and the engine, and the walk covers the
-// machine without it.
-//
-// A range request is what keeps the transfer whole. The same address without
-// one is throttled to about 30 kB/s after the first half megabyte; asking for
-// `0-` returns the same bytes in one 206 answer at link speed.
-//
-// Every request is bounded twice over. A bad host spends the connect timeout
-// instead of the whole allowance, and the walk also holds a ninety-second
-// budget, so one click is a handful of bounded steps rather than an open walk.
-// The whole worst case is two asks, two transfers and one decode, under five
-// minutes, and the single general worker is otherwise free. An extraction is
-// the slowest step because it solves the site's challenge in a real engine, so
-// it gets the longest single allowance; a tight one turns a cold cache into a
-// refusal.
-
+// Resolve a catalog ID to a short-lived audio source. Only the stream worker
+// receives the address. It never becomes a library path or a command argument.
 priv const YT_AGENT: str = "com.google.android.apps.youtube.vr.oculus/1.62.27 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
 priv const YT_PHONE_AGENT: str = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
 /// A signed address answers a browser and nobody else.
@@ -32,7 +11,7 @@ priv const YT_ID: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz012
 /// Catalog identifiers are video IDs. Album and artist rows carry browse IDs,
 /// which only expand into tracks and are never played directly.
 priv fn video_id(value: str) -> bool {
-    if value.len() != 11 { return false }
+    if value.len() != 11 || !std.text.is_ascii(value) { return false }
     for i in 0..11 {
         if !YT_ID.contains(value[i..i + 1]) { return false }
     }
@@ -81,29 +60,30 @@ priv fn yt_env() -> Vec<str> needs { std.sys.Fs, std.sys.Env } {
     env
 }
 
-/// The only two container names the cache and the decoder commit to. AAC rides
-/// in an MP4, and Opus, Vorbis and the rest of the plain containers reach the
-/// decoder by content under the `webm` name.
+/// Only accept containers handled by our two explicitly selected demuxers.
 priv fn yt_map(ext: str) -> Option<str> {
     let low = ext.lower()
-    if low == "m4a" || low == "mp4" || low == "aac" { return .Some("m4a") }
-    if low == "webm" || low == "weba" || low == "opus" || low == "ogg" || low == "oga" { return .Some("webm") }
+    if low == "m4a" || low == "mp4" { return .Some("m4a") }
+    if low == "webm" || low == "weba" { return .Some("webm") }
     .None
 }
 
-/// The answer is the last `container|address` line that holds together. Every
+/// Parse the final usable container, duration and address. Every
 /// candidate is checked on its own, so a trailing line of a song the extractor
 /// also lists as an image does not throw the audio away.
-priv fn yt_line(out: str) -> Option<(str,str)> {
-    let answer: Option<(str,str)> = .None
+priv fn yt_line(out: str) -> Option<YtFormat> {
+    let answer: Option<YtFormat> = .None
     for raw in out.split("\n") {
         let line = raw.trim()
         let cut = (std.text.find(line,"|") ?? continue)
         if cut == 0 || line.len() < cut + 10 { continue }
         let ext = (yt_map(line[0..cut].clone()) ?? continue)
-        let url = line[cut + 1..].clone()
+        let fields = line[cut + 1..].clone().split("|")
+        let url = fields[fields.len() - 1].clone()
+        let length = if fields.len() == 2 { std.num.parse_f64(fields[0]) ?? 0.0 } else { 0.0 }
+        let seconds = if length > 0.0 && length < 86401.0 { (length + 0.5).to_u64() } else if length >= 86401.0 { 86401 } else { 0 }
         if !url.starts_with("https://") || url.len() > 8192 || url.contains(" ") { continue }
-        answer = .Some((move ext,move url))
+        answer = .Some(YtFormat { ext: move ext, url: move url, agent: YT_WEB_AGENT.clone(), seconds })
     }
     answer
 }
@@ -118,79 +98,39 @@ priv fn yt_store_gap(text: str) -> bool {
         || (try std.text.find(low,"no such file")).is_ok()
 }
 
-/// A signed query is a capability, so only the host path of an address is kept
-/// in the report.
-priv fn yt_redact(text: str) -> str {
-    let out = ""
-    for word in text.split(" ") {
-        let at = std.text.find(word,"?") ?? 0
-        if at > 0 && (word.starts_with("https://") || word.starts_with("http://")) {
-            out = "$out${word[0..at].clone()} "
-        } else { out = "$out$word " }
-    }
-    out
-}
+// A single monotonic deadline bounds the resolver attempts.
+priv const YT_BUDGET_NS: u64 = 90000000000
 
-/// The click only says that the song did not arrive, so the extractor's own
-/// last reason is kept beside the profile for a report. It is overwritten each
-/// time, never read back, and closed to other users of the profile.
-priv fn yt_note(text: str) needs { std.sys.Fs, std.sys.Env } {
-    let dir = std.path.parent(state_path()) ?? return
-    let cap = if text.len() > 4096 { text.floor_char_boundary(4096) } else { text.len() }
-    let kept = yt_redact(text[0..cap].clone())
-    let file = std.sys.AtomicFile.create(std.path.join(dir,"youtube-error.txt"),0o600) ?? return
-    std.sys.AtomicFile.write_all(file,kept) ?? {
-        std.sys.AtomicFile.abort(move file)
-        return
-    }
-    let _ = (try std.sys.AtomicFile.commit(move file)).is_ok()
-}
-
-/// One click is a handful of bounded steps, so a stalling site ends the walk on
-/// the clock instead of at the end of a long chain of allowances.
-priv const YT_BUDGET_NS: i64 = 90000000000
-
-/// The longest allowance one extraction gets, and the shortest one a second
-/// attempt is worth starting with while the client walk still needs its turn.
-priv const YT_EXTRACT_NS: i64 = 60000000000
-priv const YT_RETRY_NS: i64 = 30000000000
+priv const YT_EXTRACT_NS: u64 = 60000000000
 
 /// What is left of the click, `.None` once the walk is spent.
-priv fn yt_left(start: i64) -> Option<i64> needs { std.sys.Clock } {
-    let left = start + YT_BUDGET_NS - std.sys.Clock.wall().ns
-    if left <= 0 { return .None }
-    .Some(left)
+priv fn yt_left(start: u64) -> Option<u64> needs { std.sys.Clock } {
+    let used = std.sys.Clock.now() - start
+    if used >= YT_BUDGET_NS { return .None }
+    .Some(YT_BUDGET_NS - used)
 }
 
-/// The signed-in browser is what lifts the bot wall, so a store is opened in
-/// turn. The engine is named by path because a Finder launch has no Homebrew
-/// prefix on PATH. Every attempt is cut to what is left of the click.
-priv fn yt_extract(video: str, tool: str, engine: Option<str>, start: i64) -> Option<(str,str)> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
-    for browser in ["chrome","safari","brave","edge","firefox","chromium"] {
-        // Six full allowances would outlast the click on their own.
+/// Try public playback first. The engine is named by path because a Finder
+/// launch has no Homebrew prefix on PATH.
+priv fn yt_extract(video: str, tool: str, engine: Option<str>, start: u64, requests: std.sync.Channel<StreamRequest>,
+    mut login: bool) -> Option<YtFormat> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    for browser in ["","chrome","safari","brave","edge","firefox","chromium"] {
         let .Some(left) = yt_left(start) else { break }
-        // The transfer needs one file over HTTPS, not a manifest of parts, so
-        // every arm but the last asks for a plain protocol; AAC comes first as
-        // the smaller file. The user agent is the one that asked, because an
-        // address answers only its own client.
-        let args: Vec<str> = [tool.clone(),"--no-warnings","--no-playlist","--no-progress","--no-check-formats","--socket-timeout","10","--retries","1","--user-agent",YT_WEB_AGENT.clone(),"--cookies-from-browser",browser.clone(),"-f","bestaudio[protocol^=http][ext=m4a]/bestaudio[protocol^=http][ext=webm]/bestaudio[protocol^=http]/bestaudio","--print","%(ext)s|%(url)s",video.clone()]
+        // A manifest of fragments cannot serve arbitrary byte offsets.
+        let args: Vec<str> = [tool.clone(),"--ignore-config","--simulate","--no-warnings","--no-playlist","--no-progress",
+            "--no-check-formats","--socket-timeout","10","--retries","1","--user-agent",YT_WEB_AGENT.clone(),
+            "-f","bestaudio[protocol=https][ext=m4a]/bestaudio[protocol=https][ext=webm]","--print","%(ext)s|%(duration)s|%(url)s"]
+        if !browser.is_empty() { args.push("--cookies-from-browser"); args.push(browser.clone()) }
         if engine is .Some(deno) { args.push("--js-runtimes"); args.push("deno:$deno") }
+        args.push("https://www.youtube.com/watch?v=$video")
         let cmd = std.sys.argv_command(args)
         cmd.env = .Some(yt_env())
-        cmd.timeout_ns = (if left < YT_EXTRACT_NS { left } else { YT_EXTRACT_NS }).to_u64()
-        cmd.stdout = .Capture
-        // A nonzero exit is a refusal, not a failure of the run, and its stderr
-        // is the reason.
-        let output = (std.sys.Process.run_status(yt_route(move cmd)) ?? continue)
-        if output.timed_out {
-            yt_note("${browser}: extraction timed out\n${output.stderr}")
-        } else if output.status == (std.sys.Exit.Code { code: 0 }) {
-            if yt_line(output.stdout) is .Some(offer) { return .Some(offer) }
-            if !output.stderr.is_empty() { yt_note(output.stderr) }
-        } else if !output.stderr.is_empty() {
-            yt_note(output.stderr)
-        }
-        if !yt_store_gap(output.stderr) { break }
+        cmd.timeout_ns = std.num.min(left,YT_EXTRACT_NS)
+        let (bytes,ok) = stream_read(yt_route(move cmd),requests,65536,true) ?? break
+        let text = std.text.from_utf8_slice(bytes) ?? break
+        if ok { return yt_line(text) }
+        if text.lower().contains("sign in") { login = true }
+        if !browser.is_empty() && !yt_store_gap(text) { break }
     }
     .None
 }
@@ -216,45 +156,44 @@ priv struct YtReply {
     agent: str
 }
 
-priv fn yt_ask(video: str, phone: bool) -> Option<YtReply> needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+priv fn yt_ask(video: str, phone: bool, requests: std.sync.Channel<StreamRequest>, left: u64) -> Option<YtReply> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let request = "{\"context\":{\"client\":${yt_client(phone)}},\"videoId\":${std.json.encode(video)}}"
     let agent = if phone { YT_PHONE_AGENT } else { YT_AGENT }
     let cmd = std.sys.argv_command(["curl","--disable","--proto","=https","-fsS","--max-filesize","4194304","--connect-timeout","8","--max-time","12","-H","Content-Type: application/json","-H","Origin: https://music.youtube.com","-H","User-Agent: ${agent}","--data-raw",request,"https://music.youtube.com/youtubei/v1/player?alt=json&prettyPrint=false"])
-    cmd.timeout_ns = 14000000000
+    cmd.timeout_ns = std.num.min(left,14000000000)
     cmd.stdout = .Capture
-    let body = service_reply(routed(move cmd,"")) ?? return .None
+    let (data,ok) = stream_read(routed(move cmd,""),requests,4194304,false) ?? return .None
+    if !ok { return .None }
+    let body = std.text.from_utf8_slice(data) ?? return .None
     .Some(YtReply { body: move body, agent })
 }
 
+@derive(Eq)
 priv struct YtFormat {
     url: str
     ext: str
-    bitrate: i64
+    seconds: u64 = 0
+    bitrate: i64 = 0
     agent: str
 }
 
 /// Only a playable answer carries `streamingData`. A refusal carries the reason
 /// instead, so read the status before the formats.
 priv fn yt_audio(data: str, agent: str) -> Option<YtFormat> fails { std.json.Bad } {
-    if std.json.Cursor.new(data).field("playabilityStatus")?.str_or("status","")? != "OK" { return .None }
+    if yt_status(data) != "OK" { return .None }
     let formats = std.json.Cursor.new(data).field("streamingData")?.field("adaptiveFormats")?
     let best: Option<YtFormat> = .None
     while true {
         let .Some(item) = formats.next_elem()? else { break }
-        let kind = item.str_or("mimeType","")?
-        if !kind.starts_with("audio/") { continue }
+        let kind = item.str_or("mimeType","")?.split(";")[0].trim()
+        if kind != "audio/mp4" && kind != "audio/webm" { continue }
         let url = item.str_or("url","")?
         if !url.starts_with("https://") || url.len() > 8192 || url.contains("\"") { continue }
         let bitrate = item.i64_or("bitrate",0)?
         if best is .Some(seen) {
             if seen.bitrate >= bitrate { continue }
         }
-        // Opus sounds the same at a lower rate, so only the container is
-        // decided here and the decoder does the rest. The container becomes the
-        // extension: AAC and MP4 are `m4a`, everything else plain is kept as
-        // `webm`, which the decoder probes by content anyway. A format without
-        // a plain address, such as a cipher-only entry, was skipped above.
-        let ext = if kind.starts_with("audio/mp4") || kind.starts_with("audio/aac") { "m4a" } else { "webm" }
+        let ext = if kind == "audio/mp4" { "m4a" } else { "webm" }
         best = .Some(YtFormat { url: move url, ext: move ext, bitrate: move bitrate, agent: agent.clone() })
     }
     best
@@ -272,17 +211,13 @@ priv fn yt_ext(ext: str) -> bool {
     ext == "webm" || ext == "m4a"
 }
 
-priv fn yt_cache(video: str, ext: str) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+priv fn yt_cache(video: str, ext: str) -> Option<str> needs { std.sys.Env } {
     if !video_id(video) || !yt_ext(ext) { return .None }
     let base = std.path.join(std.path.parent(state_path()) ?? return .None,"offline")
-    std.sys.Fs.make_dir_all(base) ?? return .None
     .Some(std.path.join(base,"yt-$video.$ext"))
 }
 
-/// A finished download plays without the network, so a replay costs nothing and
-/// a lost connection only costs the songs never played before. AAC is asked
-/// first because it is the smaller file and the cheaper decode; only a run that
-/// fell back to Opus left a `webm` behind.
+/// Existing offline copies from earlier versions remain usable.
 priv fn yt_cached(video: str) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
     for ext in ["m4a","webm"] {
         if yt_cache(video,ext) is .Some(path) {
@@ -292,170 +227,50 @@ priv fn yt_cached(video: str) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
     .None
 }
 
-/// Both answers are audio; a redirect or an error page is neither.
-priv fn yt_response(metadata: str) -> bool {
-    if !metadata.starts_with("200:") && !metadata.starts_with("206:") { return false }
-    let kind = metadata[4..].clone().split(";")[0].trim().lower().clone()
-    kind.starts_with("audio/") || kind == "application/octet-stream"
+priv fn stream_id(path: str) -> Option<str> {
+    if !path.starts_with("youtube:") || path.len() != 19 { return .None }
+    let id = path[8..].clone()
+    if video_id(id) { .Some(move id) } else { .None }
 }
 
-/// A truncated transfer keeps its partial name, so only a renamed file is
-/// complete.
-priv fn yt_discard(temp: str) -> bool needs { std.sys.Fs } {
-    (try std.sys.Fs.remove(temp)).is_ok()
+// Queuing a song only saves its public identifier. The streaming worker
+// resolves it when this occurrence actually becomes the current deck.
+priv fn catalog_track(row: Remote) -> Track needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let song = Track { path: "youtube:${row.id}", title: row.title.clone(),
+        artist: row.artist.clone(), album: row.album.clone() }
+    if yt_cached(row.id) is .Some(path) && convert(path,false) is .Some(file) {
+        song.path = move path
+        song.decoded = move file
+    }
+    song
 }
 
-/// A stalled transfer already spent its allowance, so it is not repeated.
-priv struct YtTake {
-    path: Option<str>
-    stalled: bool
+// Only this classification crosses the resolver boundary on failure.
+// Extractor output can contain browser paths and temporary addresses.
+priv enum AudioOffer { Ready(YtFormat), LoginRequired, Unavailable }
+
+/// Only the worker resolves authenticated addresses. A fixture provider
+/// can exercise the same range reader and decoder without a browser or site.
+priv service CatalogAudio {
+    fn resolve(video: str, requests: std.sync.Channel<StreamRequest>) -> AudioOffer
 }
 
-/// A killed run leaves its partial behind, and the name it wrote carries the
-/// old process. The worker is single, so any other partial of this song is
-/// stale and removed before the transfer starts.
-priv fn yt_sweep(path: str, temp: str) needs { std.sys.Fs } {
-    let dir = std.path.parent(path) ?? return
-    let entries = std.sys.Fs.list(dir) ?? return
-    let slash = std.text.rfind(path,"/") ?? 0
-    let stem = "${path[slash + 1..].clone()}."
-    for entry in entries {
-        if entry.kind != .File || !entry.name.starts_with(stem) || !entry.name.ends_with(".part") { continue }
-        if std.path.join(dir,entry.name) == temp { continue }
-        let _ = yt_discard(std.path.join(dir,entry.name))
+priv layer YouTubeAudio: CatalogAudio needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    fn resolve(video: str, requests: std.sync.Channel<StreamRequest>) -> AudioOffer {
+        if !video_id(video) { return .Unavailable }
+        let start = std.sys.Clock.now()
+        let login = false
+        if yt_tool("yt-dlp") is .Some(tool) {
+            if yt_extract(video,tool,yt_tool("deno"),start,requests,mut login) is .Some(source) { return .Ready(move source) }
+        }
+        for phone in [false,true] {
+            let left = yt_left(start) ?? break
+            let reply = yt_ask(video,phone,requests,left) ?? continue
+            if yt_status(reply.body) == "LOGIN_REQUIRED" { login = true; continue }
+            let format = (yt_audio(reply.body,reply.agent) ?? continue) ?? continue
+            format.seconds = yt_seconds(reply.body)
+            return .Ready(move format)
+        }
+        if login { .LoginRequired } else { .Unavailable }
     }
-}
-
-/// The offer decides the container and carries the agent that asked for it.
-/// The signed address goes in the child environment, outside argv. A speed
-/// floor ends a stalled host early instead of waiting out the whole allowance.
-priv fn yt_download(format: YtFormat, video: str) -> YtTake needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
-    let none = YtTake { path: .None, stalled: false }
-    let path = yt_cache(video,format.ext) ?? return none
-    if media_complete(path) { return YtTake { path: .Some(path), stalled: false } }
-    let temp = "$path.${std.sys.Process.pid()}.part"
-    yt_sweep(path,temp)
-    let cmd = std.sys.argv_command(["curl","--disable","--proto","=https","-fsSL","--max-redirs","3","--max-filesize","52428800","--connect-timeout","6","--max-time","60","--speed-limit","16384","--speed-time","15","-H","User-Agent: ${format.agent}","-r","0-","-o",temp.clone(),"--write-out","%{http_code}:%{content_type}","--variable","%EARGASM_MEDIA_URL","--expand-url","{{EARGASM_MEDIA_URL}}"])
-    cmd.env = .Some(transfer_env(format.url))
-    cmd.timeout_ns = 65000000000
-    cmd.stdout = .Capture
-    let failed = YtTake { path: .None, stalled: true }
-    let out = std.sys.Process.run(routed(move cmd,format.url)) ?? {
-        let _ = yt_discard(temp)
-        return failed
-    }
-    if out.timed_out {
-        let _ = yt_discard(temp)
-        return failed
-    }
-    if out.status != (std.sys.Exit.Code { code: 0 }) || !yt_response(out.stdout) || !media_complete(temp) {
-        let _ = yt_discard(temp)
-        return none
-    }
-    std.sys.Fs.rename(temp,path) ?? {
-        let _ = yt_discard(temp)
-        return none
-    }
-    YtTake { path: .Some(move path), stalled: false }
-}
-
-/// A cached replay lost the answer that carried its length, so the file is asked
-/// instead. A missing probe is not a refusal; the transport simply draws no bar.
-priv fn yt_duration(path: str) -> u64 needs { std.sys.Process, std.sys.Fs } {
-    let cmd = std.sys.argv_command([media_tool("ffprobe"),"-v","error","-protocol_whitelist","file","-show_entries","format=duration","-of","json","-i",path.clone()])
-    cmd.timeout_ns = 8000000000
-    cmd.stdout = .Capture
-    let data = service_reply(move cmd) ?? return 0
-    let .Some(details) = std.json.Cursor.new(data).get_field("format") ?? .None else { return 0 }
-    let seconds = std.num.parse_f64(details.str_or("duration","") ?? "") ?? 0.0
-    if seconds <= 0.0 || seconds > 864000.0 { return 0 }
-    (seconds + 0.5).to_u64()
-}
-
-/// One click is a handful of bounded steps, so a stalling site ends the walk on
-/// the clock instead of at the end of a long chain of allowances.
-priv fn yt_past(start: i64) -> bool needs { std.sys.Clock } {
-    yt_left(start) is .None
-}
-
-/// The extractor answers a whole song before the walk below is tried, since it
-/// is the only route past a bot check. An address that dies in flight is asked
-/// once more while a client turn still fits under it; a stalled transfer
-/// already spent its allowance and is not repeated.
-priv fn yt_site(video: str, start: i64) -> Option<str> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
-    let .Some(tool) = yt_tool("yt-dlp") else { return .None }
-    let engine = yt_tool("deno")
-    for _ in 0..2 {
-        if yt_past(start) { break }
-        let .Some(offer) = yt_extract(video,tool,engine,start) else { break }
-        let (ext,url) = offer
-        let take = yt_download(YtFormat { url: move url, ext: move ext, bitrate: 0, agent: YT_WEB_AGENT.clone() },video)
-        if take.path is .Some(path) { return .Some(move path) }
-        if take.stalled { break }
-        if (yt_left(start) ?? 0) < YT_RETRY_NS { break }
-    }
-    .None
-}
-
-/// The clients in turn, each with one offer and one transfer. A refusal and a
-/// playable answer without plain audio both move on to the other client; an
-/// address that died in flight is asked once more, since only an answer
-/// expires, never a URL. A stalled host already spent its allowance and is not
-/// repeated. Either way the row ends on the clock rather than in a long walk.
-priv fn yt_fetch(video: str) -> Option<(str,u64)> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
-    let start = std.sys.Clock.wall().ns
-    // The extractor answers no length, so a song it fetched is probed instead.
-    if yt_site(video,start) is .Some(path) { return .Some((move path,0)) }
-    for phone in [false,true] {
-        if yt_past(start) { break }
-        let reply = yt_ask(video,phone) ?? continue
-        let format = (yt_audio(reply.body,reply.agent) ?? continue) ?? continue
-        let seconds = yt_seconds(reply.body)
-        let take = yt_download(format,video)
-        if take.path is .Some(path) { return .Some((move path,seconds)) }
-        if take.stalled || yt_past(start) { continue }
-        // The address can expire between the answer and the transfer.
-        let fresh = yt_ask(video,phone) ?? continue
-        let retry = (yt_audio(fresh.body,fresh.agent) ?? continue) ?? continue
-        if yt_download(retry,video).path is .Some(path) { return .Some((move path,yt_seconds(fresh.body))) }
-    }
-    .None
-}
-
-/// A bad cached file would be served again on every later click, so a failed
-/// decode discards it and the song is fetched once more.
-priv fn yt_decode(path: str) -> Option<str> needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
-    if convert(path,false) is .Some(decoded) {
-        // The converter already refuses a failed run, so this only catches a
-        // file that was published empty.
-        if media_complete(decoded) { return .Some(move decoded) }
-        let _ = yt_discard(decoded)
-    }
-    .None
-}
-
-/// The download is kept as the cache and the decode is what plays, so a failed
-/// decode is a failure and not a silent fallback to an unsupported container.
-priv fn play_youtube(row: Remote) -> Option<Track> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
-    if !video_id(row.id) { return .None }
-    let seconds = 0u64
-    let cached = yt_cached(row.id)
-    let path = cached.clone() ?? {
-        let (file,length) = yt_fetch(row.id) ?? return .None
-        seconds = length
-        file
-    }
-    let decoded = yt_decode(path) ?? {
-        // A cached copy can be damaged or truncated by an old run.
-        if cached is .None { return .None }
-        let _ = yt_discard(path)
-        let (file,length) = yt_fetch(row.id) ?? return .None
-        path = file
-        seconds = length
-        yt_decode(path) ?? return .None
-    }
-    if seconds == 0 { seconds = yt_duration(path) }
-    let revision = source_revision(std.sys.Fs.stat(path) ?? return .None)
-    .Some(Track { path: move path, decoded: move decoded, revision: move revision, duration: seconds,
-        title: row.title.clone(), artist: row.artist.clone(), album: row.album.clone() })
 }

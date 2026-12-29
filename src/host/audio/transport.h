@@ -7,18 +7,35 @@ extern unsigned eg_audio_rate(void), eg_pcm_read(Music,float *,unsigned);
 static struct { PCM pcm; Music music; } decks[3];
 static float pitch_ratio=1;
 
+// A pushed source uses one of the same three rings, without a raylib decoder.
+// Only the producer thread owns these two fields. The mixer sees the ordinary
+// written/end cursors and waits for more frames until the producer declares EOF.
+enum { STREAM_RATE=48000 };
+static PCM *stream_pcm;
+static unsigned stream_frames;
+
 static void collect_decks(void) {
     for (int i=0;i<3;i++) {
         PCM *p=&decks[i].pcm;
-        if (!decks[i].music.ctxData) continue;
+        if (!decks[i].music.ctxData && p!=stream_pcm) continue;
         eg_audio_lock();
         int unused=p!=mix.current && p!=mix.tail && p!=mix.next;
         eg_audio_unlock();
-        if (unused) {
+        if (!unused) continue;
+        if (p==stream_pcm) stream_pcm=NULL;
+        else {
             UnloadMusicStream(decks[i].music);
             decks[i].music=(Music){0};
         }
     }
+}
+
+static int free_deck(void) {
+    collect_decks();
+    for (int i=0;i<3;i++) {
+        if (!decks[i].music.ctxData && &decks[i].pcm!=stream_pcm) return i;
+    }
+    return -1;
 }
 
 static void refill(PCM *p,Music music) {
@@ -51,10 +68,8 @@ static void refill(PCM *p,Music music) {
 }
 
 static PCM *open_deck(const char *path,size_t n) {
-    collect_decks();
-    int i=0;
-    while (i<3 && decks[i].music.ctxData) ++i;
-    if (i==3) return NULL;
+    int i=free_deck();
+    if (i<0) return NULL;
     Music m=LoadMusicStream(cstring(path,n));
     if (!IsMusicValid(m) || !m.stream.channels || m.stream.channels>8 ||
         m.stream.sampleRate<1000 || m.stream.sampleRate>384000) {
@@ -109,7 +124,8 @@ int eg_prepare(const char *p,size_t n,float seconds) {
     if (!IsAudioDeviceReady()) return 0;
     eg_unprepare();
     eg_audio_lock();
-    int allowed=mix.current && !mix.changed;
+    int allowed=mix.current && !mix.changed &&
+        (mix.current!=stream_pcm || stream_pcm->end==stream_pcm->written);
     eg_audio_unlock();
     if (!allowed) return 0;
     PCM *next=open_deck(p,n);
@@ -121,12 +137,9 @@ int eg_prepare(const char *p,size_t n,float seconds) {
     return 1;
 }
 
-int eg_load(const char *p,size_t n,int overlap) {
-    if (!IsAudioDeviceReady() && !eg_switch_output(-1)) return 0;
-    eg_unprepare();
-    PCM *next=open_deck(p,n);
-    if (!next) return 0;
-    int keep=overlap && playing();
+static void start_deck(PCM *next,int overlap) {
+    // Replacing a live producer must never leave a starving tail in the mix.
+    int keep=overlap && !stream_pcm && playing();
     if (!keep && playing()) fade_out();
     eg_audio_lock();
     mix.tail=keep ? mix.current : NULL;
@@ -139,7 +152,75 @@ int eg_load(const char *p,size_t n,int overlap) {
     if (!keep) atomic_fetch_add(&flush,1);
     eg_audio_unlock();
     collect_decks();
+}
+
+int eg_load(const char *p,size_t n,int overlap) {
+    if (!IsAudioDeviceReady() && !eg_switch_output(-1)) return 0;
+    eg_unprepare();
+    PCM *next=open_deck(p,n);
+    if (!next) return 0;
+    start_deck(next,overlap);
     return 1;
+}
+
+int eg_stream_load(uint64_t seconds) {
+    if (!seconds || seconds>86400) return 0;
+    if (!IsAudioDeviceReady() && !eg_switch_output(-1)) return 0;
+    eg_unprepare();
+    int i=free_deck();
+    if (i<0) return 0;
+    PCM *p=&decks[i].pcm;
+    memset(p,0,sizeof *p);
+    p->rate=STREAM_RATE;
+    // Duration is a display estimate, never a playback cutoff. The 32-bit
+    // frame domain covers the full day plus over 50 minutes of headroom.
+    p->end=UINT32_MAX;
+    start_deck(p,0);
+    stream_pcm=p;
+    stream_frames=(unsigned)(seconds*STREAM_RATE);
+    return 1;
+}
+
+static float stream_sample(const uint8_t *bytes) {
+    int value=bytes[0]+256*bytes[1];
+    return (value>=32768 ? value-65536 : value)/32768.f;
+}
+
+// The main thread retains unconsumed bytes. As for local decoder refills,
+// never hold the device lock while converting or copying into the free span.
+uint64_t eg_stream_write(const uint8_t *data,size_t bytes) {
+    PCM *p=stream_pcm;
+    if (!p || bytes<4 || !IsAudioDeviceReady()) return 0;
+    eg_audio_lock();
+    unsigned begin=p->written;
+    unsigned space=PCM_CAPACITY-(begin-history(p));
+    if (space>p->end-begin) space=p->end-begin;
+    eg_audio_unlock();
+    unsigned count=bytes/4<space ? (unsigned)(bytes/4) : space;
+    if (!count) return 0;
+    for (unsigned j=0;j<count;j++,data+=4) {
+        p->samples[(begin+j)&PCM_MASK]=(Stereo){stream_sample(data),stream_sample(data+2)};
+    }
+    eg_audio_lock();
+    p->written=begin+count;
+    if (p->written>stream_frames) stream_frames=p->written;
+    eg_audio_unlock();
+    return 4*count;
+}
+
+void eg_stream_end(void) {
+    if (!stream_pcm || !IsAudioDeviceReady()) return;
+    eg_audio_lock();
+    stream_frames=stream_pcm->end=stream_pcm->written;
+    eg_audio_unlock();
+}
+
+int eg_stream_pending(void) {
+    if (!stream_pcm || !IsAudioDeviceReady()) return 0;
+    eg_audio_lock();
+    int pending=mix.current==stream_pcm && !mix.paused && !ready(stream_pcm);
+    eg_audio_unlock();
+    return pending;
 }
 
 void eg_stop(void) {
@@ -163,6 +244,12 @@ void eg_pause(int paused) {
     eg_audio_unlock();
 }
 
+static void reset_cursor(PCM *p,unsigned frame,unsigned end) {
+    p->position=p->written=p->start=frame;
+    p->end=end;
+    p->step=p->hop=p->buffering=0;
+}
+
 void eg_seek(float seconds) {
     if (!IsAudioDeviceReady()) return;
     eg_unprepare();
@@ -173,16 +260,18 @@ void eg_seek(float seconds) {
     mix.reserve_gain=1;
     mix.tail=NULL;
     atomic_fetch_add(&flush,1);
+    if (p && p==stream_pcm) {
+        unsigned frame=(unsigned)fmin(stream_frames,fmax(0,(double)seconds*p->rate));
+        reset_cursor(p,frame,UINT32_MAX);
+    }
     eg_audio_unlock();
     collect_decks();
-    if (!p) return;
+    if (!p || p==stream_pcm) return;
     for (int i=0;i<3;i++) if (&decks[i].pcm==p) {
         Music music=decks[i].music;
         unsigned frame=(unsigned)fmin(music.frameCount,fmax(0,(double)seconds*p->rate));
         SeekMusicStream(music,(float)frame/p->rate);
-        p->position=p->written=p->start=frame;
-        p->end=music.frameCount;
-        p->step=p->hop=p->buffering=0;
+        reset_cursor(p,frame,music.frameCount);
         refill(p,music);
     }
 }
@@ -220,7 +309,11 @@ float eg_time(int which) {
     if (!IsAudioDeviceReady()) return 0;
     eg_audio_lock();
     PCM *p=mix.current;
-    float value=p ? (float)((which ? p->end : p->position)/p->rate) : 0;
+    float value=0;
+    if (p) {
+        unsigned length=p==stream_pcm ? stream_frames : p->end;
+        value=(float)((which ? length : p->position)/p->rate);
+    }
     eg_audio_unlock();
     return value;
 }

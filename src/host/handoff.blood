@@ -17,6 +17,7 @@ priv fn audio_path(t: Track) -> str {
 priv fn request_analysis(mut p: Player, id: u64) {
     if p.analysis.lookup(id).is_some() { return }
     let t = p.lib.songs[id]
+    if stream_id(t.path).is_some() { return }
     let measure = !t.gain_tag && t.gain_db == 0
     if !measure && !p.lib.beats && !p.lib.adaptive { return }
     let _ = p.analysis.insert(id,Analysis {})
@@ -43,7 +44,7 @@ priv fn plan_handoff(mut p: Player) needs { Desk } {
     let .Some(pos) = p.handoff.pos else { return }
     let .Some(next) = p.lib.queue.get_cloned(pos) else { return }
     let song = p.lib.songs[next]
-    if song.missing || song.blocked { return }
+    if song.missing || song.blocked || stream_id(song.path).is_some() { return }
     // A prepared deck starts at zero. Use the seek-aware start path for
     // bookmarked episodes so no opening audio leaks through a crossfade.
     if song.bookmark > 0 { return }

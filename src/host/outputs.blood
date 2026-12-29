@@ -59,10 +59,9 @@ priv fn restore_output(mut p: Player, index: i32) -> bool needs { Desk } {
     }
     let id = current(p.lib) ?? return false
     let song = p.lib.songs[id]
-    let file = if song.decoded.is_empty() { song.path.clone() } else { song.decoded.clone() }
-    if Desk.load(file,0) == 0 { return false }
+    if !open_audio(song) { return false }
     if !p.playing { Desk.pause(1) }
-    p.length = Desk.time(1)
+    p.length = track_length(song)
     let seconds = p.elapsed
     jump(mut p,seconds)
     true

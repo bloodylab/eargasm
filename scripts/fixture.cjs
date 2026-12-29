@@ -3,6 +3,7 @@
 const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
+const stream = require("./stream-fixture.cjs");
 const root = process.env.EARGASM_HOME;
 const replies = {
   jelly: { Items: [{ Id: "id", Name: "Title", AlbumArtist: "Band" }] },
@@ -13,6 +14,7 @@ const audio = fs.readFileSync("assets/0.mp3");
 let ready = 0;
 for (const [index, name] of Object.keys(replies).entries()) {
   const server = http.createServer((req, res) => {
+    if (name === "jelly" && stream(req, res)) return;
     if (require("./episodes.cjs")(req,res)) return;
     const headers = req.rawHeaders.reduce((out, key, i, all) =>
       i % 2 ? out : out + key + ": " + all[i+1] + "\n", "");

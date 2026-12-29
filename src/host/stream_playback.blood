@@ -1,0 +1,103 @@
+namespace eargasm
+
+// The queue holds a stable public ID. A particular occurrence and seek own
+// the pipe, unread PCM and terminal event, even on repeat of the same ID.
+priv struct StreamSession {
+    ticket: u64 = 0
+    deck: u64 = 0
+    seeks: u64 = 0
+    active: bool = false
+    finished: bool = false
+    failure: str = ""
+    samples: Vec<u8> = []
+    used: u64 = 0
+}
+
+priv fn open_audio(song: Track) -> bool needs { Desk } {
+    // At first open the resolver may not have supplied a duration yet.
+    // Keep the entire native seek range available until the decoder ends.
+    if stream_id(song.path).is_some() { return Desk.stream_load(86400) == 1 }
+    Desk.load(audio_path(song),0) == 1
+}
+
+priv fn track_length(song: Track) -> f32 needs { Desk } {
+    if stream_id(song.path).is_some() { song.duration.to_f32() } else { Desk.time(1) }
+}
+
+priv fn stream_waiting(p: Player) -> bool needs { Desk } {
+    p.playing && p.stream.active && Desk.stream_pending() != 0
+}
+
+priv fn stream_fallback(mut p: Player, move track: Track) needs { Desk, std.sys.Fs } {
+    let path = track.path.clone()
+    let _ = merge_track(mut p,"",move track)
+    let id = p.paths.lookup(path)
+    if id is .Some(i) && !p.lib.songs[i].blocked && !p.lib.songs[i].missing {
+        let resume = p.playing
+        p.lib.queue[p.lib.cursor] = i
+        start(mut p,p.lib.cursor)
+        if !resume && p.playing { toggle(mut p) }
+        refresh(mut p)
+        if remote_view(p) && !browsing_episodes(p) { p.local_hits = local_matches(p.lib,p.remote) }
+        return
+    }
+    halt(mut p)
+    notify(mut p,"No playable library match for this stream.")
+}
+
+priv fn feed_stream(mut p: Player, requests: std.sync.Channel<StreamRequest>, replies: std.sync.Channel<StreamReply>) -> bool needs { Desk } {
+    let id: Option<u64> = if p.loaded { current(p.lib) } else { .None }
+    let video = if id is .Some(i) { stream_id(p.lib.songs[i].path) ?? "" } else { "" }
+    let active = !video.is_empty()
+    let changed = false
+    if active != p.stream.active || (active && (p.stream.deck != p.deck_serial || p.stream.seeks != p.seeks)) {
+        let ticket = p.stream.ticket + 1
+        let frame = if active { (Desk.time(0).to_f64() * STREAM_RATE.to_f64()).to_u64() } else { 0 }
+        // A full mailbox already has a cancellation waiting. Retry next tick
+        // without applying anything owned by the superseded playhead.
+        if requests.try_send(StreamRequest { ticket, video:move video, frame }).is_err() { return false }
+        p.stream = StreamSession { ticket, deck:p.deck_serial, seeks:p.seeks, active }
+        changed = true
+    }
+    for _ in 0..STREAM_BLOCKS {
+        if p.stream.used < p.stream.samples.len() {
+            let wrote = Desk.stream_write(p.stream.samples[p.stream.used..])
+            p.stream.used += wrote
+            if p.stream.used < p.stream.samples.len() { break }
+            p.stream.samples.clear()
+            p.stream.used = 0
+        }
+        let .Ok(reply) = replies.try_recv() else { break }
+        if !active || reply.ticket != p.stream.ticket || p.stream.finished { continue }
+        let .Some(i) = id else { continue }
+        changed = true
+        match move reply.event {
+            .Length(seconds) => if seconds > 0 {
+                p.length = seconds.to_f32()
+                p.lib.songs[i].duration = seconds
+                p.dirty = true
+            },
+            .Samples(data) => p.stream.samples = move data,
+            .End => {
+                Desk.stream_end()
+                p.stream.finished = true
+                p.length = Desk.time(1)
+                p.lib.songs[i].duration = (p.length + 0.5).to_u64()
+                p.dirty = true
+            },
+            .Failed(reason,initial) => {
+                if initial && p.connected {
+                    let t = p.lib.songs[i]
+                    let row = Remote { server:.Catalog, id:stream_id(t.path) ?? "", title:t.title.clone(), artist:t.artist.clone(), album:t.album.clone() }
+                    p.stream.failure = move reason
+                    p.pending.push(.StreamMatch(move row,p.stream.ticket))
+                } else {
+                    halt(mut p)
+                    notify(mut p,reason)
+                }
+                break
+            },
+        }
+    }
+    changed
+}

@@ -1,0 +1,129 @@
+namespace eargasm
+
+// Fetch one small window at a time. Curl enforces the route, TLS and byte
+// ceiling. The address never enters FFmpeg, the argument list or a file.
+priv const RANGE_SIZE: u64 = 262144
+priv const SOURCE_LIMIT: u64 = 8589934592
+
+priv struct AudioRange {
+    first: u64
+    total: u64
+    data: Vec<u8>
+}
+
+priv fn range_end(first: u64, total: u64) -> u64 {
+    first + std.num.min(RANGE_SIZE,total - first) - 1
+}
+
+priv fn range_size(header: str, first: u64, count: u64) -> Option<u64> {
+    if !header.starts_with("206:") || count == 0 || count > RANGE_SIZE { return .None }
+    let parts = header[4..].clone().split("|")
+    if parts.len() != 2 { return .None }
+    let kind = parts[0].lower().split(";")[0].trim()
+    if !kind.starts_with("audio/") && kind != "application/octet-stream" { return .None }
+    let fields = parts[1].trim().split("/")
+    if fields.len() != 2 { return .None }
+    let total = std.num.parse_u64(fields[1]) ?? return .None
+    if total > SOURCE_LIMIT || first >= total || count > total - first { return .None }
+    if fields[0] != "bytes $first-${first + count - 1}" { return .None }
+    .Some(total)
+}
+
+priv fn stream_range(source: YtFormat, first: u64, known: u64, requests: std.sync.Channel<StreamRequest>) -> Option<AudioRange> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let ceiling = if known == 0 { SOURCE_LIMIT } else { known }
+    if first >= ceiling || ceiling > SOURCE_LIMIT { return .None }
+    let last = range_end(first,ceiling)
+    let fixture = source.url.starts_with("http://127.0.0.1:19882/stream/") && std.sys.Env.var("EARGASM_FIXTURE") == .Some("1")
+    if !fixture && !enclosure_allowed(source.url,false) { return .None }
+    let cmd = std.sys.argv_command(["curl","--disable","--globoff","--proto",if fixture { "=http" } else { "=https" },
+        "-fsS","--max-filesize","$RANGE_SIZE","--connect-timeout","5","--max-time","12",
+        "-H","User-Agent: ${source.agent}","-r","$first-$last","--write-out","\n%{http_code}:%{content_type}|%header{content-range}",
+        "--variable","%EARGASM_MEDIA_URL","--expand-url","{{EARGASM_MEDIA_URL}}"])
+    if !fixture {
+        for arg in ["--location","--max-redirs","3","--proto-redir","=https"] { cmd.args.push(arg.clone()) }
+    }
+    cmd.env = .Some(transfer_env(source.url))
+    cmd.timeout_ns = 14000000000
+    let (bytes,ok) = stream_read(routed(move cmd,source.url),requests,RANGE_SIZE + 1024,false) ?? return .None
+    if !ok { return .None }
+    let split = bytes.len()
+    while split > 0 && bytes.len() - split < 1024 && bytes[split - 1] != 10 { split -= 1 }
+    if split == 0 || bytes[split - 1] != 10 { return .None }
+    let header = std.text.from_utf8_slice(bytes[split..]) ?? return .None
+    let total = range_size(header,first,split - 1) ?? return .None
+    if known != 0 && total != known { return .None }
+    bytes.truncate(split - 1)
+    .Some(AudioRange { first, total, data: move bytes })
+}
+
+// The local decoder sees one seekable HTTP resource. Only a GET for this
+// session's path is accepted. No request can choose a remote URL or headers.
+priv fn decoder_range(request: str, path: str, total: u64) -> Option<(u64,u64)> {
+    let lines = request.split("\r\n")
+    if total == 0 || lines[0] != "GET /$path HTTP/1.1" { return .None }
+    for line in lines {
+        let lower = line.lower()
+        if !lower.starts_with("range: bytes=") { continue }
+        let bounds = lower[13..].clone().split("-")
+        if bounds.len() != 2 { return .None }
+        let first = std.num.parse_u64(bounds[0]) ?? return .None
+        let last = if bounds[1].is_empty() { total - 1 } else { std.num.parse_u64(bounds[1]) ?? return .None }
+        if first >= total || last < first { return .None }
+        return .Some((first,std.num.min(last,total - 1)))
+    }
+    .None
+}
+
+priv struct DecoderRequest {
+    request: std.bytes.Bytes = std.bytes.Bytes.new()
+    offset: u64 = 0
+    limit: u64 = 0
+    pending: std.bytes.Bytes = std.bytes.Bytes.new()
+    sent: u64 = 0
+}
+
+@derive(Copy, Eq)
+priv enum Transfer { More, Close, Failed }
+
+priv fn decoder_step(mut state: DecoderRequest, peer: std.os.Fd, path: str, source: YtFormat,
+    head: AudioRange, mut window: Option<AudioRange>, requests: std.sync.Channel<StreamRequest>) -> Transfer needs { std.sys.Net, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    if state.limit == 0 {
+        match try std.sys.Net.recv_upto(peer,mut state.request,4096) {
+            .Err(e) => return if e.kind is .WouldBlock { .More } else { .Close },
+            .Ok(0) => return .Close,
+            .Ok(_) => {},
+        }
+        let text = state.request.to_str() ?? return .Close
+        if !text.ends_with("\r\n\r\n") { return if text.len() >= 4096 { .Close } else { .More } }
+        let (first,last) = decoder_range(text,path,head.total) ?? return .Close
+        state.offset = first
+        state.limit = last + 1
+        state.pending.push_str("HTTP/1.1 206 Partial Content\r\nAccept-Ranges: bytes\r\nContent-Range: bytes $first-$last/${head.total}\r\nContent-Length: ${last - first + 1}\r\nConnection: close\r\n\r\n")
+    }
+    if state.sent == state.pending.len() {
+        if state.offset == state.limit { return .Close }
+        state.pending.clear()
+        state.sent = 0
+        if state.offset < head.data.len() {
+            state.pending.push_bytes(head.data[state.offset..std.num.min(head.data.len(),state.limit)])
+        } else {
+            if !range_contains(window,state.offset) {
+                window = stream_range(source,state.offset,head.total,requests)
+            }
+            let .Some(block) = window else { return .Failed }
+            let start = state.offset - block.first
+            state.pending.push_bytes(block.data[start..std.num.min(block.data.len(),state.limit - block.first)])
+        }
+        state.offset += state.pending.len()
+    }
+    match try std.sys.Net.send_from(peer,state.pending,state.sent) {
+        .Err(e) => if !(e.kind is .WouldBlock) { return .Close },
+        .Ok(n) => state.sent += n,
+    }
+    .More
+}
+
+priv fn range_contains(window: Option<AudioRange>, at: u64) -> bool {
+    if window is .Some(block) { return at >= block.first && at - block.first < block.data.len() }
+    false
+}

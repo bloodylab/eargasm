@@ -21,6 +21,7 @@ priv fn path_index(l: Library) -> Map<str,u64> {
 priv fn watch_index(l: Library) -> Map<str,WatchFile> {
     let known: Map<str,WatchFile> = Map.new()
     for t in l.songs {
+        if stream_id(t.path).is_some() { continue }
         let _ = known.insert(t.path.clone(),WatchFile { revision: t.revision.clone(), missing: t.missing, decoded: t.decoded.clone() })
     }
     known

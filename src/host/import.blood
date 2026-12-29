@@ -62,6 +62,7 @@ priv enum Import {
     ServerLists(ServerListReply),
     News(u64,u64,Option<Vec<Remote>>),
     Saved(str,Option<Track>,AfterSave,u64),
+    StreamMatch(u64,Option<Track>),
     Analyzed(u64,str,str,Analysis),
     Listened(u64), ListenDenied(str),
     Lyrics(str,LyricReply),
@@ -176,6 +177,14 @@ priv fn drain(mut p: Player, requests: std.sync.Channel<Job>, lookups: std.sync.
             }
             continue
         }
+        if path is .StreamMatch(_,ticket) {
+            if p.loaded && ticket == p.stream.ticket && p.stream.deck == p.deck_serial && p.stream.seeks == p.seeks &&
+                requests.try_send(move path).is_err() {
+                halt(mut p)
+                notify(mut p,"Library search is busy. Try again shortly.")
+            }
+            continue
+        }
         let cider = path is .Cider(_,_)
         let key = if path is .Keep(t,_,_) { remote_key(t) } else { "" }
         if requests.try_send(move path) is .Err(_) {
@@ -224,19 +233,23 @@ priv fn drain(mut p: Player, requests: std.sync.Channel<Job>, lookups: std.sync.
             },
             .Unsupported => notify(mut p,"Cannot decode file. Install FFmpeg and retry."),
             .ScanState(busy) => p.scanning = busy,
+            .StreamMatch(ticket,song) => {
+                if !p.loaded || !p.stream.active || p.stream.ticket != ticket ||
+                    p.stream.deck != p.deck_serial || p.stream.seeks != p.seeks { continue }
+                if song is .Some(track) { stream_fallback(mut p,move track) }
+                else {
+                    halt(mut p)
+                    let reason = p.stream.failure.clone()
+                    notify(mut p,reason)
+                }
+            },
             .Saved(key,song,intent,ticket) => {
                 p.saving.retain { v => v != key }
                 if song is .Some(track) {
                     saved_track(mut p,move track,intent,ticket)
                     changed = true
                 } else if key.starts_with("catalog:") {
-                    // The site refuses a datacenter address outright until an
-                    // extractor names it, so a machine without one is told.
-                    if ticket == save_ticket(p,intent) {
-                        if yt_tool("yt-dlp").is_none() || yt_tool("deno").is_none() {
-                            notify(mut p,"Couldn’t play this song. Install yt-dlp and deno, or search your servers.")
-                        } else { notify(mut p,"Couldn’t play this song. Check your connection, or search your servers.") }
-                    }
+                    if ticket == save_ticket(p,intent) { notify(mut p,"Couldn’t find a matching song on your servers.") }
                 } else if key.starts_with("episode:") {
                     notify(mut p,"Couldn’t save the episode. Check your connection and FFmpeg.")
                 } else { notify(mut p,"Couldn’t save this track. Check your server connection.") }
@@ -272,6 +285,7 @@ priv fn drain(mut p: Player, requests: std.sync.Channel<Job>, lookups: std.sync.
 
 priv enum Job {
     Update(str,str,str),
+    StreamMatch(Remote,u64),
     Tracks(u64,str,str,str),
     ServerLists(ServerListRequest),
     News(u64,u64,str,str),
@@ -327,10 +341,17 @@ priv fn remote_job(job: Job, results: std.sync.Channel<Import>) needs { std.sys.
             }
             let _ = results.send(.Results(ticket,if ok { .Some(move rows) } else { .None }))
         },
+        .StreamMatch(remote,ticket) => {
+            let result = resolve_library_song(remote)
+            if result is .Some(song) {
+                inspect(mut song)
+                let _ = results.send(.StreamMatch(ticket,.Some(move song)))
+            } else { let _ = results.send(.StreamMatch(ticket,.None)) }
+        },
         .Keep(remote,intent,ticket) => {
             let result = if catalog_song(remote) { resolve_catalog_song(remote) } else { fetch(remote) }
             if result is .Some(song) {
-                if remote.server != .Episode { inspect(mut song) }
+                if remote.server != .Episode && stream_id(song.path).is_none() { inspect(mut song) }
                 let _ = results.send(.Saved(remote_key(remote),.Some(move song),intent,ticket))
             } else { let _ = results.send(.Saved(remote_key(remote),.None,intent,ticket)) }
         },

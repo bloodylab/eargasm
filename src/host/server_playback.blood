@@ -59,6 +59,7 @@ priv fn apply_library_action(mut p: Player, id: u64, intent: AfterSave) needs { 
 }
 
 priv fn remote_key(t: Remote) -> str {
+    if site_song(t) { return "catalog:youtube:${t.id}" }
     if catalog_song(t) { return "catalog:${song_key(t.artist,t.title) ?? ""}" }
     if !t.origin.is_empty() { return t.origin.clone() }
     if t.server == .Jellyfin { "j:${t.id}" } else { "s:${t.id}" }

@@ -27,6 +27,7 @@ services 5 2
 showcase 3 0
 statistics 3 0
 storage 7 2
+stream 8 2
 transport 6 1
 travel 3 0
 undo 4 1

@@ -203,7 +203,7 @@ priv fn transport(p: Player, mut a: Action, bottom: i32) needs { Desk } {
         if w >= 440 && id is .Some(i) {
             cover(p.lib,i,20,y,58)
             title(p.lib.songs[i].title,92,y + 7,16,WHITE,w - 342)
-            text(p.lib.songs[i].artist,92,y + 33,14,DIM,w - 342)
+            text(if stream_waiting(p) { "Buffering…" } else { p.lib.songs[i].artist },92,y + 33,14,DIM,w - 342)
             if link_hit(15,y,w - 266,58) { a = .Mini }
         }
         playback(mut a,p,if w < 440 { w / 2 } else { w - 141 },y + 29,true)
@@ -228,7 +228,7 @@ priv fn transport(p: Player, mut a: Action, bottom: i32) needs { Desk } {
         let (cx,sy,size) = dock_cover_bounds(d,bottom)
         cover(p.lib,i,cx,sy,size)
         Desk.system_text(t.title,x + 68,cy - 10,15,1,WHITE,room)
-        Desk.system_text(t.artist,x + 68,cy + 11,13,0,DIM,room)
+        Desk.system_text(if stream_waiting(p) { "Buffering…" } else { t.artist },x + 68,cy + 11,13,0,DIM,room)
         if link_hit(x + 10,cy - 24,room + 58,48) { a = .Back }
         if like_button(p,i,mid - 128,cy - 10,20,DIM) { a = .Like(i) }
     } else { Desk.system_text("No track selected",x + 16,cy,14,0,DIM,room + 52) }
@@ -260,7 +260,7 @@ priv fn wide_transport(p: Player, mut a: Action, d: Dock, bottom: i32, length: f
         let label = x + size + if d.compact { 9 } else { 14 }
         cover(p.lib,i,x,y,size)
         Desk.system_text(t.title,label,cy - 10,if d.compact { 14 } else { 16 },1,WHITE,heart_x - label - 10)
-        Desk.system_text(t.artist,label,cy + 11,if d.compact { 13 } else { 14 },0,DIM,heart_x - label - 10)
+        Desk.system_text(if stream_waiting(p) { "Buffering…" } else { t.artist },label,cy + 11,if d.compact { 13 } else { 14 },0,DIM,heart_x - label - 10)
         if link_hit(x,y,heart_x - x - 10,size) { a = .Go(.Playing) }
         if like_button(p,i,heart_x,cy - 11,22,DIM) { a = .Like(i) }
     } else { Desk.system_text("No track selected",d.left + 16,cy,14,0,DIM,heart_x - d.left + 6) }

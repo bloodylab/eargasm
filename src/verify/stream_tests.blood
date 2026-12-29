@@ -1,0 +1,262 @@
+namespace eargasm
+
+priv layer FixtureAudio: CatalogAudio {
+    fn resolve(video: str, _requests: std.sync.Channel<StreamRequest>) -> AudioOffer {
+        let base = "http://127.0.0.1:19882/stream"
+        if video == "long0000000" { return .Ready(YtFormat { url:"$base/long", ext:"m4a", seconds:29557, agent:"fixture" }) }
+        if video == "short000000" { return .Ready(YtFormat { url:"$base/short", ext:"webm", seconds:6, agent:"fixture" }) }
+        if video == "stall000000" { return .Ready(YtFormat { url:"$base/stall", ext:"m4a", seconds:12, agent:"fixture" }) }
+        if video == "login000000" { return .LoginRequired }
+        .Unavailable
+    }
+}
+
+test "stream windows reject shifted short inconsistent or non audio replies" {
+    assert range_size("206:audio/mp4|bytes 40-59/60",40,20) == .Some(60)
+    assert range_size("206:audio/webm; codecs=opus|bytes 0-19/200",0,20) == .Some(200)
+    assert range_size("206:audio/mp4|bytes 40-59/60",40,19).is_none()
+    assert range_size("206:audio/mp4|bytes 40-59/60",41,20).is_none()
+    assert range_size("206:audio/mp4|bytes 40-59/50",40,20).is_none()
+    assert range_size("206:text/html|bytes 40-59/60",40,20).is_none()
+    assert range_size("200:audio/mp4|bytes 40-59/60",40,20).is_none()
+    assert range_size("206:audio/mp4|bytes 0-262144/900000",0,262145).is_none()
+    assert range_end(20,21) == 20
+    assert range_end(10,900000) == 262153
+    let seek = "GET /abc HTTP/1.1\r\nRange: bytes=999-\r\n\r\n"
+    assert decoder_range(seek,"abc",1000) == .Some((999,999))
+    assert decoder_range(seek,"xyz",1000).is_none()
+    assert decoder_range(seek,"abc",999).is_none()
+    assert decoder_range("GET /abc HTTP/1.1\r\nRange: bytes=7-11\r\n\r\n","abc",10) == .Some((7,9))
+}
+
+priv fn await_pcm(replies: std.sync.Channel<StreamReply>, ticket: u64) -> u64 {
+    for _ in 0..128 {
+        let .Ok(reply) = replies.recv_timeout(10000000000) else { return 0 }
+        if reply.ticket != ticket { continue }
+        match reply.event {
+            .Samples(bytes) => {
+                for b in bytes { if b != 0 { return bytes.len() } }
+            },
+            .Length(seconds) => assert seconds > 0,
+            .End | .Failed(_,_) => return 0,
+        }
+    }
+    0
+}
+
+@tag("loopback")
+test "catalog streams begin before completion and seek by range" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.sys.Env.var("EARGASM_FIXTURE") != .Some("1") { return }
+        let log = std.path.join(std.sys.Env.var("EARGASM_HOME") ?? return,"stream.requests")
+        let requests = std.sync.Channel.new<StreamRequest>(4)
+        let replies = std.sync.Channel.new<StreamReply>(STREAM_BLOCKS)
+        defer std.sync.Channel.release(move requests)
+        defer std.sync.Channel.release(move replies)
+        scope {
+            let job = fork { provide { std.sys.Env.Snapshot, FixtureAudio } { stream_worker(requests,replies) } }
+            assert requests.try_send(StreamRequest { ticket:1,video:"long0000000",frame:0 }).is_ok()
+            let first = await_pcm(replies,1)
+            let buffered = await_pcm(replies,1)
+            let startup = std.sys.Fs.read_text(log) ?? ""
+            // Pull two minutes of decoded audio without waiting for wall time.
+            let consumed = first + buffered
+            while consumed < 120 * STREAM_RATE * 4 {
+                let count = await_pcm(replies,1)
+                if count == 0 { break }
+                consumed += count
+            }
+            let continued = std.sys.Fs.read_text(log) ?? ""
+            assert requests.try_send(StreamRequest { ticket:2,video:"long0000000",frame:29553 * STREAM_RATE }).is_ok()
+            let deep = await_pcm(replies,2)
+            let after = std.sys.Fs.read_text(log) ?? ""
+            assert requests.try_send(StreamRequest { ticket:3,video:"short000000",frame:4 * STREAM_RATE }).is_ok()
+            let short = await_pcm(replies,3)
+            let finished = false
+            while replies.recv_timeout(2000000000) is .Ok(reply) {
+                if reply.ticket == 3 && reply.event is .End { finished = true; break }
+            }
+            let home = std.path.parent(log) ?? ""
+            let stalled = std.path.join(home,"stalled")
+            assert requests.try_send(StreamRequest { ticket:4,video:"stall000000",frame:0 }).is_ok()
+            for _ in 0..200 {
+                if std.sys.Fs.exists(stalled) ?? false { break }
+                if replies.recv_timeout(10000000) is .Ok(_) { break }
+            }
+            let started = std.sys.Clock.now()
+            assert requests.try_send(StreamRequest { ticket:5,video:"short000000",frame:0 }).is_ok()
+            let resumed = await_pcm(replies,5)
+            let delay = std.sys.Clock.now() - started
+            assert requests.try_send(StreamRequest { ticket:6,video:"login000000",frame:0 }).is_ok()
+            let explained = false
+            while replies.recv_timeout(2000000000) is .Ok(reply) {
+                if reply.ticket == 6 && reply.event is .Failed(reason,initial) {
+                    explained = initial && reason.contains("sign-in")
+                    break
+                }
+            }
+            requests.close()
+            replies.close()
+            std.tasks.Task.join_ok(move job)
+            assert first > 0 && buffered > 0
+            assert consumed >= 120 * STREAM_RATE * 4 && continued.contains("long 262144 524287 ")
+            assert deep > 0
+            assert short > 0 && finished
+            assert resumed > 0 && delay < 3000000000 && explained
+            assert std.sys.Fs.exists(std.path.join(home,"cancelled")) ?? false
+            assert !startup.is_empty() && startup.lines().len() <= 4
+            let jumped = false
+            for line in after.lines() {
+                let fields = line.split(" ")
+                if fields.len() != 4 || fields[0] != "long" { continue }
+                let start = std.num.parse_u64(fields[1])?
+                let end = std.num.parse_u64(fields[2])?
+                let total = std.num.parse_u64(fields[3])?
+                assert total > 52428800 && end >= start && end - start < RANGE_SIZE
+                if start > total - 1048576 { jumped = true }
+            }
+            assert jumped && after.lines().len() <= 8
+        }
+    }
+}
+
+test "playlist queue stores a replayable ID without a signed link or an offline file" {
+    provide { Desk, std.sys.Host } {
+        provide { std.sys.MemFs, YtHome } {
+            let p = Player { page:.Search, provider:.TrackList, lib:initial() }
+            p.paths = path_index(p.lib)
+            p.remote = [Remote { server:.Catalog, id:"-ong0000000", title:"Quiet test", artist:"", album:"" }]
+            let requests = std.sync.Channel.new<Job>(4)
+            let replies = std.sync.Channel.new<Import>(4)
+            defer std.sync.Channel.release(move requests)
+            defer std.sync.Channel.release(move replies)
+            dispatch(mut p,.ServerTrack(0,false))
+            let _ = drain(mut p,requests,requests,replies)
+            let .Ok(job) = requests.try_recv() else { assert false
+                return }
+            remote_job(job,replies)
+            assert drain(mut p,requests,requests,replies)
+            assert p.lib.queue == [0,1,2,3] && !p.playing && !p.loaded
+            assert p.local_hits.is_empty() && !p.saving.contains(remote_key(p.remote[0]))
+            let restored = std.json.decode<Library>(std.json.encode(p.lib))?
+            assert valid(restored) && stream_id(restored.songs[3].path) == .Some("-ong0000000")
+            assert restored.songs[3].decoded.is_empty() && !(std.sys.Fs.exists("/fixture/home/offline") ?? false)
+            assert !video_id("é000000000") && stream_id("youtube:..").is_none()
+            assert stream_id("/music/youtube:long0000000").is_none()
+            assert stream_id("youtube:long0000000?sig=bad").is_none()
+            let .Some(offer) = yt_line("m4a|29557|https://media.example.org/stream") else { assert false
+                return }
+            assert offer.seconds == 29557 && offer.ext == "m4a"
+        }
+    }
+}
+
+priv fn heard_stream(mut p: Player, streams: std.sync.Channel<StreamRequest>, audio: std.sync.Channel<StreamReply>, at: f32) -> bool needs { Desk, std.sys.Fs, std.sys.Clock } {
+    let _ = Desk.probe(1)
+    for _ in 0..500 {
+        let _ = feed_stream(mut p,streams,audio)
+        pump(mut p)
+        if !p.loaded || !p.playing { return false }
+        if p.elapsed > at + 0.05 && Desk.probe(2) > 0 { return true }
+        Desk.wait(4)
+    }
+    false
+}
+
+@tag("device")
+test "a seek discards pending samples and stale stream failures and a fallback respects pause" {
+    provide { Desk, std.sys.Host } {
+        let p = Player { lib:initial(), connected:true }
+        defer Desk.close_audio()
+        let _ = Desk.probe(1)
+        p.lib.songs.push(Track { path:"youtube:long0000000", title:"Long test", artist:"Example", album:"", duration:29557 })
+        p.lib.queue = [3,0,3]
+        p.paths = path_index(p.lib)
+        let jobs = std.sync.Channel.new<Job>(4)
+        let results = std.sync.Channel.new<Import>(4)
+        let streams = std.sync.Channel.new<StreamRequest>(4)
+        let audio = std.sync.Channel.new<StreamReply>(STREAM_BLOCKS)
+        defer std.sync.Channel.release(move jobs)
+        defer std.sync.Channel.release(move results)
+        defer std.sync.Channel.release(move streams)
+        defer std.sync.Channel.release(move audio)
+        start(mut p,0)
+        assert feed_stream(mut p,streams,audio)
+        let old = p.stream.ticket
+        p.stream.samples = [1,2,3,4,5,6,7,8]
+        p.stream.used = 4
+        dispatch(mut p,.Seek(3.0))
+        for event in [StreamEvent.Length(1),.Failed("stale",true),.End] {
+            assert audio.try_send(StreamReply { ticket:old, event:event.clone() }).is_ok()
+        }
+        assert feed_stream(mut p,streams,audio)
+        assert p.loaded && p.playing && !p.stream.finished && p.stream.samples.is_empty()
+        assert p.length == 29557.0 && p.pending.is_empty() && p.stream.ticket != old
+        assert results.try_send(.StreamMatch(old,.None)).is_ok()
+        assert drain(mut p,jobs,jobs,results) && p.loaded
+        dispatch(mut p,.Select(2))
+        assert feed_stream(mut p,streams,audio)
+        let ticket = p.stream.ticket
+        assert audio.try_send(StreamReply { ticket, event:.Failed("fixture",true) }).is_ok()
+        assert feed_stream(mut p,streams,audio)
+        let _ = drain(mut p,jobs,jobs,results)
+        assert jobs.try_recv() is .Ok(.StreamMatch(_,_))
+        dispatch(mut p,.Toggle)
+        assert results.try_send(.StreamMatch(ticket,.Some(p.lib.songs[1].clone()))).is_ok()
+        assert drain(mut p,jobs,jobs,results)
+        assert !p.playing && p.loaded && p.lib.cursor == 2 && p.lib.queue == [3,0,1]
+    }
+}
+
+@tag("device")
+test "playlist Play drives streamed PCM through the native mixer and rejects stale audio" {
+    provide { Desk, std.sys.Host, std.tasks.PoolTasks } {
+        if std.sys.Env.var("EARGASM_FIXTURE") != .Some("1") { return }
+        let p = Player { page:.Search, provider:.TrackList, lib:initial() }
+        defer Desk.close_audio()
+        let _ = Desk.probe(1)
+        p.paths = path_index(p.lib)
+        p.remote = [Remote { server:.Catalog, id:"long0000000", title:"Long test", artist:"Example", album:"" }]
+        let jobs = std.sync.Channel.new<Job>(4)
+        let results = std.sync.Channel.new<Import>(4)
+        let streams = std.sync.Channel.new<StreamRequest>(4)
+        let audio = std.sync.Channel.new<StreamReply>(STREAM_BLOCKS)
+        defer std.sync.Channel.release(move jobs)
+        defer std.sync.Channel.release(move results)
+        defer std.sync.Channel.release(move streams)
+        defer std.sync.Channel.release(move audio)
+        dispatch(mut p,.ServerTrack(0,true))
+        let _ = drain(mut p,jobs,jobs,results)
+        let .Ok(job) = jobs.try_recv() else { assert false
+            return }
+        remote_job(job,results)
+        assert drain(mut p,jobs,jobs,results) && p.loaded && p.playing
+        assert current(p.lib) == .Some(3) && p.lib.songs[3].path == "youtube:long0000000"
+        pump(mut p)
+        assert !p.counted && p.listened_ms == 0 && p.elapsed == 0.0
+        scope {
+            let decoder = fork { provide { std.sys.Env.Snapshot, FixtureAudio } { stream_worker(streams,audio) } }
+            let heard = heard_stream(mut p,streams,audio,0.0)
+            let length = p.length
+            dispatch(mut p,.Toggle)
+            let paused = Desk.time(0)
+            Desk.wait(30)
+            let stable = !p.playing && Desk.time(0) == paused
+            let ticket = p.stream.ticket
+            dispatch(mut p,.Seek(29553.0))
+            dispatch(mut p,.Toggle)
+            let sought = heard_stream(mut p,streams,audio,29553.0)
+            let owned = p.stream.ticket != ticket && p.elapsed < 29555.0
+            dispatch(mut p,.Select(0))
+            let _ = feed_stream(mut p,streams,audio)
+            streams.close()
+            audio.close()
+            std.tasks.Task.join_ok(move decoder)
+            assert heard && length == 29557.0
+            assert stable && sought && owned
+            assert !p.stream.active && p.loaded && current(p.lib) == .Some(0)
+            assert p.length > 10.0 && p.length < 60.0
+            assert !std.json.encode(p.lib).contains("127.0.0.1")
+        }
+    }
+}

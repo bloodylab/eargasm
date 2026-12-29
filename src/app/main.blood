@@ -11,7 +11,7 @@ priv fn continuous_motion(p: Player, now: f64) -> bool {
 
 /// The host clock enters the view here. Capture mode advances a fixed clock
 /// instead, so artwork QA exercises the same shader on every run.
-priv fn window(args: Vec<str>, dir: str, requests: std.sync.Channel<Job>, lookups: std.sync.Channel<Job>, results: std.sync.Channel<Import>) -> u8 needs { Desk, Vault, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock } {
+priv fn window(args: Vec<str>, dir: str, requests: std.sync.Channel<Job>, lookups: std.sync.Channel<Job>, results: std.sync.Channel<Import>, streams: std.sync.Channel<StreamRequest>, audio: std.sync.Channel<StreamReply>) -> u8 needs { Desk, Vault, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock } {
     let begin = std.perf.now_ns()
     let path = state_path()
     let dev = args.get_cloned(0) == .Some("--dev-window")
@@ -123,6 +123,7 @@ priv fn window(args: Vec<str>, dir: str, requests: std.sync.Channel<Job>, lookup
             p.eq_compare = false
             invalid = true
         }
+        if feed_stream(mut p,streams,audio) { invalid = true }
         pump(mut p)
         if !checking {
             if update_accent(mut accent,p.lib) { invalid = true }
@@ -438,17 +439,25 @@ pub fn main() -> u8 {
         let requests = std.sync.Channel.new<Job>(256)
         let lookups = std.sync.Channel.new<Job>(8)
         let results = std.sync.Channel.new<Import>(128)
+        let streams = std.sync.Channel.new<StreamRequest>(4)
+        let audio = std.sync.Channel.new<StreamReply>(STREAM_BLOCKS)
         let status: u8 = 0
         scope {
             let job = fork { provide { std.sys.Env.Snapshot, Vault, AccountEnv } { worker(requests,results) } }
             let search = fork { provide { std.sys.Env.Snapshot, Vault, AccountEnv } { lookup_worker(lookups,results) } }
-            status = instance(args,requests,lookups,results)
+            let decoder = fork { provide { std.sys.Env.Snapshot, YouTubeAudio } { stream_worker(streams,audio) } }
+            status = instance(args,requests,lookups,results,streams,audio)
+            streams.close()
+            audio.close()
             lookups.close()
             requests.close()
             results.close()
             std.tasks.Task.join_ok(move job)
             std.tasks.Task.join_ok(move search)
+            std.tasks.Task.join_ok(move decoder)
         }
+        std.sync.Channel.release(move streams)
+        std.sync.Channel.release(move audio)
         std.sync.Channel.release(move requests)
         std.sync.Channel.release(move lookups)
         std.sync.Channel.release(move results)
@@ -456,10 +465,10 @@ pub fn main() -> u8 {
     }
 }
 
-priv fn instance(args: Vec<str>, requests: std.sync.Channel<Job>, lookups: std.sync.Channel<Job>, results: std.sync.Channel<Import>) -> u8 needs { Desk, Vault, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Clock } {
+priv fn instance(args: Vec<str>, requests: std.sync.Channel<Job>, lookups: std.sync.Channel<Job>, results: std.sync.Channel<Import>, streams: std.sync.Channel<StreamRequest>, audio: std.sync.Channel<StreamReply>) -> u8 needs { Desk, Vault, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Clock } {
     let op = args.get_cloned(0) ?? ""
     if op == "--capture" || op == "--pictures" || op == "--frames" {
-        return window(args,"",requests,lookups,results)
+        return window(args,"",requests,lookups,results,streams,audio)
     }
     let home = std.path.parent(state_path()) ?? return 3
     let dir = std.path.join(home,"control")
@@ -481,7 +490,7 @@ priv fn instance(args: Vec<str>, requests: std.sync.Channel<Job>, lookups: std.s
         let result = try std.sys.Fs.with_lock(lock,.ExclusiveNonBlocking) {
             if playlist_operation(args) { return transfer_playlist(args,state_path()) }
             if op == "--import-library" { return migrate(args.get_cloned(1) ?? return 2,state_path()) }
-            provide { AccountEnv } { window(args,dir,requests,lookups,results) }
+            provide { AccountEnv } { window(args,dir,requests,lookups,results,streams,audio) }
         }
         match move result {
             .Ok(code) => return code,

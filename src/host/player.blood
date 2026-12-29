@@ -29,6 +29,7 @@ pub struct Player {
     wave_phase: f32 = 0.60
     wave_level: f32 = 0.0
     deck_serial: u64 = 0
+    stream: StreamSession = StreamSession {}
     undo: Option<QueueUndo> = .None
     playhead: Playhead = Playhead {}
     upcoming: u64 = 0
@@ -331,7 +332,7 @@ priv fn load_song(mut p: Player, id: u64, stop_on_error: bool) -> bool needs { D
         return false
     }
     if !prepare_output(mut p) { return false }
-    if Desk.load(audio_path(p.lib.songs[id]),0) == 0 {
+    if !open_audio(p.lib.songs[id]) {
         if stop_on_error { halt(mut p) }
         notify(mut p, "Can’t play this file. Check the format and audio output.")
         return false
@@ -358,7 +359,7 @@ priv fn adopt(mut p: Player, at: u64) needs { Desk, std.sys.Fs } {
     p.playing = true
     p.lib.cursor = at
     p.lib.resume = 0
-    p.length = Desk.time(1)
+    p.length = track_length(p.lib.songs[id])
     p.elapsed = Desk.time(0)
     p.playhead = Playhead {}
     p.lib.songs[id].duration = std.num.clamp(p.length, 0.0, 864000.0).to_u64()
@@ -466,8 +467,9 @@ priv fn pump(mut p: Player) needs { Desk, std.sys.Fs, std.sys.Clock } {
         p.peak = 0.0
         return
     }
-    track_listening(mut p,(Desk.now() * 1000.0).to_u64())
-    plan_handoff(mut p)
+    let waiting = Desk.stream_pending() != 0
+    if waiting { p.tick_ms = 0 } else { track_listening(mut p,(Desk.now() * 1000.0).to_u64()) }
+    if !waiting && (!p.stream.active || p.stream.finished) { plan_handoff(mut p) }
     let gain = if p.lib.muted { 0.0 } else { p.lib.volume.to_f32() / 100.0 }
     let db: i32 = 0
     if p.lib.level && current(p.lib) is .Some(id) {
@@ -481,8 +483,10 @@ priv fn pump(mut p: Player) needs { Desk, std.sys.Fs, std.sys.Clock } {
     p.elapsed = std.num.max(0.0, Desk.time(0))
     bookmark(mut p.lib,p.elapsed.to_u64(),alive == 0 || alive == 2)
     p.peak = 0.87 * p.peak + 0.13 * Desk.time(2)
-    follow_listen(mut p)
-    follow_server_listen(mut p)
+    if !waiting {
+        follow_listen(mut p)
+        follow_server_listen(mut p)
+    }
     if alive == 2 && p.handoff.pos is .Some(pos) {
         adopt(mut p,pos)
     } else if alive == 0 { skip(mut p,true,false) }
