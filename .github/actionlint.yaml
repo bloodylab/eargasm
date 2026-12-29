@@ -1,5 +1,0 @@
-# actionlint 1.7.12 predates GitHub's hosted Ubuntu 26.04 ARM image.
-# This extends only the linter's list of recognized labels.
-# https://github.com/actions/runner-images#available-images
-self-hosted-runner:
-  labels: [ubuntu-26.04-arm]

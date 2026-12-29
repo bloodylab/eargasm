@@ -29,10 +29,12 @@ jobs:
           - os: macos-15
             platform: macos-arm64
             sha: d057a989731a975d68da322a5cee546b72dff5a0553ae9a7df0bf3cdbe2bf028
-          - os: ubuntu-latest
+          # Link both Linux binaries against glibc 2.39. Newer images can
+          # require libm symbols unavailable on Ubuntu 24.04 and Debian 13.
+          - os: ubuntu-24.04
             platform: linux-x86_64
             sha: 48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6
-          - os: ubuntu-26.04-arm
+          - os: ubuntu-24.04-arm
             platform: linux-arm64
             sha: 5dfb7513c951b806aa32caf6c2bfedefd07e509571634624f5f27062ad219870
           - os: windows-latest
@@ -115,10 +117,12 @@ jobs:
         run: scripts/package
       - if: runner.os == 'macOS'
         run: scripts/check-install --mac
-      - if: runner.os == 'Linux'
+      - name: Check the installed player on the minimum glibc version
+        if: runner.os == 'Linux'
         env:
           PLATFORM: ${{ matrix.platform }}
         run: |
+          getconf GNU_LIBC_VERSION | grep -Fx 'glibc 2.39'
           export HOME="$RUNNER_TEMP/installer test"
           export XDG_DATA_HOME="$HOME/.local/share"
           mkdir -p "$HOME/.local/bin"
@@ -129,7 +133,7 @@ jobs:
           rm "$HOME/.local/bin/eargasm"
           "$installer"
           "$installer"
-          test -x "$HOME/.local/bin/eargasm"
+          LD_BIND_NOW=1 "$HOME/.local/bin/eargasm" version
           test -s "$XDG_DATA_HOME/eargasm/assets/liquid.fs"
       - name: Test, build and inspect the Windows package
         if: runner.os == 'Windows'
