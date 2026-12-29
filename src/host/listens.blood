@@ -85,6 +85,7 @@ priv fn enqueue_listen(mut q: Listens, move item: Listen) {
 }
 
 priv fn follow_listen(mut p: Player) needs { std.sys.Clock } {
+    if p.private_track || p.private_session { return }
     if p.listens.path.is_empty() || p.listens.heard || p.listens.refused { return }
     let id = current(p.lib) ?? return
     if p.lib.demos && id < 3 { return }
@@ -171,6 +172,7 @@ priv fn flush_listens(mut p: Player, requests: std.sync.Channel<Job>) needs { De
         notify(mut p,"Can’t save ListenBrainz queue. Retrying in 10 seconds.")
         return
     }
+    if p.private_session { return }
     if p.listens.refused || p.listens.waiting.is_empty() || p.listens.sending > 0 || Desk.now() < p.listens.retry_at || requests.len() > 0 { return }
     let n = std.num.min(p.listens.batch,p.listens.waiting.len())
     let body = listen_body(p.listens.waiting,n,false)
@@ -187,7 +189,7 @@ priv fn listen_config(token: str, body: str) -> Option<str> {
 
 priv fn listen_request() -> std.sys.Command {
     let cmd = std.sys.argv_command(["curl","--disable","--silent","--proto","=https","--connect-timeout","4","--max-time","10",
-        "--max-filesize","65536","--header","Content-Type: application/json","--user-agent","Eargasm/0.1.1",
+        "--max-filesize","65536","--header","Content-Type: application/json","--user-agent","Eargasm/0.1.2",
         "--write-out","%{http_code}","--config","-","https://api.listenbrainz.org/1/submit-listens"])
     cmd.timeout_ns = 12000000000
     cmd

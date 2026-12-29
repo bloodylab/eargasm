@@ -2,7 +2,7 @@ accent 3 0
 adaptive 3 0
 bookmarks 3 0
 calendar 2 0
-catalog 3 0
+catalog 4 0
 chrome 13 0
 commands 8 0
 demos 4 0
@@ -16,6 +16,7 @@ listens 4 0
 loading 3 0
 outputs 4 0
 playhead 4 0
+private 5 0
 pulse 4 0
 queue 19 0
 response 6 0
@@ -26,3 +27,6 @@ showcase 3 0
 statistics 3 0
 storage 7 2
 transport 6 1
+travel 3 0
+undo 4 1
+updates 10 0

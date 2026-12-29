@@ -5,9 +5,10 @@
   Built in Blood for macOS, Windows and Linux.</p>
   <p>
     <a href="https://github.com/bloodylab/eargasm/actions/workflows/check.yml"><img alt="Native build and CI status" src="https://github.com/bloodylab/eargasm/actions/workflows/check.yml/badge.svg?branch=main"></a>
-    <a href="https://github.com/bloodylab/eargasm/releases"><img alt="Release 0.1.1" src="https://img.shields.io/badge/release-0.1.1-ff305e?labelColor=251921"></a>
-    <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.25"><img alt="Blood 0.0.25" src="https://img.shields.io/badge/Blood-0.0.25-c82046?labelColor=251921"></a>
-    <a href="docs/verification.md"><img alt="158 Z3 proofs" src="https://img.shields.io/badge/Z3-158%20proofs-943453?labelColor=251921"></a>
+    <a href="https://github.com/bloodylab/eargasm/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/bloodylab/eargasm?color=ff305e&amp;labelColor=251921"></a>
+    <a href="docs/releases/v0.1.2.md"><img alt="Source 0.1.2" src="https://img.shields.io/badge/source-0.1.2-ff305e?labelColor=251921"></a>
+    <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26"><img alt="Blood 0.0.26" src="https://img.shields.io/badge/Blood-0.0.26-c82046?labelColor=251921"></a>
+    <a href="docs/verification.md"><img alt="181 Z3 proofs" src="https://img.shields.io/badge/Z3-181%20proofs-943453?labelColor=251921"></a>
   </p>
   <p>
     <a href="#install"><strong>Get Eargasm</strong></a> &nbsp;·&nbsp;
@@ -25,23 +26,28 @@ Drop a folder onto the window, pick a track and press <kbd>F11</kbd>. Eargasm tu
 <a id="install"></a>
 ## 📦 Install
 
-[Download the latest release](https://github.com/bloodylab/eargasm/releases/latest) or read the [v0.1.1 release notes](docs/releases/v0.1.1.md). For a development build, sign in to GitHub, open a successful [Native checks run](https://github.com/bloodylab/eargasm/actions/workflows/check.yml?query=branch%3Amain+is%3Asuccess) and download the `eargasm-*` artifact for your platform.
+[Download the latest release](https://github.com/bloodylab/eargasm/releases/latest) or see [what’s coming in 0.1.2](docs/releases/v0.1.2.md). For a development build, sign in to GitHub, open a successful [Native checks run](https://github.com/bloodylab/eargasm/actions/workflows/check.yml?query=branch%3Amain+is%3Asuccess) and download the `eargasm-*` artifact for your platform.
 
 | Platform | Archive | Start listening |
 | --- | --- | --- |
 | 🍎 macOS 15+ · Apple Silicon | [**Mac DMG**](https://github.com/bloodylab/eargasm/releases/latest/download/Eargasm-macos-arm64.dmg) · [ZIP](https://github.com/bloodylab/eargasm/releases/latest/download/Eargasm-macos-arm64.zip) | Open the DMG, drag **Eargasm** to **Applications**, eject the disk and launch the installed copy. |
-| 🪟 Windows · x64 | [`Eargasm-windows-x86_64.zip`](https://github.com/bloodylab/eargasm/releases/latest/download/Eargasm-windows-x86_64.zip) | Extract the whole folder and launch **Eargasm.exe**. Keep the adjacent **assets** folder. |
+| 🪟 Windows · x64 | [Portable ZIP](https://github.com/bloodylab/eargasm/releases/latest/download/Eargasm-windows-x86_64.zip) | Extract the entire folder and open **Eargasm.exe**. |
 | 🐧 Linux · x86-64 | [`Eargasm-linux-x86_64.tar.gz`](https://github.com/bloodylab/eargasm/releases/latest/download/Eargasm-linux-x86_64.tar.gz) | Extract and run `./eargasm` in the folder, or run `./install` for a per-user desktop entry. |
 | 🐧 Linux · ARM64 | [`Eargasm-linux-arm64.tar.gz`](https://github.com/bloodylab/eargasm/releases/latest/download/Eargasm-linux-arm64.tar.gz) | Use the same steps on an AArch64 system. |
 
-<details>
-<summary>Preview the Mac installer</summary>
+### In development · 0.1.2
 
-![The Eargasm disk image in Finder with a glowing pulse arrow from the app to the Applications folder](docs/install-macos.png)
+The Windows installer and signed updates are in the development build. The current public release predates these features. Windows Setup installs for your account, creates a Start menu shortcut and offers a desktop shortcut.
 
-The ZIP contains the same app. Extract it and move **Eargasm.app** to **Applications** before setting up the [optional CLI](#cli).
+**Install from the terminal** on Linux or an Apple Silicon Mac with curl and a POSIX shell. This command works with the current public archives and the script in this checkout.
 
-</details>
+```sh
+sh ./install.sh
+```
+
+[Inspect the script](install.sh) before running it. It checks the archive against the published SHA-256 checksum and installs for your account without sudo.
+
+**Updates** · Open **Settings → Desktop → Software updates**. Packaged builds check daily. Choose **Install & Restart** when you’re ready. You can turn off automatic checks and check manually at any time. The updater verifies a signed release manifest and the archive digest before installation.
 
 **Code signing.** macOS builds are ad hoc signed and unnotarized. Windows builds are unsigned. If your system blocks a download, you can [build locally](#build-from-source).
 
@@ -53,7 +59,7 @@ Compare the archive digest with `SHA256SUMS` from the same release or the **chec
 | System | Command |
 | --- | --- |
 | macOS | `shasum -a 256 Eargasm-macos-arm64.dmg` |
-| Windows PowerShell | `Get-FileHash .\Eargasm-windows-x86_64.zip -Algorithm SHA256` |
+| Windows PowerShell | `Get-FileHash .\Eargasm-windows-x86_64-setup.exe -Algorithm SHA256` |
 | Linux | `sha256sum Eargasm-linux-*.tar.gz` |
 
 The renderer requires OpenGL 3.3. On Linux, use a recent glibc distribution with X11 or XWayland. Zenity enables the folder chooser. Dragging files works without it.
@@ -77,6 +83,7 @@ The three included tracks let you try the player immediately. Manage them under 
 [Explore the full gallery →](docs/gallery.md)
 
 - **Playback** · MP3, FLAC, WAV and Ogg Vorbis play directly. Choose gapless transitions, a fixed crossfade or a mix guided by beat and energy analysis. Adjust pitch and speed independently.
+- **Queue** · Undo a replacement or a clear to return to the previous song and position. Turn on private listening in General settings to pause history, play counts and scrobbling.
 - **Library** · Watch folders, sort and rearrange columns, group playlists, import or export M3U files and restore one of seven recent snapshots.
 - **Lyrics** · Follow line and word timestamps in LRC files, add a translation sidecar, click a line to seek or Shift-click to copy a range. Online lookup is opt-in.
 - **Appearance** · Pick a palette, choose a custom color or follow the album artwork. Adjust glass and blur, choose a mini-player shape and switch the timeline between Pulse, Line and Spectrum.
@@ -84,7 +91,7 @@ The three included tracks let you try the player immediately. Manage them under 
 
 ## 🌍 Beyond your folders
 
-Browse charts for 68 countries, new releases, podcasts and artists you follow. Catalog results can play a matching local track or open the provider. Podcast episodes download before playback and remember their own position.
+Browse charts for 68 countries, new releases, podcasts and artists you follow. Catalog results let you play or queue a matching local track, look for a unique copy on connected servers, or open the provider. Podcast episodes download before playback and remember their own position.
 
 Connect **Jellyfin** or **OpenSubsonic** in **Settings → Desktop → Accounts**. Save music locally, browse remote playlists and preview matches before confirming changes. ListenBrainz reporting and control of a separate local Cider session are optional.
 
@@ -123,7 +130,7 @@ eargasm timer 30
 <a id="build-from-source"></a>
 ## 🛠️ Build from source
 
-Install [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25), Clang 16+, Git and an authenticated GitHub CLI. The macOS and Linux checks use Z3. Building the Mac installer also requires Python 3.11+ with venv and the Xcode command line tools. See the [build guide](docs/guide.md#build-from-source) for platform packages and device tests.
+Install [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26), Clang 16+, Git and an authenticated GitHub CLI. The macOS and Linux checks use Z3. Packaging requires Node.js and Go 1.24 or newer for the separate update helper. Building the Mac installer also requires Python 3.11+ with venv and the Xcode command line tools. See the [build guide](docs/guide.md#build-from-source) for platform packages and device tests.
 
 ```sh
 gh repo clone bloodylab/eargasm
@@ -156,6 +163,6 @@ blood build -o eargasm.exe
 
 [GitHub Actions](.github/workflows/check.yml) builds four packages on GitHub-hosted runners. Pushing a tag that matches the package version starts a release. The workflow checks the version, archives and SHA-256 digests before publishing the downloads.
 
-The [verification suite](docs/verification.md) checks 158 properties across 28 Z3 models, including queue reordering, seek bounds and layout spacing. Device tests exercise rendering and playback separately.
+The [verification suite](docs/verification.md) checks 181 properties across 32 Z3 models, including queue reordering, seek bounds and layout spacing. Device tests exercise rendering and playback separately.
 
 [Architecture](ARCHITECTURE.md) · [Measurements](perf/README.md) · [Contributor guide](AGENTS.md) · [Credits and asset licenses](docs/guide.md#credits)

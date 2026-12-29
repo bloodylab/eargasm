@@ -25,6 +25,7 @@ priv fn toggle_demos(mut p: Player) needs { Desk, std.sys.Fs } {
         return
     }
     if (removed || before.is_none()) && current(p.lib) is .Some(id) { select_lyrics(mut p,id) }
+    p.undo = .None
     p.paths = path_index(p.lib)
     p.analysis = Map.new()
     p.heart_track = .None

@@ -1,0 +1,41 @@
+namespace eargasm
+
+priv fn update_label(u: Updates) -> str {
+    if u.path.is_empty() { return "Unavailable" }
+    match u.phase {
+        .Idle => "Version ${u.version}",
+        .Current => "Up to date",
+        .Available => "${u.target} available",
+        .Checking => "Checking…",
+        .Installing => "Preparing…",
+        .Failed => "Check failed",
+        .InstallFailed => "Install failed",
+    }
+}
+
+priv fn updates_panel(p: Player, mut a: Action, x: i32, y: i32, w: i32) needs { Desk } {
+    let u = p.updates
+    settings_header(mut a,"Software updates","Done",-1,.Back,x,y,w)
+    let available = !u.path.is_empty()
+    let status = if !available { "Updates are unavailable in this build." } else {
+        match u.phase {
+            .Idle => "Check for a newer release of Eargasm.",
+            .Current => "Eargasm is up to date.",
+            .Available => "Eargasm ${u.target} is available.",
+            .Checking => "Checking for updates…",
+            .Installing => "Preparing ${u.target}… Eargasm will restart when ready.",
+            .Failed => "Couldn’t check for updates. Try again later.",
+            .InstallFailed => "Couldn’t install ${u.target}. Try again later.",
+        }
+    }
+    Desk.system_text("Eargasm ${u.version}",x + 12,y + 83,20,1,WHITE,w - 24)
+    Desk.system_text(status,x + 12,y + 115,15,0,DIM,w - 24)
+    if !available { return }
+    if u.phase != .Checking && u.phase != .Installing {
+        if tab("Check for Updates",x + 12,y + 144,172,38,14,false) { a = .CheckUpdates }
+        if (u.phase == .Available || u.phase == .InstallFailed) && tab("Install & Restart",x + 196,y + 144,164,38,14,true) { a = .InstallUpdate }
+    }
+    Desk.box(x + 12,y + 209,w - 24,1,0,LINE)
+    option(mut a,x,y + 224,w,IC_TIMER,"Automatic checks",enabled(p.lib.auto_updates),.AutoUpdates)
+    Desk.system_text("Check once a day. You choose when to install.",x + 12,y + 288,14,0,DIM,w - 24)
+}

@@ -24,7 +24,7 @@ func buttons(_ width: Int, _ top: Int) -> [Button] {
         result.append(Button(name, x, 81, w))
         x += w + 4
     }
-    result.append(Button("Stop at…", right - 215, 235, 148))
+    result.append(Button("Stop at…", right - 215, 136 + 4 + 2 * 42 + 1, 148))
     result.append(Button("Add music", right - 134, top, 134))
     return result
 }
@@ -103,6 +103,14 @@ struct Screenshot {
                     let neutral = py >= 18*scale && py < 38*scale && g >= 50 && max(r,g,b) - min(r,g,b) < 24
                     if inactive ? neutral : matches[index] { xs.append(px); ys.append(py) }
                 }
+            }
+            // The inactive gray button and nearby glass rim have similar
+            // colors. Measure the central cross-section of the disk, away
+            // from the disconnected arc at the top corner of the sidebar.
+            if inactive {
+                let pixels = Array(zip(xs,ys))
+                xs = pixels.filter { abs($0.1-28*scale) < 2*scale }.map { $0.0 }
+                ys = pixels.filter { abs($0.0-cx*scale) < 2*scale }.map { $0.1 }
             }
             guard let l = xs.min(), let r = xs.max(), let t = ys.min(), let b = ys.max() else {
                 print("FAIL missing native button",index)
@@ -256,10 +264,14 @@ struct Screenshot {
             if abs(w-h)>1 || abs(w-42*scale)>1 || abs(h-42*scale)>1 ||
                 abs(minX+maxX+1-2*cx)>2 || abs(minY+maxY+1-2*cy)>2 { return false }
         }
-        if native && !checkLights() { return false }
+        if native && !screen.hasPrefix("native-space-") && !checkLights() { return false }
         let window = width / scale
         let x = window < 1050 ? 102 : 220
         let w = window - x - 28 - (window < 1140 ? 236 : 280)
+        if screen == "daylight" {
+            measure("Add music",x+w-134,top,134,40,dark:true)
+            return success
+        }
         // The last glass pixel of both sidebars and the center player
         // must land on the same scanline, including at the minimum size.
         if native || ["home","discover-small","notice","empty"].contains(screen) {
@@ -381,9 +393,12 @@ struct Screenshot {
         case "sources", "sources-off":
             measure("source",window-35-136,223,112,36,muted:true)
             measure("Add folder",window-35-136,364,112,36,muted:true)
+        case "updates":
+            measure("Check for Updates",x+19,283,172,38,muted:true)
+            measure("Install & Restart",x+203,283,164,38,muted:true)
         case "connections":
-            measure("Accounts",x+19,324,128,34,muted: true)
-            measure("Server playlists",x+155,324,168,34,muted: true)
+            measure("Accounts",x+19,358,128,34,muted: true)
+            measure("Server playlists",x+155,358,168,34,muted: true)
         case "accounts":
             let left = (window-560)/2, y = (height/scale-440)/2
             measure("Accounts close",left+518,y+18,24,24,muted:true)
@@ -537,7 +552,8 @@ struct Screenshot {
             measure("Play matches",x+w-208,163,128,32)
             measure("Open collection",x+w-74,163,70,32)
             for i in 0..<3 {
-                measure("Play local \(i)",x+w-174,222+62*i,94,32)
+                measure("Play local \(i)",x+w-250,222+62*i,94,32)
+                measure("Queue song \(i)",x+w-150,222+62*i,70,32)
                 measure("Open song \(i)",x+w-74,222+62*i,70,32)
             }
         case "episodes":

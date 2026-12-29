@@ -11,6 +11,5 @@ priv fn proxy_controls(p: Player, mut a: Action, x: i32, y: i32, w: i32) needs {
     if segment("Custom",-1,left + 208,y,102,36,14,manual) { a = .Proxy(2) }
     let note = if manual { v.clone() } else if v == "direct" { "Connect directly to online services." }
         else { "Use the network environment inherited at launch." }
-    text(note,x + 12,y + 48,14,DIM,w - 30)
-    text("Local connections always bypass the proxy.",x + 12,y + 73,14,DIM,w - 30)
+    text("$note  ·  Local connections bypass the proxy.",x + 12,y + 47,14,DIM,w - 30)
 }

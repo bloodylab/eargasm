@@ -34,7 +34,7 @@ const overview = read('README.md')
 const pkg = read('package.blood')
 const models = read('src/verify/proofs.txt').trim().split(/\r?\n/)
 const proofs = models.reduce((sum, row) => sum + Number(row.split(/\s+/)[1]), 0)
-for (const [field, label] of [['version', 'release'], ['toolchain', 'Blood']]) {
+for (const [field, label] of [['version', 'source'], ['toolchain', 'Blood']]) {
   const version = pkg.match(new RegExp(field + ': "([^"]+)"'))[1]
   assert.ok(overview.includes('/badge/' + label + '-' + version + '-'), 'Stale ' + label + ' badge')
 }

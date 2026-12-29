@@ -49,6 +49,7 @@ priv fn inspect(mut t: Track) needs { std.sys.Process, std.sys.Fs, std.sys.Env }
 }
 
 priv enum Import {
+    Updated(bool,UpdateReply),
     ServerReported,
     Tracks(u64,Option<TrackPage>),
     ServerLists(ServerListReply),
@@ -182,6 +183,13 @@ priv fn drain(mut p: Player, requests: std.sync.Channel<Job>, lookups: std.sync.
         let .Ok(msg) = results.try_recv() else { break }
         received = true
         match move msg {
+            .Updated(install,reply) => {
+                let checking = p.updates.phase == .Checking
+                finish_update(mut p,install,move reply)
+                if checking && p.updates.phase == .Available && (p.page != .Settings || p.settings_tab != 17) {
+                    notify(mut p,"Eargasm ${p.updates.target} is available in Desktop settings")
+                }
+            },
             .ServerLists(reply) => server_list_finish(mut p,move reply),
             .News(ticket,index,batch) => receive_news(mut p,ticket,index,batch),
             .Analyzed(id,path,revision,data) => {
@@ -214,6 +222,8 @@ priv fn drain(mut p: Player, requests: std.sync.Channel<Job>, lookups: std.sync.
                 if song is .Some(track) {
                     saved_track(mut p,move track,intent,ticket)
                     changed = true
+                } else if key.starts_with("catalog:") {
+                    if ticket == save_ticket(p,intent) { notify(mut p,"No unique copy available. Try searching your servers.") }
                 } else if key.starts_with("episode:") {
                     notify(mut p,"Couldn’t save the episode. Check your connection and FFmpeg.")
                 } else { notify(mut p,"Couldn’t save this track. Check your server connection.") }
@@ -248,6 +258,7 @@ priv fn drain(mut p: Player, requests: std.sync.Channel<Job>, lookups: std.sync.
 }
 
 priv enum Job {
+    Update(str,str,str),
     Tracks(u64,str,str,str),
     ServerLists(ServerListRequest),
     News(u64,u64,str,str),
@@ -260,6 +271,9 @@ priv enum Job {
 
 priv fn remote_job(job: Job, results: std.sync.Channel<Import>) needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     match job {
+        .Update(path,version,target) => {
+            let _ = results.send(.Updated(!target.is_empty(),run_update(path,version,target)))
+        },
         .Tracks(ticket,id,token,credit) => { let _ = results.send(.Tracks(ticket,browse_tracks(id,token,credit))) },
         .ServerLists(req) => { let _ = results.send(.ServerLists(server_list_run(req))) },
         .News(ticket,index,artist,market) => {
@@ -301,7 +315,8 @@ priv fn remote_job(job: Job, results: std.sync.Channel<Import>) needs { std.sys.
             let _ = results.send(.Results(ticket,if ok { .Some(move rows) } else { .None }))
         },
         .Keep(remote,intent,ticket) => {
-            if fetch(remote) is .Some(song) {
+            let result = if catalog_song(remote) { resolve_catalog_song(remote) } else { fetch(remote) }
+            if result is .Some(song) {
                 if remote.server != .Episode { inspect(mut song) }
                 let _ = results.send(.Saved(remote_key(remote),.Some(move song),intent,ticket))
             } else { let _ = results.send(.Saved(remote_key(remote),.None,intent,ticket)) }

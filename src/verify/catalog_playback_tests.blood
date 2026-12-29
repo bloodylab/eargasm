@@ -1,0 +1,54 @@
+namespace eargasm
+
+test "catalog playback requires one exact connected library match" {
+    let wanted = song_key("Band","Title") ?? ""
+    let a = Remote { server:.Jellyfin,id:"1",origin:"j:1",title:"TITLE",artist:" Band ",album:"Demo" }
+    let b = Remote { server:.Subsonic,id:"2",origin:"s:2",title:"Title",artist:"Band",album:"Demo" }
+    let c = Remote { server:.Subsonic,id:"3",origin:"s:3",title:"Title (Live)",artist:"Band",album:"Demo" }
+    assert unique_server_match(wanted,[c.clone()]).is_none()
+    assert unique_server_match(wanted,[a.clone(),b.clone()]).is_none()
+    assert unique_server_match(wanted,[c.clone(),a.clone()]) is .Some(row) && row.id == "1"
+    b.origin = ""
+    assert unique_server_match(wanted,[b.clone()]).is_none()
+}
+
+test "catalog queue uses a local copy first and never queues an excluded song" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { page:.Search,connected:true,lib:initial() }
+        lookup(mut p,.Catalog,"Title",0)
+        receive_lookup(mut p,p.lookup.ticket,.Some([
+            Remote { server:.Catalog,id:"local-song",title:"Vermilion",artist:"Eargasm Originals",album:"" },
+            Remote { server:.Catalog,id:"remote-song",title:"Title",artist:"Band",album:"" }]))
+        p.pending.clear()
+        assert !can_resolve(p,0) && can_resolve(p,1)
+        dispatch(mut p,.ServerTrack(0,false))
+        assert p.lib.queue == [0,1,2,0] && p.pending.is_empty()
+        p.lib.songs[0].blocked = true
+        dispatch(mut p,.ServerTrack(0,false))
+        assert p.lib.queue == [0,1,2,0] && p.pending.is_empty()
+        dispatch(mut p,.ServerTrack(1,true))
+        let ticket = p.server_ticket
+        dispatch(mut p,.ServerTrack(1,true))
+        assert p.pending.len() == 1 && p.server_ticket == ticket
+        dispatch(mut p,.Clear)
+        assert p.server_ticket != ticket
+        p.connected = false
+        assert !can_resolve(p,1)
+    }
+}
+
+@tag("loopback")
+test "catalog playback resolves only from authenticated loopback libraries" {
+    provide { std.sys.Host } {
+        if std.sys.Env.var("EARGASM_FIXTURE") != .Some("1") { return }
+        if server_base(.Jellyfin) != .Some("http://127.0.0.1:19882") ||
+            server_base(.Subsonic) != .Some("http://127.0.0.1:19883") { return }
+        let query = Remote { server:.Catalog,id:"never-a-server-id",title:"Catalog demo",artist:"Band",album:"" }
+        let .Some(result) = resolve_catalog_song(query) else { assert false
+            return }
+        assert result.server_origin == server_origin(.Jellyfin,"http://127.0.0.1:19882","catalog")
+        assert std.sys.Fs.read(result.path)? == std.sys.Fs.read("assets/0.mp3")?
+        query.artist = "Other"
+        assert resolve_catalog_song(query).is_none()
+    }
+}

@@ -110,7 +110,10 @@ priv fn keys(mut p: Player) -> Action needs { Desk } {
             if remote_view(p) && p.remote.is_empty() { return .Idle }
             if !p.remote.is_empty() && has_tracks(p.provider) { return .Tracks(0) }
             if !p.remote.is_empty() && p.provider == .Jellyfin { return .ServerTrack(0,true) }
-            if !p.remote.is_empty() && p.local_hits.contains(0) { return .Matched(0) }
+            if can_resolve(p,0) { return .ServerTrack(0,true) }
+            if !p.remote.is_empty() && p.local_hits.contains(0) {
+                return if catalog_song(p.remote[0]) { .ServerTrack(0,true) } else { .Matched(0) }
+            }
             if !p.remote.is_empty() && p.provider == .Episode && !p.remote[0].enclosure.is_empty() { return .Episode(0,true) }
             if !p.remote.is_empty() { return if p.provider == .Podcast { .Episodes(0) } else { .Download(0) } }
             if browsing_episodes(p) { return .Idle }

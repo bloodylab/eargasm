@@ -1,0 +1,104 @@
+namespace eargasm
+
+test "software updates accept only newer canonical versions and operation-specific replies" {
+    assert update_reply("1.2.3",false,"current\r\n") is .Current
+    assert update_reply("1.2.3",true,"ready\n") is .Ready
+    assert update_reply("1.2.3",false,"ready\n") is .Error
+    for output in [" ready","ready\n\n","ready\nerror","error\nready"] {
+        assert update_reply("1.2.3",true,output) is .Error
+    }
+    assert update_reply("1.2.3",true,"available 1.2.4") is .Error
+    for v in ["1.2.3","1.2.2","1.1.99","0.99.99","1.2.04","v2.0.0","2.0","2.0.0-beta","2.0.0\nready","2.0.0.0","2.0.18446744073709551616"] {
+        assert update_reply("1.2.3",false,"available $v") is .Error
+    }
+    for v in ["1.2.4","1.10.0","2.0.0"] {
+        let reply = update_reply("1.2.3",false,"available $v\n")
+        assert reply is .Available(target) && target == v
+    }
+}
+
+test "software updates persist opt-out and throttle checks across restarts" {
+    let l = std.json.decode<Library>("{\"demos\":false}")?
+    assert l.auto_updates && l.update_checked == 0
+    assert !update_due(true,100,99) && !update_due(true,100,86499)
+    assert update_due(true,100,86500) && !update_due(false,100,86500)
+    let p = Player { lib:move l }
+    let requests = std.sync.Channel.new<Job>(1)
+    assert !submit_update(mut p,requests,90000,true)
+    p.updates.path = "/fixture/eargasm-update"
+    assert !submit_update(mut p,requests,90000,false)
+    assert submit_update(mut p,requests,90000,true)
+    assert p.dirty && p.lib.update_checked == 90000
+    finish_update(mut p,false,.Error)
+    assert !submit_update(mut p,requests,90001,true)
+    provide { Desk, std.sys.MemFs } { dispatch(mut p,.AutoUpdates) }
+    assert !submit_update(mut p,requests,180000,true)
+    requests.close()
+    std.sync.Channel.release(move requests)
+    let saved = std.json.decode<Library>(std.json.encode(p.lib))?
+    assert !saved.auto_updates && saved.update_checked == 90000
+}
+
+test "software updates keep one request across navigation and require explicit install before quit" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { lib:initial(), page:.Settings, settings_tab:17, updates:Updates { path:"/fixture/eargasm-update", version:"1.2.3" } }
+        let requests = std.sync.Channel.new<Job>(1)
+        dispatch(mut p,.InstallUpdate)
+        assert !p.updates.pending
+        dispatch(mut p,.CheckUpdates)
+        dispatch(mut p,.Tab(3))
+        dispatch(mut p,.Tab(17))
+        assert submit_update(mut p,requests,100,false)
+        dispatch(mut p,.CheckUpdates)
+        assert !submit_update(mut p,requests,102,false)
+        assert p.updates.phase == .Checking
+        let first = requests.try_recv()
+        assert first is .Ok(.Update(_,v,t)) && v == "1.2.3" && t.is_empty()
+        finish_update(mut p,true,.Ready)
+        assert !p.quitting && p.updates.phase == .Checking
+        finish_update(mut p,false,.Available("1.2.4"))
+        assert !p.quitting && !p.updates.pending && requests.len() == 0
+        dispatch(mut p,.InstallUpdate)
+        assert submit_update(mut p,requests,105,false)
+        let second = requests.try_recv()
+        assert second is .Ok(.Update(_,v,t)) && v == "1.2.3" && t == "1.2.4"
+        dispatch(mut p,.CheckUpdates)
+        assert !p.updates.pending
+        finish_update(mut p,true,.Error)
+        assert !p.quitting && p.updates.phase == .InstallFailed
+        dispatch(mut p,.InstallUpdate)
+        assert submit_update(mut p,requests,108,false)
+        finish_update(mut p,true,.Ready)
+        assert p.quitting
+        requests.close()
+        std.sync.Channel.release(move requests)
+    }
+}
+
+@tag("device")
+test "software updates pass separate arguments to a helper with spaces in its path and reject failure status" {
+    if std.os.target() == .Windows { return }
+    provide { std.sys.Host } {
+        let path = std.sys.Fs.resolve("target/update fixture ${std.sys.Process.pid()}-${std.perf.now_ns()}")?
+        let script = "#!/bin/sh\n"
+        script.push("expected=${std.sys.Process.pid()}\n")
+        script.push(r#"[ "$PPID" = "$expected" ] || exit 2
+case "$EARGASM_UPDATE_PROXY $*" in
+"direct check 1.2.3"|"socks5h://localhost:9000 install 1.2.3 1.2.4"|"system check 1.2.3"|"system install 1.2.3 1.2.5") ;;
+*) exit 3 ;;
+esac
+case "$# $*" in
+"2 check 1.2.3") echo 'available 1.2.4' ;;
+"3 install 1.2.3 1.2.4") echo ready ;;
+*) echo ready; exit 1 ;;
+esac
+"#)
+        std.sys.write_text(path,script)?
+        defer { std.sys.Fs.remove(path) ?? () }
+        let _ = std.sys.Process.run(std.sys.argv_command(["/bin/chmod","700",path.clone()]))?
+        assert invoke_update(UpdateHelper { path:path.clone(),proxy:"system" },"1.2.3","") is .Available(v) && v == "1.2.4"
+        assert invoke_update(UpdateHelper { path:path.clone(),proxy:"direct" },"1.2.3","") is .Available(_)
+        assert invoke_update(UpdateHelper { path:path.clone(),proxy:"socks5h://localhost:9000" },"1.2.3","1.2.4") is .Ready
+        assert run_update(path,"1.2.3","1.2.5") is .Error
+    }
+}

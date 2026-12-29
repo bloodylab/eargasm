@@ -30,7 +30,7 @@ if [ "${1:-}" = --device ]; then
         clang -mmacosx-version-min=15.0 -fobjc-arc -Wall -Wextra -Werror -framework Cocoa src/host/macos/window.m src/verify/window_tests.m -o target/window-buttons
         target/window-buttons
         width=$(sips -g pixelWidth target/compact.png | awk '/pixelWidth/ {print $2}')
-        swift scripts/check-controls.swift --scale "$((width / 840))" target/settings.png target/compact.png target/home.png target/keys.png target/discover.png target/library.png target/search.png target/markets.png target/playlist.png target/stats.png target/podcasts.png target/episodes.png target/outputs.png target/calibration.png target/releases.png target/stage.png target/menu.png target/liked.png target/discover-small.png target/notice.png target/notice-light.png target/shimmer.png target/shimmer-late.png target/shimmer-still.png target/shimmer-light.png target/tracks.png target/smart.png target/new-playlist.png target/rename-playlist.png target/delete-playlist.png target/schedule.png target/proxy.png target/save-preset.png target/connections.png target/accounts.png target/server-lists.png target/colors.png target/themes.png target/sources.png target/sources-off.png target/empty.png target/record.png target/record-queue.png target/record-lyrics.png target/progress.png target/feedback.png target/scene-picker.png target/visual-settings.png target/eq.png target/tide.png
+        swift scripts/check-controls.swift --scale "$((width / 840))" target/settings.png target/compact.png target/home.png target/daylight.png target/keys.png target/discover.png target/library.png target/search.png target/markets.png target/playlist.png target/stats.png target/podcasts.png target/episodes.png target/outputs.png target/calibration.png target/releases.png target/stage.png target/menu.png target/liked.png target/discover-small.png target/notice.png target/notice-light.png target/shimmer.png target/shimmer-late.png target/shimmer-still.png target/shimmer-light.png target/tracks.png target/smart.png target/new-playlist.png target/rename-playlist.png target/delete-playlist.png target/schedule.png target/proxy.png target/save-preset.png target/updates.png target/connections.png target/accounts.png target/server-lists.png target/colors.png target/themes.png target/sources.png target/sources-off.png target/empty.png target/record.png target/record-queue.png target/record-lyrics.png target/progress.png target/feedback.png target/scene-picker.png target/visual-settings.png target/eq.png target/tide.png
     fi
     target/eargasm --pictures
     bloodshot qa --frames target/frames --fps 60 --strict-health --flicker --json >target/qa.json
@@ -42,6 +42,7 @@ if [ "${1:-}" = --device ]; then
     grep -q '"flash_violations":0' target/qa-halo.json
     grep -q '"total_pops":0' target/qa-halo.json
     target/eargasm --pictures --tide
+    node scripts/check-tide.cjs
     bloodshot qa --frames target/tide-frames --fps 60 --strict-health --flicker --json >target/qa-tide.json
     grep -q '"passed":true' target/qa-tide.json
     grep -q '"flash_violations":0' target/qa-tide.json

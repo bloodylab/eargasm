@@ -80,11 +80,8 @@ priv fn record_stage(p: Player, mut a: Action, bottom: i32, id: u64) needs { Des
     let top = queue_origin(p)
     let count = p.lib.queue.len() - p.lib.cursor - 1
     let label = if count == 0 { "End of queue" } else if p.upcoming == 0 { "$count up next" } else { "$count up next  ·  ${listened_text(p.upcoming * 1000)}" }
-    Desk.system_text(label,left + 16,top - 22,14,0,DIM,width - 104)
-    if p.lib.queue.len() > 1 {
-        Desk.caption("Clear",-1,left + width - 68,top - 38,50,32,14,0,-1,PINK)
-        if link_hit(left + width - 70,top - 38,62,32) { a = .Clear }
-    }
+    let end = queue_buttons(p,mut a,left + width,top - 37)
+    Desk.system_text(label,left + 16,top - 22,14,0,DIM,end - left - 16)
     queue_rows(p,mut a,left,top,width,bottom - top - 20,bottom)
 }
 

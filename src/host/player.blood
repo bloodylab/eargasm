@@ -12,6 +12,7 @@ pub enum AccentDrag { Hue, Field }
 pub enum Prompt { Closed, Create, Rename, Rule, Delete, Schedule, Proxy, Preset }
 
 pub struct Player {
+    updates: Updates = Updates {}
     accounts: Accounts = Accounts {}
     server_lists: ServerLists = ServerLists {}
     lib: Library
@@ -27,6 +28,8 @@ pub struct Player {
     drag_gap: f32 = 0.0
     wave_phase: f32 = 0.60
     wave_level: f32 = 0.0
+    deck_serial: u64 = 0
+    undo: Option<QueueUndo> = .None
     playhead: Playhead = Playhead {}
     upcoming: u64 = 0
     video_for: Option<u64> = .None
@@ -88,6 +91,8 @@ pub struct Player {
     drag_tick: f64 = 0.0
     mini: bool = false
     loaded: bool = false
+    private_session: bool = false
+    private_track: bool = false
     listened_ms: u64 = 0
     listens: Listens = Listens {}
     server_heard: bool = false
@@ -314,16 +319,26 @@ priv fn halt(mut p: Player) needs { Desk } {
 
 priv fn start(mut p: Player, at: u64) needs { Desk, std.sys.Fs } {
     let .Some(id) = p.lib.queue.get_cloned(at) else { return }
+    if !load_song(mut p,id,true) { return }
+    begin_song(mut p,at)
+}
+
+priv fn load_song(mut p: Player, id: u64, stop_on_error: bool) -> bool needs { Desk } {
     if p.lib.songs[id].missing {
         notify(mut p,"File missing. Reconnect its folder and rescan.")
-        return
+        return false
     }
-    if !prepare_output(mut p) { return }
+    if !prepare_output(mut p) { return false }
     if Desk.load(audio_path(p.lib.songs[id]),0) == 0 {
-        halt(mut p)
+        if stop_on_error { halt(mut p) }
         notify(mut p, "Can’t play this file. Check the format and audio output.")
-        return
+        return false
     }
+    true
+}
+
+priv fn begin_song(mut p: Player, at: u64) needs { Desk, std.sys.Fs } {
+    let id = p.lib.queue[at]
     adopt(mut p,at)
 
     let saved = episode_position(p.lib.songs[id],p.lib.songs[id].bookmark)
@@ -336,12 +351,8 @@ priv fn adopt(mut p: Player, at: u64) needs { Desk, std.sys.Fs } {
     let id = p.lib.queue[at]
     p.handoff = Handoff {}
     p.loaded = true
-    p.listened_ms = 0
-    p.listens.began = 0
-    p.listens.heard = false
-    p.server_heard = false
-    p.tick_ms = 0
-    p.counted = false
+    p.deck_serial += 1
+    begin_listening(mut p)
     p.playing = true
     p.lib.cursor = at
     p.lib.resume = 0
@@ -404,6 +415,38 @@ priv fn skip(mut p: Player, automatic: bool, back: bool) needs { Desk, std.sys.F
     }
 }
 
+/// Manual starts and both decoder handoff paths converge in adopt.
+priv fn begin_listening(mut p: Player) {
+    p.private_track = p.private_session
+    p.listened_ms = 0
+    p.listens.began = 0
+    p.listens.heard = false
+    p.server_heard = false
+    p.tick_ms = 0
+    p.counted = false
+}
+
+priv fn track_listening(mut p: Player, now: u64) needs { Desk } {
+    if p.private_track || p.private_session { return }
+    // Integrate monotonic wall time, independent of seeks and playback speed.
+    let delta = heard_interval(p.tick_ms,now)
+    p.tick_ms = now
+    p.listened_ms += delta
+    if delta > 0 || !p.counted {
+        p.today = Desk.day()
+        accumulate(mut p.lib.days,p.today,delta,!p.counted)
+        if p.listened_ms % 30000 < delta { p.dirty = true }
+    }
+    // A seek can prepare a paused deck. Count only its first playback pump.
+    if !p.counted && current(p.lib) is .Some(id) {
+        p.counted = true
+        p.lib.songs[id].heard = p.today
+        remember(mut p.lib,id)
+        p.dirty = true
+        if p.page == .History || p.page == .Top || p.page == .Unplayed || p.page == .Playlist { refresh(mut p) }
+    }
+}
+
 priv fn pump(mut p: Player) needs { Desk, std.sys.Fs, std.sys.Clock } {
     Desk.equalizer(if p.lib.eq.active != p.eq_compare { eq_word(p.lib.eq.gains) } else { 0 })
     if p.loaded && Desk.output_status() < 0 {
@@ -421,24 +464,7 @@ priv fn pump(mut p: Player) needs { Desk, std.sys.Fs, std.sys.Clock } {
         p.peak = 0.0
         return
     }
-    // Integrate monotonic wall time, independent of seeks and playback speed.
-    let now = (Desk.now() * 1000.0).to_u64()
-    let delta = heard_interval(p.tick_ms,now)
-    p.tick_ms = now
-    p.listened_ms += delta
-    if delta > 0 || !p.counted {
-        p.today = Desk.day()
-        accumulate(mut p.lib.days,p.today,delta,!p.counted)
-        if p.listened_ms % 30000 < delta { p.dirty = true }
-    }
-    // A seek can prepare a paused deck. Count only its first playback pump.
-    if !p.counted && current(p.lib) is .Some(id) {
-        p.counted = true
-        p.lib.songs[id].heard = p.today
-        remember(mut p.lib,id)
-        p.dirty = true
-        if p.page == .History || p.page == .Top || p.page == .Unplayed || p.page == .Playlist { refresh(mut p) }
-    }
+    track_listening(mut p,(Desk.now() * 1000.0).to_u64())
     plan_handoff(mut p)
     let gain = if p.lib.muted { 0.0 } else { p.lib.volume.to_f32() / 100.0 }
     let db: i32 = 0

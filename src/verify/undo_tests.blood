@@ -1,0 +1,116 @@
+namespace eargasm
+
+test "queue undo restores exact occurrences, stopped resume and one level only" {
+    provide { Desk, std.sys.MemFs } {
+        for cursor in 0..5 {
+            let p = Player { lib:initial(),elapsed:17.0 }
+            p.lib.queue = [1,0,1,2,1]
+            p.lib.cursor = cursor
+            p.lib.resume = 17
+            p.lib.shuffle = true
+            let before = std.json.encode(p.lib)
+            dispatch(mut p,.Clear)
+            assert p.lib.queue.len() == 1 && p.lib.cursor == 0 && p.undo.is_some()
+            dispatch(mut p,.Clear)
+            let ticket = p.queue_ticket
+            let play = p.server_ticket
+            dispatch(mut p,.UndoQueue)
+            assert std.json.encode(p.lib) == before && valid(p.lib)
+            assert !p.loaded && !p.playing && p.elapsed == 17.0 && p.undo.is_none()
+            assert p.queue_ticket > ticket && p.server_ticket > play
+            dispatch(mut p,.UndoQueue)
+            assert std.json.encode(p.lib) == before
+        }
+    }
+}
+
+test "queue undo restores paused and running playheads without double counting" {
+    provide { Desk, std.sys.MemFs } {
+        for running in [true,false] {
+            let p = Player { lib:initial(),loaded:true,playing:running,elapsed:12.25,length:60.0 }
+            dispatch(mut p,.Clear)
+            p.elapsed = 19.0
+            p.playing = !running
+            p.counted = true
+            p.server_heard = true
+            p.listens.heard = true
+            dispatch(mut p,.UndoQueue)
+            assert p.loaded && p.playing == running && p.elapsed == 12.25 && p.seeks == 1
+            assert p.counted && p.server_heard && p.listens.heard && p.lib.queue == [0,1,2]
+        }
+    }
+}
+
+test "queue undo retains a failed restore and refuses stale indices" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { lib:initial(),loaded:true,playing:true }
+        install_queue(mut p,[2],0)
+        p.lib.songs[0].missing = true
+        dispatch(mut p,.UndoQueue)
+        assert p.undo.is_some() && p.lib.queue == [2] && p.playing
+        assert !replace_queue(mut p,[0],0,true)
+        assert p.undo.is_some() && p.lib.queue == [2] && !p.lib.shuffle
+        p.lib.queue = [0,99]
+        install_queue(mut p,[2],0)
+        dispatch(mut p,.UndoQueue)
+        assert p.undo.is_none() && p.lib.queue == [2] && valid(p.lib)
+    }
+}
+
+test "queue undo invalidates on edits, server additions and source remaps" {
+    provide { Desk, std.sys.MemFs } {
+        for edit in 0..6 {
+            let p = Player { lib:initial() }
+            install_queue(mut p,[1,2],0)
+            if edit == 0 { dispatch(mut p,.Insert(0,0)) }
+            if edit == 1 { dispatch(mut p,.Add(0,false)) }
+            if edit == 2 { dispatch(mut p,.Remove(1)) }
+            if edit == 3 { p.drag = .Some(0); dispatch(mut p,.Drop(1)) }
+            if edit == 4 { apply_library_action(mut p,0,.Queue) }
+            if edit == 5 { dispatch(mut p,.ToggleDemos) }
+            assert p.undo.is_none() && valid(p.lib)
+        }
+    }
+}
+
+test "queue undo restores only the latest replacement and hidden demo order" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { lib:initial() }
+        p.lib.songs.push(local_track("/local/first.mp3"))
+        p.lib.songs.push(local_track("/local/second.mp3"))
+        p.lib.queue = [0,3,4,3]
+        p.lib.cursor = 3
+        hide_demos(mut p.lib)
+        install_queue(mut p,[1],0)
+        p.lib.shuffle = true
+        assert p.lib.demo_queue.is_empty()
+        dispatch(mut p,.UndoQueue)
+        assert p.lib.queue == [0,1,0] && p.lib.cursor == 2 && !p.lib.shuffle
+        assert p.lib.demo_queue == [0,3,4,3] && p.undo.is_none() && valid(p.lib)
+        install_queue(mut p,[1,0],1)
+        install_queue(mut p,[1],0)
+        dispatch(mut p,.UndoQueue)
+        assert p.lib.queue == [1,0] && p.lib.cursor == 1 && p.undo.is_none()
+    }
+}
+
+@tag("device")
+test "queue undo reopens the original decoder at the paused playhead" {
+    provide { Desk, std.sys.Host } {
+        let p = Player { lib:initial() }
+        defer Desk.close_audio()
+        p.lib.muted = true
+        dispatch(mut p,.Select(1))
+        toggle(mut p)
+        jump(mut p,5.25)
+        assert !p.playing && p.loaded
+        assert replace_queue(mut p,[2,0],0,true)
+        pump(mut p)
+        assert p.playing && current(p.lib) == .Some(2)
+        dispatch(mut p,.UndoQueue)
+        pump(mut p)
+        assert !p.playing && p.loaded && current(p.lib) == .Some(1)
+        assert p.elapsed >= 5.2 && p.elapsed <= 5.3 && p.lib.queue == [0,1,2]
+        assert Desk.time(0) >= 5.2 && Desk.time(0) <= 5.3
+    }
+}

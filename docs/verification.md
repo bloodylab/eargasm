@@ -1,6 +1,6 @@
 # Verification
 
-The verification suite contains **158 symbolic obligations in 28 models**. Each obligation has a separate satisfiability check for its assumptions. Another 11 positive examples show concrete classes of behavior the models admit. These 169 satisfiable cases are reported separately from the 158 proofs.
+The verification suite contains **181 symbolic obligations in 32 models**. Each obligation has a separate satisfiability check for its assumptions. Another 12 positive examples show concrete classes of behavior the models admit. These 193 satisfiable cases are reported separately from the 181 proofs.
 
 ## Reproduce the results
 
@@ -26,6 +26,7 @@ On macOS, package the app and run `scripts/check-window-macos --live-resize` wit
 |---|---:|---|
 | [Bundled tracks](../src/verify/demos.smt2) | 4 | Imported ID round trip for a three-track prefix, filtered queue cursor bounds, occurrence rank and fallback when a playing demo is removed |
 | [Scenes](../src/verify/scenes.smt2) | 3 | Picker spacing, 16-bit mesh indices and packing 24 frequency bins |
+| [Forward motion](../src/verify/travel.smt2) | 3 | Travel bounds, outward projection and stronger foreground parallax for fixed landmarks. Excludes audio deformation and floating-point rounding. |
 | [Album lighting](../src/verify/adaptive.smt2) | 3 | Color interpolation, minimum luma and highlight lift before rounding |
 | [Equalizer](../src/verify/equalizer.smt2) | 3 | Monotonic gain ramp, final step and stereo peak limit under ideal arithmetic |
 | [Discovery](../src/verify/showcase.smt2) | 3 | Mosaic dimensions, continuity at sticky headers and access to the last row |
@@ -50,13 +51,18 @@ On macOS, package the app and run `scripts/check-window-macos --live-resize` wit
 | [Playhead](../src/verify/playhead.smt2) | 4 | Bounded prediction, immediate reset, nondecreasing position at a constant rate and continuous advances before the lead limit |
 | [Pulse](../src/verify/pulse.smt2) | 4 | Bounded phase advance, level smoothing without overshoot, pause and reduced motion, and the height of the ECG trace |
 | [Loading](../src/verify/loading.smt2) | 3 | Skeleton geometry and spacing |
-| [Catalog](../src/verify/catalog.smt2) | 3 | Header and row clearance, stale result tickets |
+| [Catalog](../src/verify/catalog.smt2) | 4 | Header and row clearance, stale result tickets, uniqueness across two complete result pages |
+| [Privacy](../src/verify/private.smt2) | 5 | Suppression of history and reporting while private and through the rest of the active track |
+| [Queue undo](../src/verify/undo.smt2) | 4 | Restoring occurrence order and cursor, invalidation on edits, retry after a failed decoder open |
+| [Updates and compact windows](../src/verify/updates.smt2) | 10 | Version ordering, check cadence, explicit installation, staging and recovery conditions, fixed mini geometry |
 | [Accent](../src/verify/accent.smt2) | 3 | RGB channel isolation and byte bounds |
 
 ## How the models connect to the app
 
 The SMT files are hand-written models. The solver checks the mathematical statements in those files. A separate set of tests calls production functions to catch disagreements between the models and the program.
 
+- [Update tests](../src/verify/update_tests.blood) exercise the production state transitions and process protocol. [Helper tests](../packaging/updater/install_test.go) use temporary directories and a disposable signing key. The model assumes correct signature and digest verdicts, file operations and OS notifications. It does not prove cryptography, process scheduling or AppKit behavior.
+- [Catalog tests](../src/verify/catalog_playback_tests.blood) cover ambiguous versions and real loopback requests. [Private listening](../src/verify/private_tests.blood) and [queue undo](../src/verify/undo_tests.blood) exercise the state machine, including the boundary between private and public playback. The model treats decoder availability as an input.
 - [Commands](../src/verify/commands_model_tests.blood) exercises every pair of integer volume levels and steps from 0 to 100, every removal and cursor through ten entries with duplicate songs, extreme offsets and timestamps, and seek boundaries. The [live command check](../scripts/check-cli.cjs) uses a disposable profile.
 - [Beat selection](../src/verify/transport_model_tests.blood) uses an independent search for the best eligible beat. [Gain tests](../src/verify/dsp_model_tests.blood) enumerate 130,257 pairs of quarter-dB inputs and compare production output with a search over all 37 allowed gains.
 - [Offline mixer tests](../src/verify/pcm_tests.c) run with AddressSanitizer and UndefinedBehaviorSanitizer on the macOS and Linux CI jobs. They exercise compiled code using synthetic audio and decoder stubs. Sanitizers detect errors on executed paths.
@@ -66,7 +72,7 @@ The SMT files are hand-written models. The solver checks the mathematical statem
 - [Dialog tests](../src/verify/editor_tests.blood) exercise Unicode editing, search preservation, explicit playlist deletion and invalid proxy and timer input. The interaction model covers button geometry and dispatch precedence. The [Mac window check](../scripts/check-window-macos) exercises AppKit fullscreen transitions, restored dimensions and button alignment on a real desktop.
 - [Geometry](../src/verify/layout_model_tests.blood) exercises desktop widths from 840 through 16,384 points. [Pointer tests](../src/verify/interactions_model_tests.blood) check dispatch with simultaneous events. Device captures and the [pixel checks](../scripts/check-controls.swift) test rendered output independently.
 
-Run `target/eargasm --pictures --halo` and `target/eargasm --pictures --tide` for two deterministic sequences using 24 synthetic envelopes and timed transients. The device gate checks each set of 120 frames for flashes and abrupt changes with Bloodshot. The [mixer tests](../src/verify/pcm_tests.c) separately exercise every octave center at three sample rates, stereo cancellation, silence and response at four display rates. The response model treats exponential filter weights as values between zero and one. It excludes sampling, numerical rounding and the visual appearance of the shader.
+Run `target/eargasm --pictures --halo` and `target/eargasm --pictures --tide` for two deterministic sequences using 24 synthetic envelopes and timed transients. The device gate checks each set of 120 frames for flashes and abrupt changes with Bloodshot. The [motion check](../scripts/check-tide.cjs) measures radial expansion on each bank and requires stronger median expansion in the foreground. The [mixer tests](../src/verify/pcm_tests.c) separately exercise every octave center at three sample rates, stereo cancellation, silence and response at four display rates. The response model treats exponential filter weights as values between zero and one. It excludes sampling, numerical rounding and the visual appearance of the shader.
 
 The [playhead tests](../src/verify/playhead_tests.blood) advance a 30 Hz audio clock against six display rates from 30 to 240 Hz and playback rates from half to double speed. The model uses real arithmetic. It assumes a nondecreasing sample and constant speed for the monotonicity check. Seeks and track changes explicitly reset the clock. The device fixture stacks 16 simulated 120 Hz frames in one screenshot. The [pixel test](../scripts/check-controls.swift) measures the colored tip, remaining rail and handle separately for each style. These checks cover fractional movement independently of display refresh timing.
 

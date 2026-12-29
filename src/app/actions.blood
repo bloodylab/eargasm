@@ -60,6 +60,20 @@ priv fn dispatch(mut p: Player, request: Action) needs { Desk, std.sys.Fs } {
         p.column_drag = .Some(field)
         return
     }
+    if a is .PrivateSession {
+        // Reconcile any already playing successor before ending privacy.
+        if p.private_session { cancel_handoff(mut p) }
+        p.undo = .None
+        p.private_session = !p.private_session
+        if p.private_session {
+            p.private_track = true
+            p.pending.retain { job => !(job is .Listen(_,_,_) || job is .ServerListen(_)) }
+        }
+        let message = if p.private_session { "Private session on · History and scrobbling paused" }
+            else { "Private session off · Recording resumes on the next track" }
+        notify(mut p,message)
+        return
+    }
     if a is .DismissNotice {
         p.notice = Notice {}
         return
@@ -93,6 +107,17 @@ priv fn dispatch(mut p: Player, request: Action) needs { Desk, std.sys.Fs } {
     p.menu = .None
     if !(a is .Tint(_,_)) && !(a is .Eq(_)) { p.dirty = true }
     match a {
+        .Updates => {
+            Desk.show()
+            if p.mini { dispatch(mut p,.Mini) }
+            clear_editors(mut p)
+            go(mut p,.Settings)
+            dispatch(mut p,.Tab(17))
+            request_update(mut p.updates,false)
+        },
+        .CheckUpdates => request_update(mut p.updates,false),
+        .InstallUpdate => if p.page == .Settings && p.settings_tab == 17 { request_update(mut p.updates,true) },
+        .AutoUpdates => if !p.updates.path.is_empty() { p.lib.auto_updates = !p.lib.auto_updates },
         .RuleChoice(row,col) => if editing_rule(p) {
             p.select_draft = false
             p.prompt_error = ""
@@ -115,7 +140,7 @@ priv fn dispatch(mut p: Player, request: Action) needs { Desk, std.sys.Fs } {
         .ColumnDrag(_) => {},
         .MoveColumn(from,to) => move_song_column(mut p.lib,from,to),
         .FindLyrics => request_lyrics(mut p),
-        .Idle | .DismissNotice | .SubmitPrompt | .ConfirmDelete => {},
+        .Idle | .PrivateSession | .DismissNotice | .SubmitPrompt | .ConfirmDelete => {},
         .Bind(slot) => p.binding = .Some(slot),
         .KeysPage(i) => {
             p.key_page = i
@@ -340,25 +365,17 @@ priv fn dispatch(mut p: Player, request: Action) needs { Desk, std.sys.Fs } {
             let ids = matched_queue(p)
             if ids.is_empty() { notify(mut p,"No available local songs")
                 return }
-            cancel_handoff(mut p)
-            p.lib.queue = move ids
-            p.lib.cursor = 0
-            start(mut p,0)
+            let _ = replace_queue(mut p,move ids,0,false)
         },
         .Matched(i) => {
-            let id = p.local_hits.lookup(i) ?? return
-            if !remote_view(p) || i >= p.remote.len() || id >= p.lib.songs.len() || p.lib.songs[id].missing { return }
+            if !remote_view(p) || i >= p.remote.len() { return }
+            let id = playable_match(p,i) ?? return
             apply_library_action(mut p,id,.Play)
         },
         .Play(i) => {
             if i < p.visible.len() {
-                if p.lib.songs[p.visible[i]].missing {
-                    notify(mut p,"File missing. Reconnect its folder and rescan.")
-                    return
-                }
-                p.lib.queue = p.visible.clone()
-                p.lib.cursor = i
-                start(mut p,i)
+                let ids = p.visible.clone()
+                let _ = replace_queue(mut p,move ids,i,false)
             }
         },
         .Select(i) => start(mut p,i),
@@ -369,17 +386,14 @@ priv fn dispatch(mut p: Player, request: Action) needs { Desk, std.sys.Fs } {
         .Repeat => p.lib.mode = (p.lib.mode + 1) % 3,
         .Mix => {
             if !p.visible.is_empty() {
-                p.lib.shuffle = true
                 let queue: Vec<u64> = []
                 for id in p.visible {
                     if !p.lib.songs[id].blocked && !p.lib.songs[id].missing { queue.push(id) }
                 }
                 if queue.is_empty() { notify(mut p,"All songs in this view are excluded")
                     return }
-                p.lib.queue = move queue
-                let pos = Desk.rng(0,p.lib.queue.len().to_i32() - 1).to_u64()
-                p.lib.cursor = pos
-                start(mut p,pos)
+                let pos = Desk.rng(0,queue.len().to_i32() - 1).to_u64()
+                let _ = replace_queue(mut p,move queue,pos,true)
             }
         },
         .Scrub(seconds) => p.scrub = .Some(seconds),
@@ -436,6 +450,7 @@ priv fn dispatch(mut p: Player, request: Action) needs { Desk, std.sys.Fs } {
             let n = p.lib.queue.len()
             if n < LIMIT && pos <= n {
                 p.lib.queue.insert(pos,id) ?? return
+                p.undo = .None
                 if n > 0 && pos <= p.lib.cursor { p.lib.cursor += 1 }
             }
         },
@@ -451,6 +466,7 @@ priv fn dispatch(mut p: Player, request: Action) needs { Desk, std.sys.Fs } {
                     let at = p.lib.cursor + 1
                     p.lib.queue.insert(at,id) ?? return
                 } else { p.lib.queue.push(id) }
+                p.undo = .None
                 p.panel = 1
                 announce(mut p,IC_CHECK,"Added to queue")
             }
@@ -470,23 +486,20 @@ priv fn dispatch(mut p: Player, request: Action) needs { Desk, std.sys.Fs } {
         .Remove(i) => {
             if i != p.lib.cursor && i < p.lib.queue.len() {
                 let _ = p.lib.queue.remove(i) ?? return
+                p.undo = .None
                 if i < p.lib.cursor { p.lib.cursor -= 1 }
             }
         },
         .Drag(_,_) => {},
         .Drop(i) => {
             if p.drag is .Some(src) {
+                if src != i && src < p.lib.queue.len() && i < p.lib.queue.len() { p.undo = .None }
                 reorder(mut p.lib,src,i)
             }
             p.drag = .None
         },
-        .Clear => {
-            let keep = current(p.lib)
-            p.lib.demo_queue.clear()
-            p.lib.queue.clear()
-            p.lib.cursor = 0
-            if keep is .Some(id) { p.lib.queue.push(id) }
-        },
+        .Clear => clear_queue(mut p),
+        .UndoQueue => undo_queue(mut p),
         .Panel(n) => {
             if p.page == .Playing {
                 if p.lib.composition == 5 { p.lib.composition = 0 }

@@ -30,7 +30,7 @@ Run `scripts/check` on macOS or Linux. It gates compiler checks, lint, dead code
 | Linux desktop | `scripts/check-mpris` and `scripts/check-linux-session` under Linux. |
 | Invariant or algorithm | Pair production tests with the matching SMT model. Register exact proof and example counts in `src/verify/proofs.txt`. Run `scripts/check-prover` and `scripts/prove`. Document scope in `docs/verification.md`. |
 | CLI | Build first and run `node scripts/check-cli.cjs --live`. Regenerate the command index with `node scripts/check-cli.cjs --write-reference` when the registry changes. |
-| Distribution | Run `actionlint`, package the native build and run `scripts/check-release` on a directory holding the DMG and all four archives. |
+| Distribution | Run `actionlint`, package the native build and run `scripts/check-release` on a directory holding both installers, the shell script and all four archives. Run `scripts/check-install`, `go -C packaging/updater test ./...` and `go -C packaging/updater vet ./...`. Packaging needs Go 1.24 or newer. Keep the signing seed in the restricted GitHub environment. |
 
 Refresh gallery images from `target/eargasm --capture --controls` using the fixture library. Keep the full resolution and meaningful alt text. Record hardware, workload, build and raw samples for performance claims.
 

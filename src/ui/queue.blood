@@ -134,3 +134,19 @@ priv fn queue_rows(p: Player, mut a: Action, x: i32, top: i32, w: i32, height: i
         queue_item(p,src,x,y,w,false,true)
     }
 }
+
+/// Right-aligned controls share the header with an ellipsized count.
+priv fn queue_buttons(p: Player, mut a: Action, right: i32, y: i32) -> i32 needs { Desk } {
+    let edge = right - 10
+    if p.lib.queue.len() > 1 {
+        edge -= 58
+        Desk.caption("Clear",-1,edge,y,50,30,14,0,-1,PINK)
+        if link_hit(edge - 2,y,58,30) { a = .Clear }
+    }
+    if p.undo.is_some() {
+        edge -= 58
+        Desk.caption("Undo",-1,edge,y,50,30,14,0,-1,WHITE)
+        if link_hit(edge - 2,y,58,30) { a = .UndoQueue }
+    }
+    edge - 8
+}

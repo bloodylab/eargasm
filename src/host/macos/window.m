@@ -17,13 +17,35 @@ void eg_mac_toggle(void *handle) {
     if (!transitioning() && !(window.collectionBehavior & NSWindowCollectionBehaviorFullScreenNone))
         [window toggleFullScreen:nil];
 }
-void eg_mac_compact(void *handle, int mini) {
+void eg_mac_compact(void *handle, int width, int height) {
     NSWindow *window=(__bridge NSWindow *)handle;
     static NSWindowCollectionBehavior normal;
-    if (!window || compactActive == (mini != 0)) return;
-    compactActive=mini != 0;
-    if (mini) normal=window.collectionBehavior;
-    window.collectionBehavior=mini ? NSWindowCollectionBehaviorFullScreenNone : normal;
+    static NSSize normalMax;
+    static BOOL resizable, zoom;
+    if (!window || (!width && !compactActive)) return;
+    resizePending=NO;
+    needsLayout=YES;
+    if (width) {
+        if (!compactActive) {
+            normal=window.collectionBehavior;
+            normalMax=window.contentMaxSize;
+            resizable=(window.styleMask & NSWindowStyleMaskResizable)!=0;
+            zoom=[window standardWindowButton:NSWindowZoomButton].enabled;
+        }
+        compactActive=YES;
+        window.collectionBehavior=NSWindowCollectionBehaviorFullScreenNone |
+                                  NSWindowCollectionBehaviorFullScreenDisallowsTiling;
+        window.styleMask &= ~NSWindowStyleMaskResizable;
+        window.contentMinSize=NSMakeSize(width,height);
+        window.contentMaxSize=window.contentMinSize;
+        [window standardWindowButton:NSWindowZoomButton].enabled=NO;
+    } else {
+        compactActive=NO;
+        window.contentMaxSize=normalMax;
+        if (resizable) window.styleMask |= NSWindowStyleMaskResizable;
+        window.collectionBehavior=normal;
+        [window standardWindowButton:NSWindowZoomButton].enabled=zoom;
+    }
 }
 int eg_mac_layout_changed(void) {
     BOOL changed=needsLayout;
@@ -45,6 +67,12 @@ static void observeScreen(NSWindow *window) {
             BOOL starting=[note.name isEqual:NSWindowWillEnterFullScreenNotification] ||
                           [note.name isEqual:NSWindowWillExitFullScreenNotification];
             transitioningUntil=starting ? NSProcessInfo.processInfo.systemUptime+5 : 0;
+            // Our empty toolbar only expands the windowed traffic-light hit
+            // region. AppKit otherwise pins a blank 66-point strip over Search.
+            if ([note.name isEqual:NSWindowWillEnterFullScreenNotification]) {
+                NSWindow *owner=note.object;
+                owner.toolbar=nil;
+            }
             resizePending=NO;
             needsLayout=YES;
         }]];

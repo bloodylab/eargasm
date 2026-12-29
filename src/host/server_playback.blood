@@ -47,16 +47,19 @@ priv fn apply_library_action(mut p: Player, id: u64, intent: AfterSave) needs { 
     if intent == .Queue {
         cancel_handoff(mut p)
         p.lib.queue.push(id)
+        p.undo = .None
         announce(mut p,IC_CHECK,"Added to queue")
     } else {
         let pos = std.num.min(p.lib.queue.len(),p.lib.cursor + 1)
         p.lib.queue.insert(pos,id) ?? return
+        p.undo = .None
         p.notice = Notice {}
         start(mut p,pos)
     }
 }
 
 priv fn remote_key(t: Remote) -> str {
+    if catalog_song(t) { return "catalog:${song_key(t.artist,t.title) ?? ""}" }
     if !t.origin.is_empty() { return t.origin.clone() }
     if t.server == .Jellyfin { "j:${t.id}" } else { "s:${t.id}" }
 }
@@ -64,9 +67,21 @@ priv fn remote_key(t: Remote) -> str {
 priv fn choose_server(mut p: Player, i: u64, intent: AfterSave) needs { Desk, std.sys.Fs } {
     if i >= p.remote.len() { return }
     let t = p.remote[i]
-    if t.server != .Jellyfin && t.server != .Subsonic { return }
+    if catalog_song(t) {
+        if intent == .Library || !remote_view(p) { return }
+        if p.local_hits.contains(i) {
+            let id = playable_match(p,i) ?? return
+            if intent == .Play { p.server_ticket += 1 }
+            apply_library_action(mut p,id,intent)
+            return
+        }
+        if !can_resolve(p,i) { return }
+        for job in p.pending {
+            if job is .Keep(other,_,_) && remote_key(other) == remote_key(t) { return }
+        }
+    } else if t.server != .Jellyfin && t.server != .Subsonic { return }
     // A refresh may still be running. The last complete copy remains playable.
-    if intent != .Library && !t.origin.is_empty() {
+    if !catalog_song(t) && intent != .Library && !t.origin.is_empty() {
         for id in 0..p.lib.songs.len() {
             let song = p.lib.songs[id]
             if song.server_origin != t.origin || song.missing || !valid_download(song.path) { continue }

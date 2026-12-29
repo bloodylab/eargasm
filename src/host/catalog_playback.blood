@@ -1,0 +1,41 @@
+namespace eargasm
+
+// Only send titles to configured libraries after a Play or Queue request.
+// Catalog identifiers are never server track IDs or URLs.
+priv fn catalog_song(row: Remote) -> bool {
+    row.server == .Catalog || row.server == .Chart
+}
+
+priv fn can_resolve(p: Player, i: u64) -> bool {
+    if !p.connected || !remote_view(p) || i >= p.remote.len() || p.local_hits.contains(i) { return false }
+    let row = p.remote[i]
+    catalog_song(row) && row.title.len() <= 512 && song_key(row.artist,row.title).is_some()
+}
+
+// Require one unambiguous result across the connected libraries. A full
+// page may hide another version, so leave that choice to server search.
+priv fn unique_server_match(wanted: str, move rows: Vec<Remote>) -> Option<Remote> {
+    let candidate: Option<Remote> = .None
+    for row in move rows {
+        if row.server != .Jellyfin && row.server != .Subsonic { continue }
+        let key = song_key(row.artist,row.title) ?? continue
+        if key != wanted { continue }
+        if candidate.is_some() || row.origin.is_empty() { return .None }
+        candidate = .Some(move row)
+    }
+    candidate
+}
+
+priv fn resolve_catalog_song(row: Remote) -> Option<Track> needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    if !catalog_song(row) || row.title.len() > 512 { return .None }
+    let key = song_key(row.artist,row.title) ?? return .None
+    let rows: Vec<Remote> = []
+    for server in [Server.Jellyfin,Server.Subsonic] {
+        if server_base(server).is_none() { continue }
+        let batch = search_offset(server,row.title,0) ?? return .None
+        if batch.len() >= 25 { return .None }
+        for item in move batch { rows.push(move item) }
+    }
+    let match_row = unique_server_match(key,move rows) ?? return .None
+    fetch(match_row)
+}

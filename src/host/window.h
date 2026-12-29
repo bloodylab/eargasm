@@ -1,7 +1,7 @@
 #ifdef __APPLE__
 extern int eg_mac_full(void *);
 extern void eg_mac_toggle(void *);
-extern void eg_mac_compact(void *,int);
+extern void eg_mac_compact(void *,int,int);
 extern int eg_mac_layout_changed(void);
 #endif
 int eg_fullscreen(void) {

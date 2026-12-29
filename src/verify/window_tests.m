@@ -2,7 +2,7 @@
 #include <assert.h>
 
 void eg_window_buttons(void *, int, int);
-void eg_mac_compact(void *, int);
+void eg_mac_compact(void *, int, int);
 
 NSRect eg_resize_frame(NSRect, NSSize, NSPoint, int, int, NSEventModifierFlags);
 
@@ -39,13 +39,24 @@ int main(void) {
         window.titlebarAppearsTransparent = YES;
         void *handle = (__bridge void *)window;
         window.collectionBehavior = NSWindowCollectionBehaviorFullScreenPrimary;
-        eg_mac_compact(handle,0);
-        assert(window.collectionBehavior == NSWindowCollectionBehaviorFullScreenPrimary);
-        eg_mac_compact(handle,1);
-        eg_mac_compact(handle,1);
-        assert(window.collectionBehavior == NSWindowCollectionBehaviorFullScreenNone);
-        eg_mac_compact(handle,0);
-        assert(window.collectionBehavior == NSWindowCollectionBehaviorFullScreenPrimary);
+        NSSize maximum = window.contentMaxSize;
+        eg_mac_compact(handle,0,0);
+        const NSSize shapes[] = {{510,126},{360,474},{360,390},{510,258}};
+        for (int n=0; n<4; n++) {
+            NSSize shape = shapes[n];
+            [window setContentSize:shape];
+            eg_mac_compact(handle,shape.width,shape.height);
+            eg_mac_compact(handle,shape.width,shape.height);
+            assert(window.collectionBehavior & NSWindowCollectionBehaviorFullScreenNone);
+            assert(!(window.styleMask & NSWindowStyleMaskResizable));
+            assert(![window standardWindowButton:NSWindowZoomButton].enabled);
+            assert(NSEqualSizes(window.contentMinSize,shape));
+            assert(NSEqualSizes(window.contentMaxSize,shape));
+            eg_mac_compact(handle,0,0);
+            assert(NSEqualSizes(window.contentMaxSize,maximum));
+            assert(window.styleMask & NSWindowStyleMaskResizable);
+            assert(window.collectionBehavior == NSWindowCollectionBehaviorFullScreenPrimary);
+        }
         const NSWindowButton roles[] = {NSWindowCloseButton,NSWindowMiniaturizeButton,NSWindowZoomButton};
         const int widths[] = {1240,840,510,1140};
         for (int j=0; j<4; j++) {

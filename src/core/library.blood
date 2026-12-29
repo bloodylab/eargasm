@@ -93,6 +93,8 @@ pub struct Library {
     space: u64 = 0
     bass: i64 = 0
     treble: i64 = 0
+    auto_updates: bool = true
+    update_checked: u64 = 0
     background: bool = false
     awake: bool = false
     alerts: bool = false
@@ -181,7 +183,7 @@ priv fn clock_text(seconds: u64) -> str {
 
 priv fn needs_decode(path: str) -> bool {
     let p = std.text.lower(path)
-    p.ends_with(".aac") || p.ends_with(".m4a") || p.ends_with(".opus") || p.ends_with(".aiff") || p.ends_with(".wma")
+    p.ends_with(".aac") || p.ends_with(".m4a") || p.ends_with(".opus") || p.ends_with(".aiff") || p.ends_with(".wma") || p.ends_with(".webm")
 }
 
 priv fn supported(path: str) -> bool {

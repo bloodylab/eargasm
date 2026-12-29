@@ -75,19 +75,8 @@ priv fn player_selection(mut p: Player, args: Vec<str>) -> bool needs { Desk, st
         dispatch(mut p,.Add(ids[0],op == "--queue-next"))
         return true
     }
-    cancel_handoff(mut p)
-    // Keep the previous queue until the decoder has accepted the first song.
-    let old = std.mem.replace(mut p.lib.queue,move ids)
-    let cursor = p.lib.cursor
-    p.lib.cursor = 0
-    dispatch(mut p,.Select(0))
-    if !p.playing {
-        p.lib.queue = move old
-        p.lib.cursor = cursor
-        return false
-    }
-    p.queue_ticket += 1
-    true
+    p.server_ticket += 1
+    replace_queue(mut p,move ids,0,false)
 }
 
 priv fn player_queue(mut p: Player, args: Vec<str>) -> bool needs { Desk, std.sys.Fs } {

@@ -1,6 +1,6 @@
 namespace eargasm
 
-priv const VERSION: str = "0.1.1"
+priv const VERSION: str = "0.1.2"
 priv const PAGES: str = "home search library discover liked history pinned settings playing keys top unplayed rated blocked stats followed"
 
 @derive(std.Json)

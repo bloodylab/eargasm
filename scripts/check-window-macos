@@ -80,30 +80,61 @@ capture_size back 1140 700
 
 # Exercise the real green button and menu key equivalent in the same Space.
 # Never deliver a shortcut to another process if the test loses focus.
+exe=dist/Eargasm.app/Contents/MacOS/Eargasm
+"$exe" mini on >/dev/null
 osascript <<AS
 tell application "System Events" to tell (first process whose unix id is $pid)
-    set frontmost to true
-    set originalSize to get size of window 1
-    set greenButton to value of attribute "AXFullScreenButton" of window 1
-    perform action "AXPress" of greenButton
-    repeat with attemptNumber from 1 to 6
-        set expected to (attemptNumber mod 2 is 1)
-        delay 1
-        repeat 40 times
-            if (exists window 1) and (value of attribute "AXFullScreen" of window 1 is expected) then exit repeat
-            delay 0.1
-        end repeat
-        if (value of attribute "AXFullScreen" of window 1) is not expected then error "Wrong fullscreen state at step " & attemptNumber
-        if not expected and (get size of window 1) is not originalSize then error "Lost window geometry"
-        if not frontmost then error "Lost focus"
-        if attemptNumber < 4 then
-            keystroke "f" using {control down,command down}
-        else if attemptNumber < 6 then
-            keystroke "f"
-        end if
-    end repeat
+    delay 0.6
+    tell window 1
+        if size is not {510,126} then error "Wrong mini size"
+        if settable of attribute "AXSize" then error "Resizable mini"
+        if enabled of (value of attribute "AXZoomButton") then error "Mini zoom enabled"
+        try
+            set size to {805,412}
+        end try
+        delay 0.3
+        if size is not {510,126} then error "Mini resized"
+    end tell
 end tell
 AS
+"$exe" mini off >/dev/null
+sleep 1
+for step in {1..6}; do
+    osascript <<AS
+tell application "System Events" to tell (first process whose unix id is $pid)
+    set frontmost to true
+    delay 0.3
+    if not frontmost then error "Lost focus"
+    if $step is 1 then
+        if (get size of window 1) is not {1140,700} then error "Mini did not restore window"
+        set greenButton to value of attribute "AXFullScreenButton" of window 1
+        perform action "AXPress" of greenButton
+    else if $step < 5 then
+        keystroke "f" using {control down,command down}
+    else
+        keystroke "f"
+    end if
+    set expected to ($step mod 2 is 1)
+    delay 1.2
+    repeat 50 times
+        -- A window can disappear from the AX hierarchy during a Space change.
+        try
+            if (value of attribute "AXFullScreen" of window 1 is expected) then
+                if expected or (get size of window 1) is {1140,700} then return
+            end if
+        end try
+        delay 0.1
+    end repeat
+    error "Wrong fullscreen state or geometry at step $step"
+end tell
+AS
+    if ((step % 2)); then
+        id=$("$EARGASM_HOME/window" "$pid")
+        shot="target/native-space-$step.png"
+        screencapture -xo -l "$id" "$shot"
+        "$EARGASM_HOME/check" --scale "$((pixels_full/1240))" "$shot"
+    fi
+done
 capture_size restored 1140 700
 
 # Opt in only at a physical desktop. This test moves the pointer while

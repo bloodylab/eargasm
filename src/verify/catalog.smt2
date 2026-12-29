@@ -22,13 +22,15 @@
 (pop)
 (push)
 ; Matched art, title and actions stay inside the row without overlap.
-(define-fun local-play () Int (- w 174))
-(define-fun song-end () Int (+ 54 (- w 238)))
+(define-fun local-play () Int (- w 250))
+(define-fun enqueue () Int (- w 150))
+(define-fun song-end () Int (+ 54 (- w 314)))
 (check-sat) ; assumptions
 (assert (or (> (+ 6 42 6) 54)
             (<= song-end 54)
             (> (+ song-end 10) local-play)
-            (> (+ local-play 94 6) open)))
+            (> (+ local-play 94 6) enqueue)
+            (> (+ enqueue 70 6) open)))
 (check-sat)
 (pop)
 ; Each Back or retry increments the active ticket. A late response with
@@ -40,5 +42,19 @@
 (push)
 (check-sat) ; assumptions
 (assert (= prior (+ pending 1 retries)))
+(check-sat)
+(pop)
+
+; Each complete page contributes zero or more exact matches. The worker
+; stops on the second match. Saturating the count at 2 preserves uniqueness.
+(declare-const n Int)
+(declare-const m Int)
+(declare-const complete Bool)
+(assert (and (>= n 0) (>= m 0)))
+(define-fun count ((x Int)) Int (ite (> x 1) 2 x))
+(define-fun accepted () Bool (and complete (= 1 (count (+ (count n) (count m))))))
+(push)
+(check-sat) ; assumptions
+(assert (distinct accepted (and complete (= (+ n m) 1))))
 (check-sat)
 (pop)

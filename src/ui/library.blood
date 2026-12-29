@@ -12,6 +12,7 @@ priv const LINE: u32 = 0x2a252aff
 
 @derive(Copy)
 pub enum Action {
+    Updates, CheckUpdates, AutoUpdates, InstallUpdate,
     Theme(u64), Tint(AccentDraft,Option<AccentDrag>), ApplyAccent,
     StagePicker, Compose(u64), Atmosphere(u64), Sensitivity(u64), Drift(u64),
     Visualizer(u64), ProgressStyle(u64), VisualSettings, PreviewStage,
@@ -25,8 +26,8 @@ pub enum Action {
     Proxy(u64), Alerts, StopAt, Explore(u64),
     Idle, DismissNotice, Watch, Bind(u64), KeysPage(u64), Defaults, Quick, Favorite, Shelf(u64), Expand(u64), Background, CliInstall(bool), Awake, Native(i32), Find(Server), Cider(bool), More(bool), OpenMusic, Tab(u64), Palette, Backdrop, Strength(u64), Season, Wallpaper, Hide, Shape, Level, Room, Bass, Treble, Battery, Duration, Edit(Prompt), Folder(u64), Explicit(u64), Follow(u64), Source(u64), Insert(u64,u64), Column, Order(u64), Browse, Download(u64), Go(Page), Back, Search, NewList, List(u64), Import, Play(u64), Select(u64), Toggle, Next, Prev, Shuffle, Repeat,
     Like(u64), Pin(u64), Block(u64), Rate(u64, u64), Album(u64), Artist(u64), Genre(u64), Menu(u64), Add(u64, bool),
-    Include(u64, u64), Remove(u64), Drag(u64,bool), Drop(u64), Clear, Panel(u64), Sort, Volume(u64), Mute, Scrub(f32), Seek(f32),
-    Glass, GlassLevels(u64,u64), Motion, Speed, Fade, Effect, Timer, Stage, Mini, Full, Copy(u64), MusicSources, ToggleDemos, Mix, Dismiss
+    Include(u64, u64), Remove(u64), Drag(u64,bool), Drop(u64), Clear, UndoQueue, Panel(u64), Sort, Volume(u64), Mute, Scrub(f32), Seek(f32),
+    Glass, GlassLevels(u64,u64), Motion, PrivateSession, Speed, Fade, Effect, Timer, Stage, Mini, Full, Copy(u64), MusicSources, ToggleDemos, Mix, Dismiss
 }
 
 priv fn hover(x: i32, y: i32, w: i32, h: i32) -> bool needs { Desk } {
@@ -394,6 +395,7 @@ priv fn server_table(p: Player, mut a: Action, x: i32, w: i32, bottom: i32) need
         }
     } else {
         let heading = if p.provider == .Chart { "Top 50 · ${market_name(p.market)}" }
+            else if p.provider == .Catalog { "Songs" }
             else if has_tracks(p.provider) { source_name(p.provider) } else if !p.local_hits.is_empty() { "Songs" } else { label.clone() }
         Desk.system_text(heading,x,179,18,1,WHITE,w - 145)
     }
@@ -427,12 +429,19 @@ priv fn server_table(p: Player, mut a: Action, x: i32, w: i32, bottom: i32) need
             if tab("Save",x + w - 64,y + 14,60,32,13,false) && hot { a = .Download(i) }
             continue
         }
-        if p.local_hits.lookup(i) is .Some(id) {
-            cover(p.lib,id,x + 6,y + 9,42)
-            title(t.title,x + 54,y + 9,16,WHITE,w - 238)
-            text(t.artist,x + 54,y + 33,14,DIM,w - 238)
-            if hot && Desk.click(0) { a = .Matched(i) }
-            if tab("Play local",x + w - 174,y + 14,94,32,13,true) && hot { a = .Matched(i) }
+        let local_song = catalog_song(t) && p.local_hits.contains(i)
+        if local_song || can_resolve(p,i) {
+            if playable_match(p,i) is .Some(id) { cover(p.lib,id,x + 6,y + 9,42) }
+            else { Desk.icon(IC_LIBRARY_OUTLINE,x + 16,y + 20,20,DIM) }
+            title(t.title,x + 54,y + 9,16,WHITE,w - 314)
+            text(t.artist,x + 54,y + 33,14,DIM,w - 314)
+            if !local_song && !p.saving.is_empty() && p.saving.contains(remote_key(t)) {
+                Desk.shimmer(x + w - 250,y + 14,170,32,16)
+            } else if !local_song || playable_match(p,i).is_some() {
+                if hot && hit(x,y,w - 254,60) { a = .ServerTrack(i,true) }
+                if tab(if local_song { "Play local" } else { "Try server" },x + w - 250,y + 14,94,32,13,true) && hot { a = .ServerTrack(i,true) }
+                if tab("Queue",x + w - 150,y + 14,70,32,13,false) && hot { a = .ServerTrack(i,false) }
+            } else { text("Excluded",x + w - 168,y + 20,14,DIM,84) }
             if tab("Open",x + w - 74,y + 14,70,32,13,false) && hot { a = .Download(i) }
             continue
         }

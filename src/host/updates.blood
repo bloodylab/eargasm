@@ -1,0 +1,67 @@
+namespace eargasm
+
+priv fn update_path() -> str needs { Desk } {
+    let buf: Vec<u8> = Vec.filled(131072,0)
+    let n = Desk.update_path(mut buf.items.slice_mut(0,buf.len()))
+    if n == 0 || n >= buf.len() { return "" }
+    let path = std.text.from_utf8_slice(buf[0..n]) ?? return ""
+    if !std.path.is_abs_in(if std.os.target() == .Windows { .Windows } else { .Posix },path) { return "" }
+    path
+}
+
+priv struct UpdateHelper { path: str, proxy: str }
+
+priv fn run_update(path: str, version: str, target: str) -> UpdateReply needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    invoke_update(UpdateHelper { path:path.clone(),proxy:load_proxy() },version,target)
+}
+
+priv fn invoke_update(helper: UpdateHelper, version: str, target: str) -> UpdateReply needs { std.sys.Process, std.sys.Env } {
+    let install = !target.is_empty()
+    let args: Vec<str> = [helper.path.clone(),if install { "install" } else { "check" },version.clone()]
+    if install { args.push(target.clone()) }
+    let cmd = std.sys.argv_command(args)
+    // Only the helper uses this override. Leave the restarted app's
+    // system proxy environment intact.
+    let env: Vec<str> = []
+    for entry in std.sys.Env.vars_bytes() {
+        let name = entry.key.to_str() ?? continue
+        if name.is_empty() || name.lower() == "eargasm_update_proxy" { continue }
+        let value = entry.value.to_str() ?? continue
+        env.push("$name=$value")
+    }
+    env.push("EARGASM_UPDATE_PROXY=${helper.proxy}")
+    cmd.env = .Some(move env)
+    cmd.stdout = .Capture
+    let out = std.sys.run_bytes(cmd,4096) ?? return .Error
+    if out.truncated || out.timed_out || out.status != (std.sys.Exit.Code { code: 0 }) { return .Error }
+    update_reply(version,install,std.text.from_utf8(out.stdout) ?? return .Error)
+}
+
+priv fn submit_update(mut p: Player, requests: std.sync.Channel<Job>, now: u64, automatic: bool) -> bool {
+    if !p.updates.pending && automatic && update_due(p.lib.auto_updates,p.lib.update_checked,now) {
+        request_update(mut p.updates,false)
+    }
+    if !p.updates.pending { return false }
+    p.updates.pending = false
+    let install = p.updates.phase == .Installing
+    if requests.try_send(.Update(p.updates.path.clone(),p.updates.version.clone(),p.updates.target.clone())) is .Err(_) {
+        finish_update(mut p,install,.Error)
+    } else if !install {
+        p.lib.update_checked = now
+        p.dirty = true
+    }
+    true
+}
+
+priv fn finish_update(mut p: Player, install: bool, move reply: UpdateReply) {
+    if p.updates.pending || p.updates.phase != (if install { UpdatePhase.Installing } else { UpdatePhase.Checking }) { return }
+    match move reply {
+        .Ready if install => p.quitting = true,
+        .Current if !install => p.updates.phase = .Current,
+        .Available(version) if !install => {
+            p.updates.phase = .Available
+            p.updates.target = move version
+        },
+        _ => p.updates.phase = if install { .InstallFailed } else { .Failed },
+    }
+}

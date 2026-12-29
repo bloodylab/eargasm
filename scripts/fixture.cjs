@@ -26,6 +26,8 @@ for (const [index, name] of Object.keys(replies).entries()) {
       const sub = data => json({"subsonic-response": {status: "ok", ...data}});
       const post = req.method === "POST";
       if (name === "jelly" && req.headers["x-emby-token"] === "fixture") {
+        if (pathname === "/Items" && params.get("SearchTerm") === "Catalog demo")
+          return json({Items: [{Id:"catalog", Name:"Catalog demo", AlbumArtist:"Band"}]});
         if (pathname === "/Users/Me") return json({Id: "person"});
         if (params.get("IncludeItemTypes") === "Playlist" && params.get("UserId") === "person")
           return json({Items: [{Id: "mix", Name: "Mix"}]});
@@ -55,7 +57,7 @@ for (const [index, name] of Object.keys(replies).entries()) {
         }
       }
       const song = req.url.startsWith("/Audio/") || req.url.startsWith("/rest/stream.view?");
-      if (song && fs.existsSync(path.join(root, "login"))) {
+      if (song && !pathname.startsWith("/Audio/catalog/") && fs.existsSync(path.join(root, "login"))) {
         res.writeHead(302, { "Location": "/login", "Content-Type": "text/html" });
         return res.end("<html>sign in</html>".repeat(100));
       }
@@ -63,7 +65,7 @@ for (const [index, name] of Object.keys(replies).entries()) {
       res.setHeader("Connection", "close");
       res.writeHead(200, { "Content-Type": song ? "audio/mpeg" : "application/json", "Content-Length": body.length });
       // Simulate a dropped transfer after enough bytes to pass the size check.
-      if (song && fs.existsSync(path.join(root, "partial"))) {
+      if (song && !pathname.startsWith("/Audio/catalog/") && fs.existsSync(path.join(root, "partial"))) {
         res.end(body.subarray(0, 1024));
       } else res.end(body);
     });

@@ -147,11 +147,8 @@ priv fn sidebar(p: Player, mut a: Action, bottom: i32) needs { Desk } {
     }
     let n = p.lib.queue.len()
     let count = if n > 0 { n - p.lib.cursor - 1 } else { 0 }
-    Desk.system_text("$count up next",x + 18,top - 30,14,0,DIM,w - 90)
-    if n > 1 {
-        Desk.caption("Clear",-1,x + w - 68,top - 45,50,30,14,0,-1,PINK)
-        if link_hit(x + w - 70,top - 45,62,30) { a = .Clear }
-    }
+    let end = queue_buttons(p,mut a,x + w,top - 45)
+    Desk.system_text("$count up next",x + 18,top - 30,14,0,DIM,end - x - 18)
     Desk.box(x + 16,top - 9,w - 32,1,0,LINE)
     queue_rows(p,mut a,x,top,w,height,bottom)
 }

@@ -30,6 +30,10 @@ priv fn window(args: Vec<str>, dir: str, requests: std.sync.Channel<Job>, lookup
         return 2
     }
     let p = Player { lib: move lib, today: Desk.day() }
+    p.updates.version = VERSION
+    if !checking && !dev { p.updates.path = update_path() }
+    let automatic = args.is_empty() && std.sys.Env.var("EARGASM_HOME").is_none()
+    let update_at: f64 = 5.0
     if market_ok(p.lib.chart_country) { p.market = p.lib.chart_country.clone() }
     if scrolling { scroll_fixture(mut p) }
     if halo { p.page = .Playing; p.lib.stage = 1 }
@@ -104,6 +108,12 @@ priv fn window(args: Vec<str>, dir: str, requests: std.sync.Channel<Job>, lookup
             if dev && (!p.playing || (std.sys.Fs.exists("target/stop") ?? false)) && (std.sys.Fs.exists("target/restart") ?? false) { break }
             check_at = now + 0.10
         }
+        if !checking && (p.updates.pending || (automatic && now >= update_at)) {
+            update_at = now + 60.0
+            let stamp = std.sys.Clock.wall().ns
+            let seconds = if stamp > 0 { (stamp / 1000000000).to_u64() } else { 0 }
+            if submit_update(mut p,requests,seconds,automatic) { invalid = true }
+        }
         let playing = p.playing
         let before = p.lib.cursor
         if (p.eq_drag || p.eq_compare) && (!Desk.down(0) || !Desk.focused() || p.mini || p.page != .Settings || p.settings_tab != 15) {
@@ -124,6 +134,7 @@ priv fn window(args: Vec<str>, dir: str, requests: std.sync.Channel<Job>, lookup
         }
         if before != p.lib.cursor || playing != p.playing || !p.pending.is_empty() { invalid = true }
         if drain(mut p,requests,lookups,results) { invalid = true }
+        if p.quitting { break }
         if toast != (p.notice.until > now) {
             toast = p.notice.until > now
             invalid = true
@@ -212,7 +223,7 @@ priv fn window(args: Vec<str>, dir: str, requests: std.sync.Channel<Job>, lookup
         if frame == 0 { first = std.perf.now_ns() }
         if controls && frame % 4 == 3 {
             let index = frame / 4
-            let names = ["home","settings","keys","discover","library","search","compact","playlist","stats","podcasts","episodes","outputs","releases","stage","menu","calendar","calibration","sound","wide","liked","discover-small","appearance","daylight","notice-light","notice","shimmer","shimmer-late","shimmer-still","shimmer-podcast","shimmer-episodes","shimmer-server","lookup-failed","lookup-empty","shimmer-light","markets","shimmer-albums","tracks","smart","connections","accounts","server-lists","colors","record","record-queue","record-lyrics","visual-settings","halo","silk","artwork","themes","sources","sources-off","empty","tide","aurora","stream","eclipse","resonance","poster","scene-picker","eq","adaptive","artist","new-playlist","rename-playlist","delete-playlist","schedule","proxy","save-preset","mini"]
+            let names = ["home","settings","keys","discover","library","search","compact","playlist","stats","podcasts","episodes","outputs","releases","stage","menu","calendar","calibration","sound","wide","liked","discover-small","appearance","daylight","notice-light","notice","shimmer","shimmer-late","shimmer-still","shimmer-podcast","shimmer-episodes","shimmer-server","lookup-failed","lookup-empty","shimmer-light","markets","shimmer-albums","tracks","smart","connections","accounts","server-lists","colors","record","record-queue","record-lyrics","visual-settings","halo","silk","artwork","themes","sources","sources-off","empty","tide","aurora","stream","eclipse","resonance","poster","scene-picker","eq","adaptive","artist","new-playlist","rename-playlist","delete-playlist","schedule","proxy","save-preset","updates","mini"]
             Desk.shot("target/${names[index]}.png")
             if index + 1 == names.len() { return 0 }
             if index == 7 {
@@ -220,7 +231,7 @@ priv fn window(args: Vec<str>, dir: str, requests: std.sync.Channel<Job>, lookup
             }
             if index == 5 { Desk.geometry(40,70,840,590) }
             if index == 6 { p.lib.lists.push(Playlist { name: "Favorites" }) }
-            let views: Vec<Page> = [.Settings,.Keys,.Discover,.Library,.Search,.Settings,.Playlist,.Stats,.Search,.Search,.Settings,.Search,.Playing,.Home,.Stats,.Settings,.Settings,.Home,.Liked,.Discover,.Settings,.Home,.Home,.Home,.Search,.Search,.Search,.Search,.Search,.Search,.Search,.Search,.Search,.Search,.Library,.Search,.Playlist,.Settings,.Settings,.Settings,.Settings,.Playing,.Playing,.Playing,.Settings,.Playing,.Playing,.Playing,.Settings,.Settings,.Settings,.Home,.Playing,.Playing,.Playing,.Playing,.Playing,.Playing,.Playing,.Settings,.Settings,.Discover,.Search,.Playlist,.Playlist,.Settings,.Settings,.Settings,.Home]
+            let views: Vec<Page> = [.Settings,.Keys,.Discover,.Library,.Search,.Settings,.Playlist,.Stats,.Search,.Search,.Settings,.Search,.Playing,.Home,.Stats,.Settings,.Settings,.Home,.Liked,.Discover,.Settings,.Home,.Home,.Home,.Search,.Search,.Search,.Search,.Search,.Search,.Search,.Search,.Search,.Search,.Library,.Search,.Playlist,.Settings,.Settings,.Settings,.Settings,.Playing,.Playing,.Playing,.Settings,.Playing,.Playing,.Playing,.Settings,.Settings,.Settings,.Home,.Playing,.Playing,.Playing,.Playing,.Playing,.Playing,.Playing,.Settings,.Settings,.Discover,.Search,.Playlist,.Playlist,.Settings,.Settings,.Settings,.Settings,.Home]
             p.settings_tab = 2
             if index == 2 || index == 19 || index == 61 { capture_releases(mut p) }
             if index == 3 || index == 20 || index == 62 {
@@ -347,6 +358,12 @@ priv fn window(args: Vec<str>, dir: str, requests: std.sync.Channel<Job>, lookup
                 dispatch(mut p,.Eq(.Save))
             }
             if index == 68 {
+                p.settings_tab = 17
+                p.updates.path = "/fixture/eargasm-update"
+                p.updates.phase = .Available
+                p.updates.target = "0.2.0"
+            }
+            if index == 69 {
                 p.lib.visualizer = 0
                 p.mini = true
                 p.lib.shape = 3

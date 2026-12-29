@@ -25,6 +25,7 @@ priv fn menu_action(code: i32) -> Action {
         22 => .Full,
         23 => .Stage,
         24 => .Backdrop,
+        36 => .Updates,
         _ => .Native(code),
     }
 }

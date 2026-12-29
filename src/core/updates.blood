@@ -1,0 +1,56 @@
+namespace eargasm
+
+@derive(Copy, Eq)
+pub enum UpdatePhase { Idle, Checking, Current, Available, Installing, Failed, InstallFailed }
+
+pub enum UpdateReply { Current, Available(str), Ready, Error }
+
+pub struct Updates {
+    version: str = ""
+    path: str = ""
+    target: str = ""
+    phase: UpdatePhase = .Idle
+    pending: bool = false
+}
+
+priv fn update_due(enabled: bool, last: u64, now: u64) -> bool {
+    enabled && now >= last && now - last >= 86400
+}
+
+priv fn request_update(mut u: Updates, install: bool) {
+    if u.path.is_empty() || u.phase == .Checking || u.phase == .Installing { return }
+    if install {
+        if (u.phase != .Available && u.phase != .InstallFailed) || u.target.is_empty() { return }
+        u.phase = .Installing
+    } else {
+        u.target = ""
+        u.phase = .Checking
+    }
+    u.pending = true
+}
+
+priv fn newer_version(version: str, target: str) -> bool {
+    let old = version.split(".")
+    let next = target.split(".")
+    if old.len() != 3 || next.len() != 3 { return false }
+    let newer = false
+    for i in 0..3 {
+        let a = std.num.parse_u64(old[i]) ?? return false
+        let b = std.num.parse_u64(next[i]) ?? return false
+        if "$b" != next[i] { return false }
+        if !newer && b < a { return false }
+        if b > a { newer = true }
+    }
+    newer
+}
+
+priv fn update_reply(version: str, install: bool, output: str) -> UpdateReply {
+    let end = if output.ends_with("\r\n") { output.len() - 2 } else if output.ends_with("\n") { output.len() - 1 } else { output.len() }
+    let line = output[0..end]
+    if install { return if line == "ready" { .Ready } else { .Error } }
+    if line == "current" { return .Current }
+    if line.starts_with("available ") && newer_version(version,line[10..line.len()]) {
+        return .Available(line[10..line.len()].clone())
+    }
+    .Error
+}

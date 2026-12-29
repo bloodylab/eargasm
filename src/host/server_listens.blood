@@ -40,7 +40,7 @@ priv fn submit_server_listen(origin: str) needs { std.sys.Process, std.sys.Fs, s
 }
 
 priv fn follow_server_listen(mut p: Player) {
-    if p.server_heard { return }
+    if p.private_track || p.private_session || p.server_heard { return }
     let id = current(p.lib) ?? return
     let t = p.lib.songs[id]
     if !(t.server_origin.starts_with("j:") || t.server_origin.starts_with("s:")) || !listened_enough(t.duration,p.listened_ms) { return }

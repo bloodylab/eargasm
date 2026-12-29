@@ -156,9 +156,17 @@ An environment override replaces the entire service configuration at launch. A p
 
 Search works locally as you type. Select a catalog category to send your query to YouTube Music, or **Podcasts** to search Apple Podcasts. Click the country flag beside **Top 50** to search 68 chart countries or enter a two-letter code. The chart uses Apple storefronts. Choose an album, artist or playlist to see the track list. **More** appends the next available page, preserving duplicates and scroll position. **Retry** repeats a failed page. Back or Escape restores the search results at the same scroll position. **Open** takes you to the provider.
 
-Song and chart results with a unique artist and title match offer **Play local**. **Play matches** replaces the queue with available local matches in result order, skipping excluded songs. Podcast episodes match a unique title and the show name in the album or artist field. Choose **Subscribe** beside a podcast to save it locally. Select its title to list episodes. **Play** and **Queue** prefer a local match. For an eligible publisher enclosure, they download and validate the episode before playback. Eargasm keeps a separate playback position for each downloaded episode. **Resume** continues from that position. Finishing an episode clears its bookmark. Use only episodes you have permission to save. This requires HTTPS, curl 8.3 or later and ffprobe. The download limit is 100 MiB. AAC, M4A and Opus need FFmpeg for conversion. **Open** takes you to the publisher’s listing. **Discover → Following → By artist** looks up one artist at a time in the Apple catalog. **Release feed** asks Apple for up to five followed artist names per batch, merges results by release date and retains the latest 250 entries. Leaving the feed stops additional requests. These features depend on curl and on catalog availability in the selected country.
+Song and chart results with a unique artist and title match offer **Play local**. Choose **Try server** or **Queue** on an unmatched song to search your configured Jellyfin and OpenSubsonic libraries for its title. One exact artist and title match across complete result pages is required. A full page, a failed request or duplicate versions leave the choice to you in server search. The app saves the server copy before playing it. YouTube Music supplies catalog metadata only.
+
+**Play matches** replaces the queue with available local matches in result order, skipping excluded songs. Podcast episodes match a unique title and the show name in the album or artist field. Choose **Subscribe** beside a podcast to save it locally. Select its title to list episodes. **Play** and **Queue** prefer a local match. For an eligible publisher enclosure, they download and validate the episode before playback. Eargasm keeps a separate playback position for each downloaded episode. **Resume** continues from that position. Finishing an episode clears its bookmark. Use only episodes you have permission to save. This requires HTTPS, curl 8.3 or later and ffprobe. The download limit is 100 MiB. AAC, M4A and Opus need FFmpeg for conversion. **Open** takes you to the publisher’s listing. **Discover → Following → By artist** looks up one artist at a time in the Apple catalog. **Release feed** asks Apple for up to five followed artist names per batch, merges results by release date and retains the latest 250 entries. Leaving the feed stops additional requests. These features depend on curl and on catalog availability in the selected country.
 
 **Find on LRCLIB** appears in an empty lyrics panel for eligible tracks. It sends a normalized title and artist on request, matches duration when known and caches the result under `lyrics` in your profile. Local sidecars take priority. Plain lyrics scroll manually. Greek, Russian, kana and Hangul reading aids use approximate letter mappings, without a dictionary.
+
+### Private listening and queue recovery
+
+**Settings → General → Private listening session** suspends history, play counts, calendar totals and new ListenBrainz or server scrobbles. The active song stays private until you start another track. The setting resets on restart. The queue, resume position and saved files still persist. Requests already sent cannot be recalled.
+
+After replacing or clearing the queue, click **Undo** beside the queue count to recover the previous order, song, position and pause state. A later edit, a change to bundled music or a privacy change clears this one-step snapshot.
 
 ### Listening history and proxy
 
@@ -183,9 +191,17 @@ Open **Settings → Desktop → Server playlists** and select a server to browse
 
 Set `EARGASM_SERVER_SCROBBLE=1` to report qualifying plays to the original Jellyfin or OpenSubsonic server. Reporting uses the same listening threshold as ListenBrainz. It is independent, best-effort and disabled by default. The stored media ID is bound to the provider and a digest of its base URL. Save older downloads again to record that association. **Save** always requests a fresh copy.
 
+## Software updates
+
+In packaged 0.1.2 builds, choose **Check for Updates** from the app menu or open **Settings → Desktop → Software updates**. Automatic checks run daily on a normal launch. Disable them on that panel to use manual checks only. Automatic checks skip custom profiles and command-line launches. A check contacts GitHub for a signed manifest and signature. Until a release has published these files the check reports a failure.
+
+**Install & Restart** downloads the archive for your platform and verifies its size, digest and signed version. Leave the app open during preparation. The helper replaces a writable installation after exit and starts the new version. Run the installed app outside the Mac disk image and retain the original folder name for a portable installation. If installation fails, keep your profile and replace the app using the appropriate package.
+
 ## Build from source
 
-Use Blood 0.0.25, Clang 16 or newer, Git, an authenticated GitHub CLI and Z3. The setup scripts verify raylib 6.2 release checksums and compile its audio module from the pinned source revision with FLAC enabled. The native window requires OpenGL 3.3. Install FFmpeg for tags via ffprobe, embedded artwork, extra codecs and device tests. The macOS app checks standard Homebrew paths as well as PATH.
+Packaging also requires Go 1.24 or newer. The Windows wizard uses Inno Setup 6.6 or newer in the 6.x series.
+
+Packaging also requires Node.js and Go 1.24 or newer. Use Blood 0.0.26, Clang 16 or newer, Git, an authenticated GitHub CLI and Z3. The setup scripts verify raylib 6.2 release checksums and compile its audio module from the pinned source revision with FLAC enabled. The native window requires OpenGL 3.3. Install FFmpeg for tags via ffprobe, embedded artwork, extra codecs and device tests. The macOS app checks standard Homebrew paths as well as PATH.
 
 On Linux, use a glibc system with X11 or XWayland. Install the GL and X11 development packages and Zenity for folder selection. On Debian 13 these include `libgl-dev libx11-dev libxrandr2 libxinerama1 libxcursor1 libxi6 libglib2.0-dev pkg-config libasound2t64 zenity libgtk-3-0t64 libpangocairo-1.0-0`. On macOS use Xcode's command line tools. To package the DMG, install Python 3.11+ with venv. Set `PYTHON` to its executable if needed. Packaging installs hash-pinned tools into a temporary environment and checks the signed app on a read-only mount. Both the DMG and ZIP land in `dist/`.
 
@@ -201,7 +217,7 @@ The development watcher uses `target/dev` for state and an isolated compiler sto
 On Windows, use an x64 Developer PowerShell with LLVM, lld-link, the Windows SDK and MSVC build tools. Run `./scripts/setup.ps1`, `blood check`, `blood lint`, `blood test --skip-tag device,loopback,catalog` and `blood build -o eargasm.exe`. Keep the executable next to the assets folder.
 
 ```sh
-scripts/check --device    # display, audio device, FFmpeg and Bloodshot 0.1.1
+scripts/check --device    # display, audio device, FFmpeg, Node.js and Bloodshot 0.1.1
 scripts/check-window-macos  # packaged app, Screen Recording and Accessibility
 scripts/loopback          # local HTTP fixtures, curl 8.3+, ffprobe and Node.js
 scripts/check-mpris       # Linux private D-Bus, ALSA null PCM and Xvfb

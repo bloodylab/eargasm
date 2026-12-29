@@ -33,6 +33,7 @@ double eg_until(int minute) {
 #include <stdatomic.h>
 #ifndef _WIN32
 #include "cli_install.h"
+#include "update_path.h"
 #endif
 #ifdef _WIN32
 __declspec(dllimport) void __stdcall Sleep(unsigned long ms);
@@ -318,19 +319,29 @@ int eg_assets(bool prefer_bundle) {
 }
 static int oldw, oldh;
 void eg_compact(int yes) {
-#ifdef __APPLE__
-    eg_mac_compact(GetWindowHandle(),yes);
-#endif
+    if (yes < 0 || yes > 4) return;
     if (yes) {
-        oldw = GetScreenWidth(); oldh = GetScreenHeight();
+        if (!oldw) { oldw = GetScreenWidth(); oldh = GetScreenHeight(); }
         const int widths[]={510,360,360,510}, heights[]={126,474,390,258};
         SetWindowMinSize(widths[yes-1],heights[yes-1]);
         SetWindowSize(widths[yes-1],heights[yes-1]);
         SetWindowState(FLAG_WINDOW_TOPMOST);
-    } else {
+#ifdef __APPLE__
+        // GLFW resets both size limits, so lock only after its size changes.
+        eg_mac_compact(GetWindowHandle(),widths[yes-1],heights[yes-1]);
+#else
+        ClearWindowState(FLAG_WINDOW_RESIZABLE);
+#endif
+    } else if (oldw) {
+#ifdef __APPLE__
+        eg_mac_compact(GetWindowHandle(),0,0);
+#else
+        SetWindowState(FLAG_WINDOW_RESIZABLE);
+#endif
         ClearWindowState(FLAG_WINDOW_TOPMOST);
         SetWindowSize(oldw, oldh);
         SetWindowMinSize(840, 590);
+        oldw = oldh = 0;
     }
 }
 #ifdef __APPLE__

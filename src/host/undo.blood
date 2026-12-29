@@ -1,0 +1,98 @@
+namespace eargasm
+
+/// One session-only snapshot. Keep occurrence indices, including duplicates,
+/// and the hidden demo ordering that belongs to this queue.
+priv struct QueueUndo {
+    ids: Vec<u64>
+    demos: Vec<u64>
+    cursor: u64
+    shuffle: bool
+    serial: u64
+    private_track: bool
+    loaded: bool
+    playing: bool
+    elapsed: f32
+    counted: bool
+    listened: u64
+    began: u64
+    heard: bool
+    reported: bool
+}
+
+priv fn install_queue(mut p: Player, move ids: Vec<u64>, at: u64) {
+    let old = std.mem.replace(mut p.lib.queue,move ids)
+    let demos = std.mem.take(mut p.lib.demo_queue)
+    p.undo = if old.is_empty() { .None } else { .Some(QueueUndo {
+        ids:move old,demos:move demos,cursor:p.lib.cursor,shuffle:p.lib.shuffle,
+        serial:p.deck_serial,private_track:p.private_track,loaded:p.loaded,playing:p.playing,
+        elapsed:if p.loaded { p.elapsed } else { p.lib.resume.to_f32() },
+        counted:p.counted,listened:p.listened_ms,began:p.listens.began,heard:p.listens.heard,reported:p.server_heard
+    }) }
+    p.lib.cursor = at
+    p.side_scroll = 0
+    p.dirty = true
+}
+
+priv fn replace_queue(mut p: Player, move ids: Vec<u64>, at: u64, mix: bool) -> bool needs { Desk, std.sys.Fs } {
+    let id = ids.get_cloned(at) ?? return false
+    cancel_handoff(mut p)
+    // The native load leaves the current deck intact on a decoder failure.
+    if !load_song(mut p,id,false) { return false }
+    install_queue(mut p,move ids,at)
+    if mix { p.lib.shuffle = true }
+    begin_song(mut p,at)
+    p.queue_ticket += 1
+    true
+}
+
+priv fn clear_queue(mut p: Player) {
+    let .Some(id) = current(p.lib) else { p.lib.demo_queue.clear(); return }
+    if p.lib.queue.len() > 1 || !p.lib.demo_queue.is_empty() {
+        install_queue(mut p,[id],0)
+    }
+}
+
+priv fn undo_queue(mut p: Player) needs { Desk, std.sys.Fs } {
+    let .Some(saved) = std.mem.replace(mut p.undo,.None) else { return }
+    let id = saved.ids.get_cloned(saved.cursor) ?? return
+    if !valid_ids(saved.ids,p.lib.songs.len()) { return }
+    cancel_handoff(mut p)
+    let reuse = p.loaded && current(p.lib) == .Some(id)
+    if saved.loaded && !reuse && !load_song(mut p,id,false) {
+        p.undo = .Some(move saved)
+        return
+    }
+    p.queue_ticket += 1
+    p.server_ticket += 1
+    p.lib.queue = move saved.ids
+    p.lib.demo_queue = move saved.demos
+    p.lib.cursor = saved.cursor
+    p.lib.shuffle = saved.shuffle
+    p.side_scroll = 0
+    p.dirty = true
+    if saved.loaded && reuse && saved.serial == p.deck_serial {
+        // Clear kept this exact deck running. Keep any listens recorded since.
+        p.scrub = .None
+        jump(mut p,saved.elapsed)
+        if saved.playing != p.playing { toggle(mut p) }
+    } else if saved.loaded {
+        if !saved.playing || reuse { Desk.pause(1) }
+        adopt(mut p,saved.cursor)
+        jump(mut p,saved.elapsed)
+        p.playing = saved.playing
+        if saved.playing && reuse { Desk.pause(0) }
+        p.private_track = saved.private_track || p.private_session
+        p.counted = saved.counted
+        p.listened_ms = saved.listened
+        p.listens.began = saved.began
+        p.listens.heard = saved.heard
+        p.server_heard = saved.reported
+    } else {
+        halt(mut p)
+        p.elapsed = saved.elapsed
+        p.lib.resume = saved.elapsed.to_u64()
+        p.length = 0.0
+        p.playhead = Playhead {}
+        select_lyrics(mut p,id)
+    }
+}

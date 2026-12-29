@@ -7,7 +7,7 @@
 static atomic_int pending;
 typedef struct { int command; const char *label, *key; } Entry;
 static const Entry entries[] = {
-    {0,"Eargasm",""},{1,"Settings...",","},{2,"Keyboard Shortcuts",""},{3,"Quit Eargasm","q"},
+    {0,"Eargasm",""},{36,"Check for Updates...",""},{1,"Settings...",","},{2,"Keyboard Shortcuts",""},{3,"Quit Eargasm","q"},
     {0,"File",""},{4,"Add Music...","o"},{5,"New Playlist","n"},{6,"Search","k"},
     {0,"Playback",""},{7,"Play or Pause",""},{8,"Previous Track",""},{9,"Next Track",""},
     {10,"Shuffle",""},{11,"Repeat",""},{12,"Mute",""},{13,"Sleep Timer",""},
@@ -94,6 +94,10 @@ void eg_menus(void *window) {
                 add(menu,"Hide Eargasm",SELNAME("hide:"),"h");
             }
         } else {
+            if (e.command==26) {
+                add(menu,e.label,SELNAME("performZoom:"),"");
+                continue;
+            }
             if (e.command==22) {
                 id full=add(menu,"Enter Full Screen",SELNAME("toggleFullScreen:"),"f");
                 set_number(full,"setKeyEquivalentModifierMask:",(1L<<18)|(1L<<20));
@@ -191,6 +195,8 @@ void eg_policy(int tray,int awake) {
 #include <windows.h>
 #include <shellapi.h>
 #include "windows/cli_install.h"
+#include <limits.h>
+#include "update_path.h"
 static HWND owner;
 static int visible;
 void eg_alert(const char *s,size_t n,const char *artist,size_t len) {
