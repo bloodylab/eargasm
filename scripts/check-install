@@ -3,6 +3,11 @@
 set -eu
 cd "$(dirname "$0")/.."
 root=$PWD
+command_line='curl -fsSL https://github.com/bloodylab/eargasm/releases/latest/download/install.sh | sh'
+version=$(awk -F'"' '/^    version:/ {print $2}' package.blood)
+for doc in README.md "docs/releases/v$version.md"; do
+    grep -Fxq "$command_line" "$doc" || { echo "Missing install command in $doc" >&2; exit 1; }
+done
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cd "$work"
@@ -30,6 +35,9 @@ EOF
 cat >bin/curl <<'EOF'
 #!/bin/sh
 set -eu
+if [ "$#" = 2 ] && [ "$1" = -fsSL ] && [ "$2" = https://github.com/bloodylab/eargasm/releases/latest/download/install.sh ]; then
+    exec cat "$RELEASES/install.sh"
+fi
 echo request >>"$RELEASES/requests"
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -76,7 +84,7 @@ mkdir "$home" "$data"
 run_install() {
     env -i PATH="$work/bin:/usr/bin:/bin" HOME="$home" XDG_DATA_HOME="$data" \
         TMPDIR="$work/tmp" RELEASES="$work/releases" OS="$1" ARCH="$2" TEST_UID="${3:-1000}" \
-        /bin/sh <"$root/install.sh"
+        /bin/sh -c "$command_line"
 }
 reject() {
     reason=$1
@@ -88,6 +96,13 @@ reject() {
     fi
     test -z "$(ls -A tmp)"
 }
+# An interrupted download must never reach the archive fetch or installation.
+sed '/^)/,$d' "$root/install.sh" >releases/install.sh
+if run_install Linux x86_64 >log 2>&1 || [ -e releases/requests ]; then
+    echo "Truncated installer was accepted" >&2
+    exit 1
+fi
+cp "$root/install.sh" releases/
 reject 'Supported systems' FreeBSD x86_64
 reject 'Supported systems' Linux i686
 reject 'without sudo' Linux x86_64 0
@@ -135,14 +150,10 @@ if [ "${1:-}" = --mac ]; then
     file=Eargasm-macos-arm64.zip
     cp "$root/dist/$file" releases/
     (cd releases && shasum -a 256 "$file") >releases/SHA256SUMS
-    sed 's@ /Applications/Eargasm.app;@ ./system/Eargasm.app;@' "$root/install.sh" >mac.sh
-    install_mac() {
-        env -i PATH="$work/bin:/usr/bin:/bin" HOME="$home" TMPDIR="$work/tmp" \
-            RELEASES="$work/releases" OS=Darwin ARCH=arm64 TEST_UID=1000 /bin/sh <mac.sh
-    }
-    install_mac
+    sed 's@ /Applications/Eargasm.app;@ ./system/Eargasm.app;@' "$root/install.sh" >releases/install.sh
+    run_install Darwin arm64
     codesign --verify --deep --strict "$home/Applications/Eargasm.app"
-    if install_mac >log 2>&1 || ! grep -Fq 'already installed' log; then exit 1; fi
+    if run_install Darwin arm64 >log 2>&1 || ! grep -Fq 'already installed' log; then exit 1; fi
     test -x "$home/Applications/Eargasm.app/Contents/MacOS/eargasm-update"
 fi
 echo 'Offline installer checks passed'

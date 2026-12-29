@@ -26,7 +26,15 @@ Drop a folder onto the window, pick a track and press <kbd>F11</kbd>. Eargasm tu
 <a id="install"></a>
 ## 📦 Install
 
-[Download the latest release](https://github.com/bloodylab/eargasm/releases/latest) or see [what’s new in 0.1.2](docs/releases/v0.1.2.md). For a development build, sign in to GitHub, open a successful [Native checks run](https://github.com/bloodylab/eargasm/actions/workflows/check.yml?query=branch%3Amain+is%3Asuccess) and download the `eargasm-*` artifact for your platform.
+**macOS 15+ (Apple Silicon) and Linux (x86-64 or ARM64)** · Run this in your terminal for a fresh install.
+
+```sh
+curl -fsSL https://github.com/bloodylab/eargasm/releases/latest/download/install.sh | sh
+```
+
+The [installer](install.sh) detects your platform, downloads the latest stable archive and verifies its SHA-256 checksum. It installs for your account without `sudo`. Open **Eargasm** in `~/Applications` on macOS or from the app menu on Linux.
+
+**Windows and manual downloads** · [Latest release](https://github.com/bloodylab/eargasm/releases/latest) · [What’s new in 0.1.2](docs/releases/v0.1.2.md)
 
 | Platform | Archive | Start listening |
 | --- | --- | --- |
@@ -35,13 +43,7 @@ Drop a folder onto the window, pick a track and press <kbd>F11</kbd>. Eargasm tu
 | 🐧 Linux · x86-64 | [`Eargasm-linux-x86_64.tar.gz`](https://github.com/bloodylab/eargasm/releases/latest/download/Eargasm-linux-x86_64.tar.gz) | Extract and run `./eargasm` in the folder, or run `./install` for a per-user desktop entry. |
 | 🐧 Linux · ARM64 | [`Eargasm-linux-arm64.tar.gz`](https://github.com/bloodylab/eargasm/releases/latest/download/Eargasm-linux-arm64.tar.gz) | Use the same steps on an AArch64 system. |
 
-**Install from the terminal** on Linux or an Apple Silicon Mac. Download [install.sh](https://github.com/bloodylab/eargasm/releases/latest/download/install.sh), inspect it, and run it from your download folder.
-
-```sh
-sh ./install.sh
-```
-
-The [installer](install.sh) uses curl to download the latest archive, checks the published SHA-256 checksum and installs for your account without sudo.
+For a development build, sign in to GitHub, open a successful [Native checks run](https://github.com/bloodylab/eargasm/actions/workflows/check.yml?query=branch%3Amain+is%3Asuccess) and download the `eargasm-*` artifact for your platform.
 
 **Updates** · Open **Settings → Desktop → Software updates**. Packaged builds check daily. Choose **Install & Restart** when you’re ready. You can turn off automatic checks and check manually at any time. The updater verifies a signed release manifest and the archive digest before installation.
 
