@@ -44,7 +44,9 @@ test "the answer supplies a duration in seconds" {
 
 priv layer YtHome: std.sys.Env {
     fn var(name: str) -> Option<str> {
-        if name == "EARGASM_HOME" { .Some("/fixture/home") } else if name == "PATH" { .Some("/look/bin:/look/other") } else { .None }
+        if name == "EARGASM_HOME" { return .Some("/fixture/home") }
+        if name != "PATH" { return .None }
+        if std.os.target() == .Windows { .Some("C:\\look\\other;C:\\look\\bin") } else { .Some("/look/other:/look/bin") }
     }
     fn var_bytes(_name: str) -> Option<std.bytes.Bytes> { .None }
     fn vars_bytes() -> Vec<std.sys.EnvEntryBytes> { [] }
@@ -133,19 +135,22 @@ test "a forced route drops the ambient proxy from the environment" {
     }
 }
 
-/// A bare name means the tool was found in neither the Homebrew prefixes nor
-/// PATH, and the caller has to manage without it.
+/// The extractor is in the second PATH entry, with a native binary suffix
+/// and drive-qualified directories on Windows.
 test "the extractor is looked up on PATH" {
     provide { std.sys.MemFs, YtHome } {
         assert yt_tool("yt-dlp").is_none()
+        let windows = std.os.target() == .Windows
+        let dir = if windows { "C:\\look\\bin" } else { "/look/bin" }
+        let path = if windows { "C:\\look\\bin\\yt-dlp.exe" } else { "/look/bin/yt-dlp" }
         let stub: Vec<u8> = []
-        std.sys.Fs.make_dir_all("/look/bin")?
-        std.sys.Fs.write("/look/bin/yt-dlp",stub)?
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.Fs.write(path,stub)?
         let .Some(found) = yt_tool("yt-dlp") else {
             assert false
             return
         }
-        assert found == "/look/bin/yt-dlp"
+        assert found == path
         assert yt_tool("deno").is_none()
     }
 }
