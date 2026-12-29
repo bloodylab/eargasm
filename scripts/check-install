@@ -1,0 +1,148 @@
+#!/bin/sh
+# Exercise the piped installer against local release archives only.
+set -eu
+cd "$(dirname "$0")/.."
+root=$PWD
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cd "$work"
+work=$PWD
+mkdir bin releases tmp
+cat >bin/uname <<'EOF'
+#!/bin/sh
+case "$1" in
+    -s) echo "$OS" ;;
+    -m) echo "$ARCH" ;;
+    *) exit 1 ;;
+esac
+EOF
+# Also exercise the non-root path on container runners.
+cat >bin/id <<'EOF'
+#!/bin/sh
+[ "$1" = -u ] && echo "$TEST_UID"
+EOF
+# macOS mktemp without a template can use the account's default temp directory.
+cat >bin/mktemp <<'EOF'
+#!/bin/sh
+if [ "$#" = 1 ] && [ "$1" = -d ]; then set -- -d "$TMPDIR/tmp.XXXXXXXX"; fi
+PATH=/usr/bin:/bin exec mktemp "$@"
+EOF
+cat >bin/curl <<'EOF'
+#!/bin/sh
+set -eu
+echo request >>"$RELEASES/requests"
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        -o) output=$2; shift ;;
+        https://github.com/bloodylab/eargasm/releases/latest/download/*) url=$1 ;;
+        *://*) exit 1 ;;
+    esac
+    shift
+done
+file=${url##*/}
+case "$file" in
+    SHA256SUMS|Eargasm-macos-arm64.zip|Eargasm-linux-x86_64.tar.gz|Eargasm-linux-arm64.tar.gz) ;;
+    *) exit 1 ;;
+esac
+case "$output" in "$TMPDIR"/*/"$file"|"$HOME"/Applications/.eargasm.*/"$file") ;; *) echo "Unexpected output $output" >&2; exit 1 ;; esac
+cp "$RELEASES/$file" "$output"
+EOF
+chmod +x bin/*
+for cpu in x86_64 arm64; do
+    name=Eargasm-linux-$cpu
+    mkdir -p "$name/assets"
+    cp "$root/packaging/install" "$name/"
+    printf '#!/bin/sh\necho %s\n' "$cpu" >"$name/eargasm"
+    cp "$name/eargasm" "$name/eargasm-update"
+    chmod +x "$name/eargasm" "$name/eargasm-update"
+    echo "icon $cpu" >"$name/assets/eargasm.png"
+    echo "desktop $cpu" >"$name/eargasm.desktop"
+    tar -czf "releases/$name.tar.gz" "$name"
+done
+(
+    cd releases
+    if command -v shasum >/dev/null; then shasum -a 256 Eargasm-*.tar.gz
+    else sha256sum Eargasm-*.tar.gz; fi
+) >checksums
+cp checksums releases/SHA256SUMS
+
+home="$work/test home"
+data="$work/test data"
+link=$home/.local/bin/eargasm
+dest=$data/eargasm
+desktop=$data/applications/eargasm.desktop
+icon=$data/icons/hicolor/256x256/apps/eargasm.png
+mkdir "$home" "$data"
+run_install() {
+    env -i PATH="$work/bin:/usr/bin:/bin" HOME="$home" XDG_DATA_HOME="$data" \
+        TMPDIR="$work/tmp" RELEASES="$work/releases" OS="$1" ARCH="$2" TEST_UID="${3:-1000}" \
+        /bin/sh <"$root/install.sh"
+}
+reject() {
+    reason=$1
+    shift
+    if run_install "$@" >log 2>&1 || ! grep -Fq "$reason" log; then
+        cat log >&2
+        echo "Expected rejection for $* ($reason)" >&2
+        exit 1
+    fi
+    test -z "$(ls -A tmp)"
+}
+reject 'Supported systems' FreeBSD x86_64
+reject 'Supported systems' Linux i686
+reject 'without sudo' Linux x86_64 0
+test ! -e releases/requests
+grep arm64 checksums >releases/SHA256SUMS
+reject 'Missing release checksum' Linux x86_64
+sed 's/arm64/x86_64/' releases/SHA256SUMS >wrong
+cp wrong releases/SHA256SUMS
+reject 'Checksum mismatch' Linux x86_64
+cp checksums releases/SHA256SUMS
+test -z "$(ls -A "$home")"
+test -z "$(ls -A "$data")"
+
+mkdir -p "$home/.local/bin"
+echo unrelated >"$link"
+reject 'Refusing to overwrite' Linux arm64
+test "$(cat "$link")" = unrelated
+test ! -e "$dest"
+rm "$link"
+ln -s missing "$link"
+reject 'Refusing to overwrite' Linux arm64
+test "$(readlink "$link")" = missing
+rm "$link"
+
+for arch in aarch64 arm64 x86_64; do
+    cpu=arm64
+    if [ "$arch" = x86_64 ]; then cpu=x86_64; fi
+    name=Eargasm-linux-$cpu
+    run_install Linux "$arch"
+    test "$(readlink "$link")" = "$dest/eargasm"
+    test "$("$link")" = "$cpu"
+    test "$("$dest/eargasm-update")" = "$cpu"
+    test -f "$dest/.eargasm-install"
+    cmp "$name/assets/eargasm.png" "$icon"
+    cmp "$name/eargasm.desktop" "$desktop"
+    test -z "$(ls -A tmp)"
+done
+echo custom >"$desktop"
+reject 'Refusing to overwrite' Linux arm64
+test "$(cat "$desktop")" = custom
+test "$("$link")" = x86_64
+if [ "${1:-}" = --mac ]; then
+    # Exercise ditto and codesign on the actual package in an isolated HOME.
+    # Redirect the read-only system install check for Macs already running it.
+    file=Eargasm-macos-arm64.zip
+    cp "$root/dist/$file" releases/
+    (cd releases && shasum -a 256 "$file") >releases/SHA256SUMS
+    sed 's@ /Applications/Eargasm.app;@ ./system/Eargasm.app;@' "$root/install.sh" >mac.sh
+    install_mac() {
+        env -i PATH="$work/bin:/usr/bin:/bin" HOME="$home" TMPDIR="$work/tmp" \
+            RELEASES="$work/releases" OS=Darwin ARCH=arm64 TEST_UID=1000 /bin/sh <mac.sh
+    }
+    install_mac
+    codesign --verify --deep --strict "$home/Applications/Eargasm.app"
+    if install_mac >log 2>&1 || ! grep -Fq 'already installed' log; then exit 1; fi
+    test -x "$home/Applications/Eargasm.app/Contents/MacOS/eargasm-update"
+fi
+echo 'Offline installer checks passed'

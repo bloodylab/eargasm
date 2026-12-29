@@ -31,7 +31,7 @@ mkdir -p "$(dirname "$desktop")" "$(dirname "$icon")" "$(dirname "$link")"
 scratch=$(mktemp -d "$base/.eargasm.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT
 mkdir "$scratch/new"
-cp -R assets eargasm eargasm.desktop "$scratch/new/"
+cp -R assets eargasm eargasm-update eargasm.desktop "$scratch/new/"
 touch "$scratch/new/.eargasm-install"
 if [ -d "$dest" ]; then mv "$dest" "$scratch/old"; fi
 if ! mv "$scratch/new" "$dest"; then

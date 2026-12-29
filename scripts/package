@@ -7,6 +7,11 @@ binary=${2:-target/eargasm}
 # Stage a clean tree so old assets cannot leak into subsequent releases.
 stage=$(mktemp -d dist/.package.XXXXXX)
 trap 'rm -rf "$stage"' EXIT
+version=$(awk -F'"' '/^    version:/ {print $2}' package.blood)
+helper() {
+    inventory=$(node scripts/update-inventory.cjs "$stage/$name")
+    (cd packaging/updater && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$version -X main.resources=$inventory" -o "$1" .)
+}
 case "$platform" in
     Darwin)
         name=Eargasm.app
@@ -18,6 +23,8 @@ case "$platform" in
         cp "$binary" "$contents/MacOS/Eargasm"
         cp -R assets "$contents/Resources/"
         scripts/mac-icon "$contents/Resources/Eargasm.icns"
+        helper "$PWD/$contents/MacOS/eargasm-update"
+        codesign --force --sign - "$contents/MacOS/eargasm-update"
         codesign --force --sign - "$app"
         codesign --verify --deep --strict "$app"
         scripts/mac-dmg "$stage"
@@ -37,6 +44,7 @@ case "$platform" in
         cp "$binary" "$stage/$name/eargasm"
         cp packaging/install packaging/eargasm.desktop "$stage/$name/"
         cp -R assets "$stage/$name/"
+        helper "$PWD/$stage/$name/eargasm-update"
         (cd "$stage" && tar -czf "$archive" "$name")
         ;;
     windows-x86_64)
@@ -45,6 +53,8 @@ case "$platform" in
         mkdir "$stage/$name"
         cp "$binary" "$stage/$name/Eargasm.exe"
         cp -R assets "$stage/$name/"
+        inventory=$(node scripts/update-inventory.cjs "$stage/$name")
+        (cd packaging/updater && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -H=windowsgui -X main.version=$version -X main.resources=$inventory" -o "../../$stage/$name/eargasm-update.exe" .)
         (cd "$stage" && zip -qr "$archive" "$name")
         ;;
     *) exit 2 ;;

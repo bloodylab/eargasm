@@ -17,6 +17,7 @@ jobs:
         with:
           persist-credentials: false
       - run: node scripts/check-docs.cjs
+      - run: scripts/check-install
 
   desktop:
     name: Build and test ${{ matrix.platform }}
@@ -27,21 +28,31 @@ jobs:
         include:
           - os: macos-latest
             platform: macos-arm64
-            sha: d480f13c805a11a829297fd5dcc9cb0cef71fbcbbacae87725dd3edaabdbe566
+            sha: d057a989731a975d68da322a5cee546b72dff5a0553ae9a7df0bf3cdbe2bf028
           - os: ubuntu-latest
             platform: linux-x86_64
-            sha: 0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84
+            sha: 48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6
           - os: ubuntu-26.04-arm
             platform: linux-arm64
-            sha: 68a0dd09f4386ee8a39c4120857e015fc94afa1830ca98341bb7a0fb294b2249
+            sha: 5dfb7513c951b806aa32caf6c2bfedefd07e509571634624f5f27062ad219870
           - os: windows-latest
             platform: windows-x86_64
-            sha: 5a1b0c39c73243f5371d05e60f9f9880255f1d8e3b5069a86c4c77f4bf81b914
+            sha: 99ce754484151e748bb0a02d67c5e2889c25ba56f1b1a805a28bc4d96d3f3cbb
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 'stable'
+          cache: false
+      - name: Test native update helper
+        shell: bash
+        working-directory: packaging/updater
+        run: |
+          go test ./...
+          go vet ./...
       - name: Fetch verified Blood toolchain
         shell: bash
         env:
@@ -52,8 +63,8 @@ jobs:
           set -eu
           ext=tar.gz
           if [[ "$RUNNER_OS" == Windows ]]; then ext=zip; fi
-          archive="blood-0.0.25-$PLATFORM.$ext"
-          gh release download v0.0.25 -R anomalyco/blood -p "$archive" -D "$RUNNER_TEMP"
+          archive="blood-0.0.26-$PLATFORM.$ext"
+          gh release download v0.0.26 -R anomalyco/blood -p "$archive" -D "$RUNNER_TEMP"
           cd "$RUNNER_TEMP"
           if command -v sha256sum >/dev/null; then echo "$SHA  $archive" | sha256sum -c -; else echo "$SHA  $archive" | shasum -a 256 -c -; fi
           if [[ "$ext" == tar.gz ]]; then
@@ -65,7 +76,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $archive = Join-Path $env:RUNNER_TEMP 'blood-0.0.25-windows-x86_64.zip'
+          $archive = Join-Path $env:RUNNER_TEMP 'blood-0.0.26-windows-x86_64.zip'
           $tools = Join-Path $env:RUNNER_TEMP 'compiler'
           Expand-Archive -LiteralPath $archive -DestinationPath $tools
           $blood = Get-ChildItem $tools -Recurse -File -Filter blood.exe | Select-Object -First 1
@@ -102,6 +113,8 @@ jobs:
         run: node scripts/check-cli.cjs
       - if: runner.os != 'Windows'
         run: scripts/package
+      - if: runner.os == 'macOS'
+        run: scripts/check-install --mac
       - if: runner.os == 'Linux'
         env:
           PLATFORM: ${{ matrix.platform }}
@@ -167,8 +180,14 @@ jobs:
           } finally { [void][Eargasm.Resources]::FreeLibrary($module) }
           $name = 'Eargasm-windows-x86_64'
           New-Item -ItemType Directory -Force "dist/$name" | Out-Null
+          $version = (Select-String -Path package.blood -Pattern '^    version: "([^"]+)"').Matches[0].Groups[1].Value
           Copy-Item $exe.FullName "dist/$name/Eargasm.exe"
           Copy-Item -Recurse assets "dist/$name/"
+          $inventory = node scripts/update-inventory.cjs "dist/$name"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go -C packaging/updater build -trimpath -ldflags "-s -w -H=windowsgui -X main.version=$version -X main.resources=$inventory" -o "../../dist/$name/eargasm-update.exe" .
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./scripts/windows-installer.ps1
           Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip" -Force
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -179,6 +198,7 @@ jobs:
             dist/*.tar.gz
             dist/*.zip
             dist/*.dmg
+            dist/*-setup.exe
       - if: runner.os == 'Linux'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -212,6 +232,7 @@ jobs:
             [[ "$GITHUB_REF_NAME" == "v$version" ]]
           fi
           test -s "docs/releases/v$version.md"
+          cp install.sh dist/
           scripts/check-release
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -222,6 +243,7 @@ jobs:
   publish:
     name: Publish tagged release
     needs: archives
+    environment: release-signing
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -232,7 +254,13 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: docs/releases
+          sparse-checkout: |
+            docs/releases
+            packaging/updater
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 'stable'
+          cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: eargasm-*
@@ -242,6 +270,16 @@ jobs:
         with:
           name: checksums
           path: dist
+      - name: Verify downloaded artifacts
+        working-directory: dist
+        run: |
+          cp ../install.sh .
+          sha256sum -c SHA256SUMS
+      - name: Sign release metadata
+        working-directory: packaging/updater
+        env:
+          EARGASM_UPDATE_SEED: ${{ secrets.EARGASM_UPDATE_SEED }}
+        run: go run ./cmd/sign "${GITHUB_REF_NAME#v}" ../../dist
       - name: Publish only verified files
         working-directory: dist
         env:
@@ -251,4 +289,5 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
             --verify-tag --notes-file "../docs/releases/$GITHUB_REF_NAME.md" --title "Eargasm $GITHUB_REF_NAME" \
             Eargasm-macos-arm64.dmg Eargasm-macos-arm64.zip Eargasm-windows-x86_64.zip \
-            Eargasm-linux-arm64.tar.gz Eargasm-linux-x86_64.tar.gz SHA256SUMS
+            Eargasm-linux-arm64.tar.gz Eargasm-linux-x86_64.tar.gz Eargasm-windows-x86_64-setup.exe \
+            install.sh updates.json updates.sig SHA256SUMS
