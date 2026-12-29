@@ -29,7 +29,7 @@ Drop a folder onto the window, pick a track and press <kbd>F11</kbd>. Eargasm tu
 **macOS 15+ (Apple Silicon) and Linux (x86-64 or ARM64)** · Run this in your terminal for a fresh install.
 
 ```sh
-curl -fsSL https://github.com/bloodylab/eargasm/releases/latest/download/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/bloodylab/eargasm/main/install.sh | sh
 ```
 
 The [installer](install.sh) detects your platform, downloads the latest stable archive and verifies its SHA-256 checksum. It installs for your account without `sudo`. Open **Eargasm** in `~/Applications` on macOS or from the app menu on Linux.

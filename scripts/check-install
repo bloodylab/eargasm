@@ -3,7 +3,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 root=$PWD
-command_line='curl -fsSL https://github.com/bloodylab/eargasm/releases/latest/download/install.sh | sh'
+command_line='curl -fsSL https://raw.githubusercontent.com/bloodylab/eargasm/main/install.sh | sh'
 version=$(awk -F'"' '/^    version:/ {print $2}' package.blood)
 for doc in README.md "docs/releases/v$version.md"; do
     grep -Fxq "$command_line" "$doc" || { echo "Missing install command in $doc" >&2; exit 1; }
@@ -35,7 +35,7 @@ EOF
 cat >bin/curl <<'EOF'
 #!/bin/sh
 set -eu
-if [ "$#" = 2 ] && [ "$1" = -fsSL ] && [ "$2" = https://github.com/bloodylab/eargasm/releases/latest/download/install.sh ]; then
+if [ "$#" = 2 ] && [ "$1" = -fsSL ] && [ "$2" = https://raw.githubusercontent.com/bloodylab/eargasm/main/install.sh ]; then
     exec cat "$RELEASES/install.sh"
 fi
 echo request >>"$RELEASES/requests"
