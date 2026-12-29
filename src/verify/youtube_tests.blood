@@ -53,6 +53,19 @@ priv layer YtHome: std.sys.Env {
     fn hostname() -> str fails { std.sys.IoError } { "localhost" }
 }
 
+/// The machine is what names the store and the cache, so a proxy in it stands
+/// in for a home proxy while the route is forced.
+priv layer YtProxied: std.sys.Env {
+    fn var(name: str) -> Option<str> {
+        if name == "EARGASM_HOME" { .Some("/fixture/home") } else if name == "PATH" { .Some("/look/bin:/look/other") } else if name == "HTTPS_PROXY" { .Some("http://ambient.test:3128") } else if name == "NO_PROXY" { .Some("localhost") } else { .None }
+    }
+    fn var_bytes(_name: str) -> Option<std.bytes.Bytes> { .None }
+    fn vars_bytes() -> Vec<std.sys.EnvEntryBytes> { [] }
+    fn arg(_i: u64) -> Option<str> { .None }
+    fn arg_bytes(_i: u64) -> Option<std.bytes.Bytes> { .None }
+    fn hostname() -> str fails { std.sys.IoError } { "localhost" }
+}
+
 /// Only the extractor's own answer line is an offer. Warnings and the image
 /// formats of an audio-less song come first or carry a container the transfer
 /// cannot name.
@@ -77,7 +90,67 @@ test "only a container and an https address become an offer" {
 
 test "only a missing browser store is worth another browser" {
     assert yt_store_gap("ERROR: could not find chrome cookies database")
+    assert yt_store_gap("ERROR: could not find sahara cookies database in \"/Users/x\"")
+    assert yt_store_gap("[Errno 2] No such file or directory")
+    // The site's own hint names cookies but no store, so it is not a gap.
+    assert !yt_store_gap("[youtube] aaaaaaaaaaa: Sign in to confirm you’re not a bot. Use --cookies-from-browser or --cookies for the authentication.")
     assert !yt_store_gap("[youtube] aaaaaaaaaaa: This video is unavailable")
+}
+
+/// A CRLF answer, and one followed by the image format of a song the extractor
+/// also lists as a thumbnail, still name the audio.
+test "a stray line does not throw the answer away" {
+    let .Some(crlf) = yt_line("m4a|https://rr3.test/a\r\n") else {
+        assert false
+        return
+    }
+    assert crlf == ("m4a","https://rr3.test/a")
+    let .Some(kept) = yt_line("webm|https://rr3.test/a\nwebp|https://rr3.test/cover") else {
+        assert false
+        return
+    }
+    assert kept == ("webm","https://rr3.test/a")
+}
+
+test "the plain audio containers map to the two cache names" {
+    assert yt_map("m4a") == .Some("m4a")
+    assert yt_map("MP4") == .Some("m4a")
+    assert yt_map("webm") == .Some("webm")
+    assert yt_map("opus") == .Some("webm")
+    assert yt_map("mp3") == .None
+}
+
+/// A signed query is a capability, so it is cut from the report and the words
+/// around it stay.
+test "the note keeps the address and drops its query" {
+    assert yt_redact("fetch https://rr3.test/a?expire=17&sig=x failed") == "fetch https://rr3.test/a failed "
+    assert yt_redact("no address here") == "no address here "
+}
+
+/// The cut is a byte offset, so a note is never cut inside a character.
+test "a long note is cut on a character boundary" {
+    provide { std.sys.MemFs, YtHome } {
+        std.sys.Fs.make_dir_all("/fixture/home")?
+        let text = "a"
+        for _ in 0..12 { text = "$text$text" }
+        text = "${text[0..4095].clone()}€b"
+        // Two bytes into the four-byte euro sign: 4095 is the last boundary.
+        yt_note(text)
+        let note = std.sys.Fs.read_text("/fixture/home/youtube-error.txt")?
+        // The redactor's trailing space, and no partial character.
+        assert note.len() == 4096 && note.ends_with("a ")
+    }
+}
+
+/// A forced route carries its own proxy, so the ambient one may not talk over
+/// it, while a system route keeps the environment as it is.
+test "a forced route drops the ambient proxy from the environment" {
+    provide { std.sys.MemFs, YtProxied } {
+        assert yt_env().contains("HTTPS_PROXY=http://ambient.test:3128")
+        assert save_proxy("https://proxy.test:8080")
+        assert !yt_env().contains("HTTPS_PROXY=http://ambient.test:3128")
+        assert yt_env().contains("PATH=/look/bin:/look/other")
+    }
 }
 
 /// A bare name means the tool was found in neither the Homebrew prefixes nor
@@ -178,32 +251,53 @@ test "a downloaded song is kept under its identifier" {
     }
 }
 
-/// The extraction itself needs the site, so it only runs when asked for. The
-/// song is one an anonymous client refuses from a datacenter address, so the
-/// route past the wall is the one under test.
+/// The extraction itself needs the site, yt-dlp and deno, so it only runs when
+/// asked for. The song is one an anonymous client refuses from a datacenter
+/// address, so the extractor is the route under test and not the client walk.
 @tag("loopback")
 test "the site is asked, the transfer is ranged and the replay is local" {
     provide { std.sys.Host } {
         if std.sys.Env.var("EARGASM_YOUTUBE") != .Some("1") { return }
-        let row = Remote { server:.Catalog, id:"3JZ_D3ELwOQ", title:"I Gotta Feeling",
-            artist:"The Black Eyed Peas", album:"The E.N.D.", origin:"" }
-        let song = play_youtube(row) ?? {
-            assert false
-            return
+        assert std.sys.Env.var("EARGASM_YOUTUBE") == .Some("1")
+        let .Some(tool) = yt_tool("yt-dlp") else { return }
+        let engine = yt_tool("deno")
+        if engine.is_none() { return }
+        // A profile of its own, so a warm machine cannot answer for this run.
+        let home = std.path.join(std.sys.Env.var("TMPDIR") ?? "/tmp","eargasm-youtube-test")
+        let _ = (try std.sys.Fs.remove_tree(home)).is_ok()
+        let patch = std.sys.EnvPatch.new().set("EARGASM_HOME",home)?
+        provide { std.sys.Env.Overlay(move patch) } {
+            let started = std.sys.Clock.wall().ns
+            // The bot check only the extractor lifts, and one container and one
+            // address as its answer.
+            let .Some(offer) = yt_extract("3JZ_D3ELwOQ",tool,engine,started) else {
+                assert false
+                return
+            }
+            let (ext,url) = offer
+            assert yt_ext(ext) && url.starts_with("https://")
+            let row = Remote { server:.Catalog, id:"3JZ_D3ELwOQ", title:"I Gotta Feeling",
+                artist:"The Black Eyed Peas", album:"The E.N.D.", origin:"" }
+            let song = play_youtube(row) ?? {
+                assert false
+                return
+            }
+            assert song.duration > 100 && media_complete(song.path) && media_complete(song.decoded)
+            assert (std.path.parent(song.path) ?? "").ends_with("/offline")
+            // The cache answers a replay without the network and keeps its length.
+            let again = play_youtube(row) ?? {
+                assert false
+                return
+            }
+            assert again.path == song.path && again.duration > 100
+            // An identifier the site does not have ends the walk instead of
+            // stalling the worker, and the whole click stays under the budget.
+            let missing = Remote { server:.Catalog, id:"aaaaaaaaaaa", title:"Nothing", artist:"Nobody",
+                album:"", origin:"" }
+            let walk = std.sys.Clock.wall().ns
+            assert play_youtube(missing).is_none()
+            assert (std.sys.Clock.wall().ns - walk) / 1000000000 < 100
+            let _ = (try std.sys.Fs.remove_tree(home)).is_ok()
         }
-        assert song.duration > 100 && media_complete(song.path) && media_complete(song.decoded)
-        // The cache answers a replay without the network and keeps its length.
-        let again = play_youtube(row) ?? {
-            assert false
-            return
-        }
-        assert again.path == song.path && again.duration > 100
-        // An identifier the site does not have ends the walk instead of
-        // stalling the worker, even with both clients asked.
-        let missing = Remote { server:.Catalog, id:"aaaaaaaaaaa", title:"Nothing", artist:"Nobody",
-            album:"", origin:"" }
-        let started = std.sys.Clock.wall().ns
-        assert play_youtube(missing).is_none()
-        assert (std.sys.Clock.wall().ns - started) / 1000000000 < 30
     }
 }

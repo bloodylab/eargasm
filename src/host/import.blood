@@ -233,7 +233,7 @@ priv fn drain(mut p: Player, requests: std.sync.Channel<Job>, lookups: std.sync.
                     // The site refuses a datacenter address outright until an
                     // extractor names it, so a machine without one is told.
                     if ticket == save_ticket(p,intent) {
-                        if yt_tool("yt-dlp").is_none() {
+                        if yt_tool("yt-dlp").is_none() || yt_tool("deno").is_none() {
                             notify(mut p,"Couldn’t play this song. Install yt-dlp and deno, or search your servers.")
                         } else { notify(mut p,"Couldn’t play this song. Check your connection, or search your servers.") }
                     }

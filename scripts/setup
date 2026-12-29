@@ -54,17 +54,24 @@ fi
 # Catalog playback extracts the stream with a real JavaScript engine, because
 # the player endpoint answers most songs alone only from a home address. Local
 # files play without either tool, so this only installs and warns.
-missing=
+brew_bin=
+if command -v brew >/dev/null 2>&1; then brew_bin="$(brew --prefix)/bin"; fi
 for tool in yt-dlp deno; do
-    command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"
+    # On PATH, or already installed where the app looks first.
+    if command -v "$tool" >/dev/null 2>&1; then continue; fi
+    if [ -n "$brew_bin" ]; then
+        if [ -x "$brew_bin/$tool" ]; then
+            echo "Catalog playback cannot see $tool: add $brew_bin to PATH." >&2
+            continue
+        fi
+        # The formula carries the challenge solver scripts a bare binary lacks.
+        HOMEBREW_NO_AUTO_UPDATE=1 brew install "$tool" || true
+        if [ -x "$brew_bin/$tool" ]; then
+            echo "Catalog playback cannot see $tool: add $brew_bin to PATH." >&2
+            continue
+        fi
+    fi
+    hint="pip install 'yt-dlp[default]'"
+    if [ "$tool" = deno ]; then hint="brew install deno"; fi
+    echo "Install $tool for catalog playback, for example: $hint" >&2
 done
-if [ -n "$missing" ] && command -v brew >/dev/null 2>&1; then
-    # The formula carries the challenge solver scripts a bare binary lacks.
-    brew install $missing || true
-fi
-if command -v yt-dlp >/dev/null 2>&1; then :; else
-    echo "Install yt-dlp for catalog playback, for example: pip install 'yt-dlp[default]'" >&2
-fi
-if command -v deno >/dev/null 2>&1; then :; else
-    echo "Install deno for catalog playback, for example: brew install deno" >&2
-fi
