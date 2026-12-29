@@ -29,3 +29,11 @@ try {
 } finally {
     if (Test-Path $sourceDir) { Remove-Item -Recurse -Force $sourceDir }
 }
+
+# Catalog playback extracts with yt-dlp and a JavaScript engine. Neither is
+# needed for local files, so a missing tool only warns.
+foreach ($tool in 'yt-dlp', 'deno') {
+    if (Get-Command $tool -ErrorAction SilentlyContinue) { continue }
+    $package = if ($tool -eq 'deno') { 'DenoLand.Deno' } else { 'yt-dlp.yt-dlp' }
+    Write-Warning "Install $tool for catalog playback: winget install --id $package"
+}

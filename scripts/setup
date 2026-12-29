@@ -51,3 +51,20 @@ if [ "$(uname -s)" = Darwin ]; then
     clang -fobjc-arc -O2 -Wall -Wextra -Werror -c src/host/macos/window.m -o target/window.o
     ar rcs vendor/lib/libearaudio.a target/notifications.o target/text.o target/window.o
 fi
+# Catalog playback extracts the stream with a real JavaScript engine, because
+# the player endpoint answers most songs alone only from a home address. Local
+# files play without either tool, so this only installs and warns.
+missing=
+for tool in yt-dlp deno; do
+    command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"
+done
+if [ -n "$missing" ] && command -v brew >/dev/null 2>&1; then
+    # The formula carries the challenge solver scripts a bare binary lacks.
+    brew install $missing || true
+fi
+if command -v yt-dlp >/dev/null 2>&1; then :; else
+    echo "Install yt-dlp for catalog playback, for example: pip install 'yt-dlp[default]'" >&2
+fi
+if command -v deno >/dev/null 2>&1; then :; else
+    echo "Install deno for catalog playback, for example: brew install deno" >&2
+fi
