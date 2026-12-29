@@ -96,3 +96,16 @@ Build `4dee097` adds a separate progress fixture. It simulates 16 frames at 120 
 The nine additional [native window checks](../scripts/check-window-macos) use macOS window captures because the GPU framebuffer omits native buttons. At window widths of 1240, 920 and 1140 points the close, minimize and zoom centers were within one point of the intended positions. [Two consecutive resize sequences](native-controls.txt) passed, including the switch to a collapsed sidebar and back. The script runs a temporary profile, resizes only that window and needs Accessibility and Screen Recording permission.
 
 For the large white title, the pixel test measures the strongest green-channel transition per horizontal scanline and takes the median. On the original 2× home capture the value was 85 out of 255. Rendering at physical resolution produced 236 on Home and 211 on Now Playing. The test requires at least 160 for this specific fixture. It does not measure every font or fallback script.
+
+## List scrolling on December 29, 2026
+
+Apple M5 Pro, macOS 27.3.1, Blood 0.0.26 release builds, 1240 × 792 logical window with the queue open. The [raw measurements](list-scroll.json) compare 3b843e2 with the scroll changes in this revision. The baseline catalog run adds only the offline fixture and its argument handling to 3b843e2. Each workload advances 38 points per frame for three launches, discarding 45 warm-up frames per launch. The table pools 720 intervals per cell, with nearest-rank percentiles.
+
+| Workload | Build | Submissions/s | Median | p95 | p99 |
+|---|---|---:|---:|---:|---:|
+| Library, 10,000 rows | Baseline | 60.00 | 16.666 ms | 18.303 ms | 18.574 ms |
+| Library, 10,000 rows | Updated | 120.02 | 8.335 ms | 8.557 ms | 8.845 ms |
+| Catalog playlist, 5,000 rows | Baseline | 60.00 | 16.666 ms | 18.309 ms | 18.632 ms |
+| Catalog playlist, 5,000 rows | Updated | 120.01 | 8.333 ms | 8.576 ms | 8.773 ms |
+
+Run the release executable with `--frames --scroll` for the library or `--frames --catalog` for the playlist. Both modes simulate the scroll offset without contacting a service. The new macOS pacing ceiling accounts for the higher submission rate. The measurements include frame pacing and exclude physical display timing, gesture latency, network traffic and cold artwork decoding. They cannot establish a change in CPU or GPU cost per frame.
