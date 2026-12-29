@@ -1,22 +1,32 @@
 namespace eargasm
 
-// The player endpoint hands out plain addresses: an unsigned client, no cipher
-// to solve and no watch page to read first. The VR client is asked first and
-// the phone client covers the songs it refuses. Addresses expire after some
-// hours, so a finished download is the cache and is decoded once.
+// Two routes reach the same sound. From most home connections the player
+// endpoint already answers an anonymous client with plain addresses, and the
+// walk below takes them: the VR client is asked first and the phone client
+// covers the songs it refuses. From a datacenter address nearly every song is
+// instead refused with "Sign in to confirm you're not a bot", and the one
+// client that still answers signs its addresses with transforms that need a
+// JavaScript engine. So the extractor is asked first when it is installed: it
+// holds the signed-in browser cookies and the engine, and the walk covers the
+// machine without it.
 //
 // A range request is what keeps the transfer whole. The same address without
 // one is throttled to about 30 kB/s after the first half megabyte; asking for
 // `0-` returns the same bytes in one 206 answer at link speed.
 //
 // Every request is bounded twice over. A bad host spends the connect timeout
-// instead of the whole allowance, and the walk also holds a forty-second
+// instead of the whole allowance, and the walk also holds a ninety-second
 // budget, so one click is a handful of bounded steps rather than an open walk.
-// The whole worst case is two asks, two transfers and one decode, under three
-// minutes, and the single general worker is otherwise free.
+// The whole worst case is two asks, two transfers and one decode, under five
+// minutes, and the single general worker is otherwise free. An extraction is
+// the slowest step because it solves the site's challenge in a real engine, so
+// it gets the longest single allowance; a tight one turns a cold cache into a
+// refusal.
 
 priv const YT_AGENT: str = "com.google.android.apps.youtube.vr.oculus/1.62.27 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
 priv const YT_PHONE_AGENT: str = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+/// A signed address answers a browser and nobody else.
+priv const YT_WEB_AGENT: str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 priv const YT_ID: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"
 
 /// Catalog identifiers are video IDs. Album and artist rows carry browse IDs,
@@ -27,6 +37,88 @@ priv fn video_id(value: str) -> bool {
         if !YT_ID.contains(value[i..i + 1]) { return false }
     }
     true
+}
+
+/// An optional machine tool: a bare name means it was found in neither the
+/// Homebrew prefixes nor PATH, and the caller has to manage without it.
+priv fn yt_tool(name: str) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    let found = media_tool(name)
+    if found != name { return .Some(found) }
+    for dir in (std.sys.Env.var("PATH") ?? "").split(":") {
+        if dir.is_empty() { continue }
+        let file = std.path.join(dir,name)
+        if std.sys.Fs.exists(file) ?? false { return .Some(file) }
+    }
+    .None
+}
+
+/// The extractor knows `--proxy` only: a direct route is the empty proxy and a
+/// system route is left to the environment.
+priv fn yt_route(move cmd: std.sys.Command) -> std.sys.Command needs { std.sys.Fs, std.sys.Env } {
+    let value = load_proxy()
+    if value == "system" || !valid_proxy(value) { return move cmd }
+    cmd.args.push("--proxy")
+    cmd.args.push(if value == "direct" { "" } else { value })
+    move cmd
+}
+
+/// The answer is the last `container|address` line. Anything else, such as the
+/// image formats of a song without audio, ends the attempt.
+priv fn yt_line(out: str) -> Option<(str,str)> {
+    let answer = ""
+    for line in out.split("\n") {
+        let cut = (std.text.find(line,"|") ?? continue)
+        if cut == 0 || line.len() < cut + 10 { continue }
+        answer = line.clone()
+    }
+    if answer.is_empty() { return .None }
+    let cut = (std.text.find(answer,"|") ?? return .None)
+    let ext = answer[0..cut].clone()
+    let url = answer[cut + 1..].clone()
+    if !yt_ext(ext) || !url.starts_with("https://") || url.len() > 8192 { return .None }
+    .Some((move ext,move url))
+}
+
+/// A missing or unreadable browser store is the only reason another browser is
+/// worth a turn: a song the site refuses reads the same in every one.
+priv fn yt_store_gap(text: str) -> bool {
+    (try std.text.find(text,"ookies database")).is_ok() || (try std.text.find(text,"ookie")).is_ok()
+}
+
+/// The click only says that the song did not arrive, so the extractor's own
+/// last reason is kept beside the profile for a report. It is overwritten each
+/// time and never read back.
+priv fn yt_note(text: str) needs { std.sys.Fs, std.sys.Env } {
+    let dir = std.path.parent(state_path()) ?? return
+    let cap = if text.len() > 4096 { 4096 } else { text.len() }
+    let kept = text[0..cap].clone()
+    let _ = (try std.sys.write_text(std.path.join(dir,"youtube-error.txt"),kept)).is_ok()
+}
+
+/// The signed-in browser is what lifts the bot wall, so a store that exists is
+/// opened in turn. The engine is named by path because a Finder launch has no
+/// Homebrew prefix on PATH.
+priv fn yt_extract(video: str, tool: str, engine: Option<str>) -> Option<(str,str)> needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    for browser in ["chrome","safari","brave","edge","firefox","chromium"] {
+        let args: Vec<str> = [tool.clone(),"--no-warnings","--no-playlist","--no-progress","--no-check-formats","--socket-timeout","10","--retries","1","--cookies-from-browser",browser.clone(),"-f","bestaudio[ext=m4a]/bestaudio","--print","%(ext)s|%(url)s",video.clone()]
+        if engine is .Some(deno) { args.push("--js-runtimes"); args.push("deno:$deno") }
+        let cmd = std.sys.argv_command(args)
+        // The cookie store and the challenge cache live under `HOME`, and a
+        // Finder launch has it only in the environment.
+        let env = transfer_env("")
+        if std.sys.Env.var("HOME") is .Some(home) { env.push("HOME=$home") }
+        cmd.env = .Some(move env)
+        cmd.timeout_ns = 60000000000
+        cmd.stdout = .Capture
+        let output = std.sys.Process.run(yt_route(move cmd)) ?? continue
+        if !output.timed_out && output.status == (std.sys.Exit.Code { code: 0 }) {
+            if yt_line(output.stdout) is .Some(offer) { return .Some(offer) }
+        }
+        if output.timed_out { yt_note("${browser}: extraction timed out\n${output.stderr}") }
+        else if !output.stderr.is_empty() { yt_note(output.stderr) }
+        if !yt_store_gap(output.stderr) { break }
+    }
+    .None
 }
 
 priv fn yt_client(phone: bool) -> str {
@@ -208,10 +300,27 @@ priv fn yt_duration(path: str) -> u64 needs { std.sys.Process, std.sys.Fs } {
 
 /// One click is a handful of bounded steps, so a stalling site ends the walk on
 /// the clock instead of at the end of a long chain of allowances.
-priv const YT_BUDGET_NS: i64 = 40000000000
+priv const YT_BUDGET_NS: i64 = 90000000000
 
 priv fn yt_past(start: i64) -> bool needs { std.sys.Clock } {
     std.sys.Clock.wall().ns >= start + YT_BUDGET_NS
+}
+
+/// The extractor answers a whole song before the walk below is tried, since it
+/// is the only route past a bot check. An address that dies in flight is asked
+/// once more; a stalled transfer already spent its allowance and is not.
+priv fn yt_site(video: str, start: i64) -> Option<str> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let .Some(tool) = yt_tool("yt-dlp") else { return .None }
+    let engine = yt_tool("deno")
+    for _ in 0..2 {
+        if yt_past(start) { break }
+        let .Some(offer) = yt_extract(video,tool,engine) else { break }
+        let (ext,url) = offer
+        let take = yt_download(YtFormat { url: move url, ext: move ext, bitrate: 0, agent: YT_WEB_AGENT.clone() },video)
+        if take.path is .Some(path) { return .Some(move path) }
+        if take.stalled { break }
+    }
+    .None
 }
 
 /// The clients in turn, each with one offer and one transfer. A refusal and a
@@ -221,6 +330,8 @@ priv fn yt_past(start: i64) -> bool needs { std.sys.Clock } {
 /// repeated. Either way the row ends on the clock rather than in a long walk.
 priv fn yt_fetch(video: str) -> Option<(str,u64)> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let start = std.sys.Clock.wall().ns
+    // The extractor answers no length, so a song it fetched is probed instead.
+    if yt_site(video,start) is .Some(path) { return .Some((move path,0)) }
     for phone in [false,true] {
         if yt_past(start) { break }
         let reply = yt_ask(video,phone) ?? continue

@@ -230,7 +230,13 @@ priv fn drain(mut p: Player, requests: std.sync.Channel<Job>, lookups: std.sync.
                     saved_track(mut p,move track,intent,ticket)
                     changed = true
                 } else if key.starts_with("catalog:") {
-                    if ticket == save_ticket(p,intent) { notify(mut p,"Couldn’t play this song. Check your connection, or search your servers.") }
+                    // The site refuses a datacenter address outright until an
+                    // extractor names it, so a machine without one is told.
+                    if ticket == save_ticket(p,intent) {
+                        if yt_tool("yt-dlp").is_none() {
+                            notify(mut p,"Couldn’t play this song. Install yt-dlp and deno, or search your servers.")
+                        } else { notify(mut p,"Couldn’t play this song. Check your connection, or search your servers.") }
+                    }
                 } else if key.starts_with("episode:") {
                     notify(mut p,"Couldn’t save the episode. Check your connection and FFmpeg.")
                 } else { notify(mut p,"Couldn’t save this track. Check your server connection.") }

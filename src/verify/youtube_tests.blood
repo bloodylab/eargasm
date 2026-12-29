@@ -44,13 +44,72 @@ test "the answer supplies a duration in seconds" {
 
 priv layer YtHome: std.sys.Env {
     fn var(name: str) -> Option<str> {
-        if name == "EARGASM_HOME" { .Some("/fixture/home") } else { .None }
+        if name == "EARGASM_HOME" { .Some("/fixture/home") } else if name == "PATH" { .Some("/look/bin:/look/other") } else { .None }
     }
     fn var_bytes(_name: str) -> Option<std.bytes.Bytes> { .None }
     fn vars_bytes() -> Vec<std.sys.EnvEntryBytes> { [] }
     fn arg(_i: u64) -> Option<str> { .None }
     fn arg_bytes(_i: u64) -> Option<std.bytes.Bytes> { .None }
     fn hostname() -> str fails { std.sys.IoError } { "localhost" }
+}
+
+/// Only the extractor's own answer line is an offer. Warnings and the image
+/// formats of an audio-less song come first or carry a container the transfer
+/// cannot name.
+test "only a container and an https address become an offer" {
+    let .Some(offer) = yt_line("WARNING: something\nm4a|https://rr3.test/videoplayback?x=1") else {
+        assert false
+        return
+    }
+    assert offer == ("m4a","https://rr3.test/videoplayback?x=1")
+    let .Some(last) = yt_line("m4a|https://first.example/audio\nwebm|https://second.example/audio") else {
+        assert false
+        return
+    }
+    assert last == ("webm","https://second.example/audio")
+    assert yt_line("") is .None
+    assert yt_line("no container here") is .None
+    assert yt_line("|https://example.test/audio") is .None
+    assert yt_line("m4a|http://example.test/audio") is .None
+    assert yt_line("mp3|https://example.test/audio") is .None
+    assert yt_line("m4a|https://") is .None
+}
+
+test "only a missing browser store is worth another browser" {
+    assert yt_store_gap("ERROR: could not find chrome cookies database")
+    assert !yt_store_gap("[youtube] aaaaaaaaaaa: This video is unavailable")
+}
+
+/// A bare name means the tool was found in neither the Homebrew prefixes nor
+/// PATH, and the caller has to manage without it.
+test "the extractor is looked up on PATH" {
+    provide { std.sys.MemFs, YtHome } {
+        assert yt_tool("yt-dlp").is_none()
+        let stub: Vec<u8> = []
+        std.sys.Fs.make_dir_all("/look/bin")?
+        std.sys.Fs.write("/look/bin/yt-dlp",stub)?
+        let .Some(found) = yt_tool("yt-dlp") else {
+            assert false
+            return
+        }
+        assert found == "/look/bin/yt-dlp"
+        assert yt_tool("deno").is_none()
+    }
+}
+
+test "the extractor is routed through the saved proxy" {
+    provide { std.sys.Host } {
+        provide { std.sys.MemFs } {
+            let cmd = std.sys.argv_command(["yt-dlp","--print","%(url)s"])
+            assert !yt_route(move cmd).args.contains("--proxy")
+            assert save_proxy("https://proxy.test:8080")
+            assert yt_route(std.sys.argv_command(["yt-dlp"])).args.contains("https://proxy.test:8080")
+            assert save_proxy("direct")
+            let direct = yt_route(std.sys.argv_command(["yt-dlp"]))
+            assert direct.args[direct.args.len() - 1] == ""
+            assert yt_route(std.sys.argv_command(["yt-dlp"])).args.len() == 2
+        }
+    }
 }
 
 test "the refusal word moves the request to the other client" {
@@ -119,13 +178,15 @@ test "a downloaded song is kept under its identifier" {
     }
 }
 
-/// The extraction itself needs the site, so it only runs when asked for.
+/// The extraction itself needs the site, so it only runs when asked for. The
+/// song is one an anonymous client refuses from a datacenter address, so the
+/// route past the wall is the one under test.
 @tag("loopback")
 test "the site is asked, the transfer is ranged and the replay is local" {
     provide { std.sys.Host } {
         if std.sys.Env.var("EARGASM_YOUTUBE") != .Some("1") { return }
-        let row = Remote { server:.Catalog, id:"dQw4w9WgXcQ", title:"Never Gonna Give You Up",
-            artist:"Rick Astley", album:"Whenever You Need Somebody", origin:"" }
+        let row = Remote { server:.Catalog, id:"3JZ_D3ELwOQ", title:"I Gotta Feeling",
+            artist:"The Black Eyed Peas", album:"The E.N.D.", origin:"" }
         let song = play_youtube(row) ?? {
             assert false
             return
