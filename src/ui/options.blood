@@ -197,20 +197,30 @@ priv fn menu(p: Player, mut a: Action, id: u64) needs { Desk } {
     let labels = ["Play next","Add to queue",if t.blocked { "Allow autoplay" } else { "Not for me" },"View album","View artist","New playlist",if t.explicit { "Remove explicit mark" } else { "Mark explicit" },if p.lib.followed.contains(t.artist) { "Unfollow artist" } else { "Follow artist" }]
     let icons = [IC_PLAY_NEXT,IC_QUEUE,IC_NOT_FOR_ME,IC_DISC,IC_DISC,IC_PLUS,IC_INFO,IC_PIN]
     let actions: Vec<Action> = [.Add(id,true),.Add(id,false),.Block(id),.Album(id),.Artist(id),.NewList,.Explicit(id),.Follow(id)]
-    for i in 0..(8 + count) {
+    for i in 0..8 {
         let row = y + 136 + i.to_i32() * 36
         let hot = hover(x + 10,row,340,36)
         highlight(x + 10,row,340,36,9,hot)
-        if i < 8 {
-            Desk.icon(icons[i],x + 24,row + 8,20,DIM)
-            Desk.caption(labels[i],-1,x + 60,row,270,36,15,0,0,WHITE)
-            if hot && Desk.click(0) { a = actions[i] }
-        } else {
-            let list = p.lib.lists[i - 8 + p.menu_scroll.to_u64()]
+        Desk.icon(icons[i],x + 24,row + 8,20,DIM)
+        Desk.caption(labels[i],-1,x + 60,row,270,36,15,0,0,WHITE)
+        if hot && Desk.click(0) { a = actions[i] }
+    }
+    if count > 0 {
+        let top = y + 424
+        let height = count.to_i32() * 36
+        let offset = std.num.min(p.menu_scroll,(p.lib.lists.len() - count).to_i32() * 36)
+        Desk.clip(x + 10,top,340,height)
+        for i in (offset / 36).to_u64()..p.lib.lists.len() {
+            let row = top + i.to_i32() * 36 - offset
+            if row >= top + height { break }
+            let hot = hover(x + 10,row,340,36) && hover(x + 10,top,340,height)
+            highlight(x + 10,row,340,36,9,hot)
+            let list = p.lib.lists[i]
             Desk.icon(if list.songs.contains(id) { IC_CHECK } else { IC_PLUS },x + 24,row + 8,20,PINK)
             Desk.caption(list.name,-1,x + 60,row,270,36,15,0,0,WHITE)
-            if hot && Desk.click(0) { a = .Include(i - 8 + p.menu_scroll.to_u64(),id) }
+            if hot && Desk.click(0) { a = .Include(i,id) }
         }
+        Desk.unclamp()
     }
     let foot = y + h - 40
     Desk.box(x + 24,foot - 3,312,1,0,LINE)

@@ -1,7 +1,16 @@
 namespace eargasm
 
-priv fn market_move(mut p: Player, steps: i32) {
-    p.market_scroll = market_focus(p.market_scroll + steps,market_results(p.market_filter).len())
+priv fn reset_market_scroll(mut p: Player) {
+    p.market_scroll = 0
+    p.market_offset = 0
+    p.glide = ScrollMotion {}
+}
+
+priv fn market_move(mut p: Player, steps: i32) needs { Desk } {
+    let count = market_results(p.market_filter).len()
+    p.market_scroll = market_focus(p.market_scroll + steps,count)
+    p.market_offset = market_first(p.market_scroll,count.to_i32(),market_visible(Desk.height())) * 38
+    p.glide = ScrollMotion {}
 }
 
 priv fn market_visible(height: i32) -> i32 { std.num.clamp((height - 194) / 38,1,13) }
@@ -43,17 +52,19 @@ priv fn market_picker(p: Player, mut a: Action) needs { Desk } {
     let rows = market_results(p.market_filter)
     let count = rows.len().to_i32()
     let focus = market_focus(p.market_scroll,rows.len())
-    let first = market_first(focus,count,visible)
+    let offset = std.num.min(p.market_offset,std.num.max(0,count - visible) * 38)
+    let first = offset / 38
     let top = y + 106
     if count == 0 {
         Desk.caption("No matching country",-1,x + 16,top + 20,424,32,17,1,1,WHITE)
         Desk.caption("Try a name or a two-letter code.",-1,x + 16,top + 52,424,26,14,0,1,DIM)
     }
-    for i in first.to_u64()..std.num.min(first + visible,count).to_u64() {
-        let row = top + (i.to_i32() - first) * 38
+    Desk.clip(x + 12,top,422,visible * 38)
+    for i in first.to_u64()..std.num.min(first + visible + 1,count).to_u64() {
+        let row = top + i.to_i32() * 38 - offset
         let code = rows[i][0..2]
         let active = code == p.market
-        let hot = hover(x + 12,row,422,38)
+        let hot = hover(x + 12,row,422,38) && hover(x + 12,top,422,visible * 38)
         let focused = i.to_i32() == focus
         selection(x + 12,row + 2,422,34,10,focused,hot)
         let color = if focused || active { PINK } else { WHITE }
@@ -62,10 +73,11 @@ priv fn market_picker(p: Player, mut a: Action) needs { Desk } {
         if active { Desk.icon(IC_CHECK,x + 402,row + 10,18,PINK) }
         if hot && Desk.click(0) { a = .Market(i) }
     }
+    Desk.unclamp()
     if count > visible {
         let track = visible * 38
         let thumb = track * visible / count
-        Desk.box(x + 441,top + first * (track - thumb) / (count - visible),3,thumb,1,MUTED)
+        Desk.box(x + 441,top + offset * (track - thumb) / ((count - visible) * 38),3,thumb,1,MUTED)
     }
     Desk.caption("Current · ${market_name(p.market)}",-1,x + 22,y + h - 40,270,40,13,0,0,DIM)
     if count > 0 { Desk.caption("Enter to select",-1,x + 321,y + h - 40,118,40,13,0,1,DIM) }

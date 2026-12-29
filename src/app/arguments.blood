@@ -45,7 +45,7 @@ priv fn cli_args(raw: Vec<str>) -> Option<Vec<str>> needs { std.sys.Fs } {
     if first == "-h" { return if raw.len() == 1 { .Some(["--help"]) } else { .None } }
     if first == "-V" { return if raw.len() == 1 { .Some(["--version"]) } else { .None } }
     if first == "--dev-window" || first == "--pictures" || first == "--capture" || first == "--frames" {
-        if raw.len() == 1 || raw.len() == 2 && ((first == "--frames" && raw[1] == "--scroll") ||
+        if raw.len() == 1 || raw.len() == 2 && ((first == "--frames" && (raw[1] == "--scroll" || raw[1] == "--catalog")) ||
             ((first == "--frames" || first == "--pictures") && (raw[1] == "--halo" || raw[1] == "--tide")) ||
             (first == "--capture" && raw[1] == "--controls")) { return .Some(raw.clone()) }
         return .None

@@ -21,6 +21,7 @@ pulse 4 0
 queue 19 0
 response 6 0
 scenes 3 0
+scroll 6 0
 seek 4 0
 services 5 2
 showcase 3 0

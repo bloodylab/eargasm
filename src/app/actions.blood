@@ -181,7 +181,7 @@ priv fn dispatch(mut p: Player, request: Action) needs { Desk, std.sys.Fs } {
         .StopAt => open_prompt(mut p,.Schedule),
         .Markets => {
             p.market_picker = true
-            p.market_scroll = 0
+            reset_market_scroll(mut p)
             p.market_filter = ""
         },
         .Market(rank) => {
@@ -272,7 +272,7 @@ priv fn dispatch(mut p: Player, request: Action) needs { Desk, std.sys.Fs } {
         },
         .Folder(i) => {
             p.section = if i < p.lib.lists.len() { folder_name(p.lib.lists[i].name) } else { "" }
-            p.rail_scroll = 0
+            rebuild_rail(mut p)
         },
         .NewList => {
             open_prompt(mut p,.Create)
@@ -430,6 +430,7 @@ priv fn dispatch(mut p: Player, request: Action) needs { Desk, std.sys.Fs } {
         .Artist(id) => open_detail(mut p,.Artist,id),
         .Genre(id) => open_detail(mut p,.Genre,id),
         .Menu(id) => {
+            p.glide = ScrollMotion {}
             p.menu_scroll = 0
             p.menu_start = p.frame_time
             p.menu = .Some(id)

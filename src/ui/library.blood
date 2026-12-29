@@ -141,14 +141,14 @@ priv fn rail(p: Player, mut a: Action, bottom: i32) needs { Desk } {
         if link_hit(20,375,158,34) { a = .NewList }
         Desk.system_text("Create a playlist",28,392,14,0,DIM,152)
     }
-    let entries = rail_entries(p)
-    let offset = std.num.min(p.rail_scroll.to_u64(),rail_limit(entries.len(),bottom).to_u64())
-    for j in 0..entries.len() {
-        if j < offset { continue }
-        let i = entries[j]
-        let y = RAIL_LIST_TOP + (j - offset).to_i32() * 36
-        if y + 34 > bottom - 65 { break }
-        let hot = hover(16,y,w - 24,34)
+    let offset = std.num.min(p.rail_scroll,rail_limit(p.rail_rows.len(),bottom) * 36)
+    let height = bottom - 65 - RAIL_LIST_TOP
+    Desk.clip(0,RAIL_LIST_TOP,w,height)
+    for j in (offset / 36).to_u64()..p.rail_rows.len() {
+        let i = p.rail_rows[j]
+        let y = RAIL_LIST_TOP + j.to_i32() * 36 - offset
+        if y >= bottom - 65 { break }
+        let hot = hover(16,y,w - 24,34) && hover(0,RAIL_LIST_TOP,w,height)
         highlight(16,y,w - 24,34,8,hot || (p.page == .Playlist && p.list == i))
         if i >= p.lib.lists.len() {
             Desk.icon(IC_BACK,rail_icon(w,19),y + 7,19,PINK)
@@ -167,6 +167,7 @@ priv fn rail(p: Player, mut a: Action, bottom: i32) needs { Desk } {
             if !list.songs.contains(id) { a = .Include(i,id) }
         }
     }
+    Desk.unclamp()
     nav(p,mut a,bottom - 56,IC_SETTINGS,"Settings",.Settings)
 }
 
@@ -340,7 +341,7 @@ priv fn library_table(p: Player, mut a: Action, x: i32, w: i32, bottom: i32) nee
         let active = current(p.lib) == .Some(id)
         let hot = Desk.y() >= y0 && Desk.y() < bottom && hover(x,y,w,60)
         surface(x,y,w,60,11,if active { 0x241318ff } else { 0 },HOVER,SELECTED,hot)
-        cover(p.lib,id,x + 10,y + 8,44)
+        shelf_cover(p.lib,id,x + 10,y + 8,44)
         if t.pinned {
             Desk.box(x + 38,y + 34,20,20,10,PANEL)
             Desk.icon(IC_PIN,x + 41,y + 37,14,PINK)
@@ -409,7 +410,7 @@ priv fn server_table(p: Player, mut a: Action, x: i32, w: i32, bottom: i32) need
     if result_status(p,mut a,x,w,bottom) { return }
     Desk.clip(x,208,w,bottom - 208)
     defer Desk.unclamp()
-    for i in 0..p.remote.len() {
+    for i in first_remote(p.scroll,p.remote.len())..p.remote.len() {
         let t = p.remote[i]
         let y = 208 + 62 * i.to_i32() - p.scroll
         if y >= bottom { break }
@@ -433,7 +434,7 @@ priv fn server_table(p: Player, mut a: Action, x: i32, w: i32, bottom: i32) need
         let local_song = catalog_song(t) && p.local_hits.contains(i)
         let resolvable = can_resolve(p,i)
         if local_song || resolvable {
-            if local_id is .Some(id) { cover(p.lib,id,x + 6,y + 9,42) }
+            if local_id is .Some(id) { shelf_cover(p.lib,id,x + 6,y + 9,42) }
             else { Desk.icon(IC_LIBRARY_OUTLINE,x + 16,y + 20,20,DIM) }
             title(t.title,x + 54,y + 9,16,WHITE,w - 314)
             text(t.artist,x + 54,y + 33,14,DIM,w - 314)

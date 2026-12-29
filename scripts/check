@@ -9,6 +9,8 @@ grep -q '0 lint findings' target/lint.txt
 if grep -q 'advice lint\[' target/lint.txt; then exit 1; fi
 clang -D_POSIX_C_SOURCE=200809L -std=c2x -Wall -Wextra -Werror -Ivendor/include -fsyntax-only src/host/*.c
 scripts/check-artwork
+clang -std=c17 -O2 -Wall -Wextra -Werror src/verify/wheel_test.c -lm -o target/wheel-check
+target/wheel-check
 scripts/check-video
 clang -std=c17 -O2 -Wall -Wextra -Werror -Ivendor/include src/verify/pcm_tests.c -lm -o target/pcm-check
 target/pcm-check

@@ -46,6 +46,15 @@ int main(void) {
     assert(!eg_shelf_ready("c",1) && eg_art_next()>0);
     art_begin_frame();
     assert(eg_shelf_ready("c",1)==1 && eg_art_next()==0);
+    // A repeated album or cached queue row cannot exhaust a frame budget.
+    art_begin_frame();
+    strcpy(art_cache[0].path,"same");
+    for (int i=0;i<80;i++) assert(eg_shelf_ready("same",4)==1);
+    assert(eg_shelf_ready("other",5)==1 && art_capacity==ART_CACHE_BASE);
+    for (int i=0;i<ART_CACHE_BASE-4;i++) art_cache[i].use=++art_tick;
+    assert(eg_shelf_ready("another",7)==1 && art_capacity==ART_CACHE_BASE+1);
+    art_close();
+    assert(art_capacity==ART_CACHE_BASE);
     eg_art_motion(1);
 #ifndef _WIN32
     char dir[] = "target/artwork.XXXXXX";

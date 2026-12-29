@@ -1,0 +1,85 @@
+namespace eargasm
+
+test "trackpad samples accumulate, clip cleanly and never produce synthetic momentum" {
+    let glide = ScrollMotion {}
+    let pos: i32 = 0
+    for _ in 0..4 {
+        pos = scroll_position(mut glide,.Main,pos,200,WheelInput { points:-0.25, direct:true })
+    }
+    assert pos == 1 && glide.pending == 0
+    pos = scroll_position(mut glide,.Main,pos,200,WheelInput { points:-32768.0, direct:true })
+    assert pos == 200 && glide.fraction == 0.0
+    pos = scroll_position(mut glide,.Main,pos,200,WheelInput { points:7.0, direct:true })
+    assert pos == 193 && scroll_position(mut glide,.Main,pos,200,WheelInput {}) == 193
+    assert scroll_position(mut glide,.Main,pos,20,WheelInput {}) == 20
+}
+
+test "scroll bursts retain their target, reverse immediately and converge at different frame rates" {
+    for dt in [0.008f64,0.016,0.033] {
+        let glide = ScrollMotion {}
+        let pos = scroll_position(mut glide,.Main,0,500,WheelInput { points:-38.0, elapsed:8.0 })
+        assert pos == 15
+        pos = scroll_position(mut glide,.Main,pos,500,WheelInput { points:-380.0, elapsed:dt })
+        assert pos + glide.pending == 418 && glide.pending <= 96
+        let reversed = scroll_position(mut glide,.Main,pos,500,WheelInput { points:38.0, elapsed:dt })
+        assert reversed < pos && reversed + glide.pending == pos - 38
+        let target = pos - 38
+        pos = reversed
+        for _ in 0..40 {
+            let next = scroll_position(mut glide,.Main,pos,500,WheelInput { elapsed:dt })
+            assert next >= target && next <= pos && next + glide.pending == target
+            pos = next
+        }
+        assert pos == target && glide.pending == 0
+    }
+}
+
+test "all scrolling panes isolate gestures and discard stale destinations after navigation" {
+    let p = Player { lib:initial() }
+    for area in [ScrollArea.Main,.Queue,.Rail,.Menu,.Markets,.Lyrics] {
+        assert scroll_list(mut p,area,100,WheelInput { points:-38.0 })
+        assert p.glide.last + p.glide.pending == 38
+    }
+    p.lyric_scroll = 60
+    assert !scroll_list(mut p,.Lyrics,100,WheelInput {}) && p.glide.pending == 0
+    assert scroll_list(mut p,.Main,100,WheelInput { points:-38.0 })
+    go(mut p,.Library)
+    assert p.glide.pending == 0 && p.scroll == 0
+    assert scroll_list(mut p,.Main,100,WheelInput { points:-38.0 })
+    refresh(mut p)
+    assert p.glide.pending == 0
+}
+
+test "catalog viewport starts at the partially visible row even deep in a playlist" {
+    assert first_remote(0,0) == 0 && first_remote(61,1) == 0
+    assert first_remote(62,1) == 1 && first_remote(5000,3) == 3
+    let p = Player { lib:initial() }
+    scroll_fixture(mut p,true)
+    assert in_tracks(p) && p.remote.len() == 5000 && p.pending.is_empty()
+    assert first_remote(309989,p.remote.len()) == 4999
+    assert can_resolve(p,4999)
+}
+
+test "country focus stays visible and filtering clears fractional movement" {
+    let p = Player { lib:initial() }
+    assert scroll_markets(mut p,68,10,WheelInput { points:-39.25, direct:true })
+    assert p.market_offset == 39 && p.market_scroll == 2
+    assert scroll_markets(mut p,68,10,WheelInput { points:-3000.0, direct:true })
+    assert p.market_offset == 58 * 38 && p.market_scroll == 58
+    assert scroll_markets(mut p,3,10,WheelInput {})
+    assert p.market_offset == 0 && p.market_scroll == 2
+    reset_market_scroll(mut p)
+    assert p.market_offset == 0 && p.market_scroll == 0 && p.glide.area == .None
+}
+
+test "playlist rail and menu stop at the last full row and reflow after resize" {
+    let p = Player { lib:initial() }
+    for area in [ScrollArea.Menu,.Rail] {
+        assert scroll_list(mut p,area,36 * 11,WheelInput { points:-900.0, direct:true })
+        assert p.glide.last == 396
+        assert scroll_list(mut p,area,36 * 3,WheelInput {})
+        assert p.glide.last == 108 && p.glide.pending == 0
+    }
+    rebuild_rail(mut p)
+    assert p.rail_scroll == 0 && p.glide.area == .None
+}

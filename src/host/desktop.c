@@ -6,6 +6,12 @@
 // Fixed-width C ABI for raylib resources. No pointers survive a borrow from Blood.
 #include "raylib.h"
 #include "accounts.h"
+#ifdef __APPLE__
+extern int eg_wheel_ready(void);
+extern double eg_wheel(void);
+#else
+#include "wheel.h"
+#endif
 #include <stdint.h>
 #include <stdlib.h>
 #include <time.h>
@@ -240,7 +246,9 @@ static rlRenderBatch streaming;
 extern void eg_resize_monitor(void *);
 extern void eg_resize_apply(void *);
 #endif
+#include "present.h"
 int eg_open(void) {
+    eg_scroll_pacing(0);
     SetTraceLogCallback(log_diagnostic);
     SetTraceLogLevel(LOG_WARNING);
     unsigned flags=FLAG_WINDOW_RESIZABLE | FLAG_WINDOW_HIGHDPI | FLAG_WINDOW_ALWAYS_RUN;
@@ -256,6 +264,10 @@ int eg_open(void) {
     streaming=rlLoadRenderBatch(16,1024);
     rlSetRenderBatchActive(&streaming);
     eg_resize_monitor(GetWindowHandle());
+#else
+    eg_wheel();
+    directUntil=0;
+    glfwSetScrollCallback(glfwGetCurrentContext(),wheel_callback);
 #endif
     SetExitKey(KEY_NULL);
     SetTargetFPS(0);
@@ -686,7 +698,7 @@ int eg_activity(void) {
     x=mx; y=my; w=width; h=height; focused=focus;
     return changed || keys || IsMouseButtonDown(0) ||
         IsMouseButtonReleased(0) || IsMouseButtonPressed(1) ||
-        GetMouseWheelMove()!=0 || IsFileDropped();
+        eg_wheel_ready() || IsFileDropped();
 }
 void eg_frame(const char *p,size_t n,int halo) {
     Image im=LoadImageFromScreen();
@@ -706,33 +718,4 @@ void eg_show(void) {
     if (IsWindowHidden()) ClearWindowState(FLAG_WINDOW_HIDDEN);
     if (IsWindowMinimized()) RestoreWindow();
     SetWindowFocused();
-}
-#ifdef __APPLE__
-#include <mach/mach_time.h>
-#endif
-void eg_present(void) {
-    EndDrawing();
-#ifdef __APPLE__
-    // On ProMotion, the OpenGL swap interval can alternate between short
-    // and long frames. Pace submissions against an absolute host deadline.
-    static uint64_t deadline, interval;
-    static int monitor = -1;
-    int index=GetCurrentMonitor();
-    if (monitor!=index) {
-        monitor=index;
-        id window=(id)GetWindowHandle();
-        id (*get)(id,SEL)=(id (*)(id,SEL))objc_msgSend;
-        long (*rate)(id,SEL)=(long (*)(id,SEL))objc_msgSend;
-        id screen=get(window,sel_registerName("screen"));
-        long hz=rate(screen,sel_registerName("maximumFramesPerSecond"));
-        if (hz<30 || hz>60) hz=60;
-        mach_timebase_info_data_t info;
-        mach_timebase_info(&info);
-        interval=(1000000000ULL*info.denom)/(info.numer*hz);
-    }
-    uint64_t now=mach_absolute_time();
-    if (deadline+interval<=now) deadline=now;
-    else mach_wait_until(deadline);
-    deadline+=interval;
-#endif
 }

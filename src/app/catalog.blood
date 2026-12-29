@@ -32,6 +32,7 @@ priv fn open_tracks(mut p: Player, i: u64) {
 priv fn parent_results(mut p: Player) {
     if !in_tracks(p) { return }
     p.provider = p.parent.rows[p.parent.selected].server
+    p.glide = ScrollMotion {}
     p.scroll = p.parent.scroll
     p.server_query = p.parent.term.clone()
     std.mem.swap(mut p.parent.rows,mut p.remote)

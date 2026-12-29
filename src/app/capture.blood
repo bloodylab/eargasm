@@ -34,7 +34,18 @@ priv fn capture_controls(mut p: Player, index: u64) {
     }
 }
 
-priv fn scroll_fixture(mut p: Player) {
+priv fn scroll_fixture(mut p: Player, catalog: bool) {
+    if catalog {
+        p.page = .Search
+        p.provider = .TrackList
+        p.query = "Studio"
+        p.server_query = "Studio"
+        p.parent = CatalogParent { term:"Studio",rows:[Remote { server:.Playlist, id:"example", title:"Focus music", artist:"Studio", album:"" }] }
+        for i in 0..5000 {
+            p.remote.push(Remote { server:.Catalog, id:"example0001", title:"Instrumental session $i", artist:"Studio artist ${i % 317}", album:"" })
+        }
+        return
+    }
     for i in p.lib.songs.len()..10000 {
         p.lib.songs.push(Track { path: "fixture-$i", title: "Track $i", artist: "Artist ${i % 317}", album: "Album ${i % 498}", duration: 180 + i % 120, liked: i % 5 == 0 })
     }

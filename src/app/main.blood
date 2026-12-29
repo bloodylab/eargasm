@@ -19,7 +19,8 @@ priv fn window(args: Vec<str>, dir: str, requests: std.sync.Channel<Job>, lookup
     let controls = capture && args.contains("--controls")
     let pictures = args.get_cloned(0) == .Some("--pictures")
     let measure = args.get_cloned(0) == .Some("--frames")
-    let scrolling = measure && args.contains("--scroll")
+    let fast_until: f64 = 0.0
+    let scrolling = measure && (args.contains("--scroll") || args.contains("--catalog"))
     let tide = (pictures || measure) && args.contains("--tide")
     let halo = tide || ((pictures || measure) && args.contains("--halo"))
     let checking = capture || pictures || measure
@@ -35,7 +36,7 @@ priv fn window(args: Vec<str>, dir: str, requests: std.sync.Channel<Job>, lookup
     let automatic = args.is_empty() && std.sys.Env.var("EARGASM_HOME").is_none()
     let update_at: f64 = 5.0
     if market_ok(p.lib.chart_country) { p.market = p.lib.chart_country.clone() }
-    if scrolling { scroll_fixture(mut p) }
+    if scrolling { scroll_fixture(mut p,args.contains("--catalog")) }
     if halo { p.page = .Playing; p.lib.stage = 1 }
     if tide { p.lib.visualizer = 4 }
     if !checking { p.lyric_dir = std.path.join(std.path.parent(path) ?? ".","lyrics") }
@@ -45,6 +46,7 @@ priv fn window(args: Vec<str>, dir: str, requests: std.sync.Channel<Job>, lookup
     if !checking { p.proxy = load_proxy() }
     if !checking { load_accounts(mut p) }
     refresh(mut p)
+    rebuild_rail(mut p)
     p.paths = path_index(p.lib)
     if !checking && !p.paths.is_empty() {
         let _ = requests.try_send(.Known(watch_index(p.lib)))
@@ -150,6 +152,8 @@ priv fn window(args: Vec<str>, dir: str, requests: std.sync.Channel<Job>, lookup
         if hidden {
             invalid = true
             Desk.poll()
+            let _ = Desk.wheel()
+            p.glide = ScrollMotion {}
             Desk.idle(if p.playing { 0.032 } else { 0.25 })
             continue
         }
@@ -167,7 +171,14 @@ priv fn window(args: Vec<str>, dir: str, requests: std.sync.Channel<Job>, lookup
         }
         // Even with decorative motion disabled the elapsed rail needs regular updates.
         paint_at = now + if p.playing { 1.0 / 30.0 } else if p.page == .Playing && p.lib.hide { 0.125 } else { 10.0 }
-        if scrolling { p.scroll = (frame * 38).to_i32() } else { scroll(mut p) }
+        let moving_list = if scrolling {
+            p.scroll = (frame * 38).to_i32()
+            true
+        } else { scroll(mut p,now) }
+        // Keep the cadence through short gaps in a gesture. This never
+        // schedules a redraw by itself, so paused views can still sleep.
+        if moving_list { fast_until = now + 0.05 }
+        Desk.scroll_pacing(if now < fast_until && !p.lib.battery { 1 } else { 0 })
         // Keep visual phase independent of the transport, timers and UI
         // notifications. Drop elapsed time while paused or occluded.
         let dt = std.num.clamp(now - previous_draw,0.0,0.05)
@@ -197,7 +208,7 @@ priv fn window(args: Vec<str>, dir: str, requests: std.sync.Channel<Job>, lookup
         Desk.shimmer_frame(if !p.lib.motion || p.lib.battery { -1.0 } else if checking { p.phase } else { (now % 180.0).to_f32() })
         p.frame_time = now
         if update_dock(mut p,dt.to_f32(),checking) { paint_at = now }
-        if p.scroll_pending != 0 { paint_at = now }
+        if p.glide.pending != 0 { paint_at = now }
         Desk.feedback_frame(now,!checking && p.lib.motion && !p.lib.battery,Desk.click(0))
         let a = draw(p,key)
         if Desk.shimmer_moving() != 0 || Desk.feedback_moving() != 0 || Desk.motion_moving() != 0 { paint_at = now }
@@ -230,7 +241,7 @@ priv fn window(args: Vec<str>, dir: str, requests: std.sync.Channel<Job>, lookup
                 for i in 0..7 { p.lib.days.push(Daily { day: p.today - 6 + i,starts: i + 1,ms: (i * 13 + 19) % 31 * 60000 }) }
             }
             if index == 5 { Desk.geometry(40,70,840,590) }
-            if index == 6 { p.lib.lists.push(Playlist { name: "Favorites" }) }
+            if index == 6 { p.lib.lists.push(Playlist { name: "Favorites" }); rebuild_rail(mut p) }
             let views: Vec<Page> = [.Settings,.Keys,.Discover,.Library,.Search,.Settings,.Playlist,.Stats,.Search,.Search,.Settings,.Search,.Playing,.Home,.Stats,.Settings,.Settings,.Home,.Liked,.Discover,.Settings,.Home,.Home,.Home,.Search,.Search,.Search,.Search,.Search,.Search,.Search,.Search,.Search,.Search,.Library,.Search,.Playlist,.Settings,.Settings,.Settings,.Settings,.Playing,.Playing,.Playing,.Settings,.Playing,.Playing,.Playing,.Settings,.Settings,.Settings,.Home,.Playing,.Playing,.Playing,.Playing,.Playing,.Playing,.Playing,.Settings,.Settings,.Discover,.Search,.Playlist,.Playlist,.Settings,.Settings,.Settings,.Settings,.Home]
             p.settings_tab = 2
             if index == 2 || index == 19 || index == 61 { capture_releases(mut p) }

@@ -96,6 +96,7 @@ priv fn return_page(mut p: Player) {
         refresh(mut p)
     }
     if v.results is .Some(r) { restore_search(mut p,move r) }
+    p.glide = ScrollMotion {}
     p.scroll = v.scroll
 }
 

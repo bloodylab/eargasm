@@ -17,6 +17,7 @@ priv fn saved_shows(mut p: Player) needs { Desk } {
     }
     reset_lookup(mut p)
     p.lookup.state = .Ready
+    p.glide = ScrollMotion {}
     p.scroll = 0
     p.provider = .Podcast
     p.server_query = ""
@@ -34,6 +35,7 @@ priv fn subscribe(mut p: Player, i: u64) needs { Desk } {
         p.lib.subscriptions.retain { sub => sub.id != id }
         if p.server_query.is_empty() {
             let _ = p.remote.remove(i) ?? return
+            p.glide = ScrollMotion {}
             p.scroll = std.num.min(p.scroll,std.num.max(0,p.remote.len().to_i32() - 1) * 62)
         }
         announce(mut p,IC_CHECK,"Unsubscribed")
@@ -60,6 +62,7 @@ priv fn open_episodes(mut p: Player, i: u64) {
     p.server_query = p.remote[i].id.clone()
     p.shows.clear()
     std.mem.swap(mut p.shows,mut p.remote)
+    p.glide = ScrollMotion {}
     p.scroll = 0
     p.offset = 0
     p.provider = .Episode
@@ -75,6 +78,7 @@ priv fn back_to_shows(mut p: Player) {
     std.mem.swap(mut p.shows,mut p.remote)
     p.provider = .Podcast
     p.server_query = p.show_query.clone()
+    p.glide = ScrollMotion {}
     p.scroll = p.show_scroll
 }
 

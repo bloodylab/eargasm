@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#include "../wheel.h"
 
 // All fullscreen entry points belong to AppKit. GLFW retains its delegate.
 // A failed system transition may omit the matching did-enter/exit event.
@@ -159,7 +160,15 @@ void eg_resize_apply(void *handle) {
     if (!NSEqualRects(next,window.frame)) [window setFrame:next display:NO];
 }
 
+// AppKit supplies acceleration and momentum in logical points. Read
+// these before GLFW converts precise input to wheel ticks.
+void eg_mac_wheel(NSEvent *event) {
+    BOOL precise=event.hasPreciseScrollingDeltas;
+    collect_wheel(event.scrollingDeltaY*(precise ? 1. : 38.),precise);
+}
+
 void eg_resize_monitor(void *handle) {
+    eg_wheel();
     observeScreen((__bridge NSWindow *)handle);
     if (resizeMonitor) {
         [NSEvent removeMonitor:resizeMonitor];
@@ -171,10 +180,21 @@ void eg_resize_monitor(void *handle) {
     __block NSRect original=NSZeroRect;
     __block NSPoint down=NSZeroPoint;
     __block int horizontal=0,vertical=0;
-    NSEventMask mask=NSEventMaskLeftMouseDown|NSEventMaskLeftMouseUp|NSEventMaskLeftMouseDragged;
+    NSEventMask mask=NSEventMaskScrollWheel|NSEventMaskLeftMouseDown|NSEventMaskLeftMouseUp|NSEventMaskLeftMouseDragged;
     resizeMonitor=[NSEvent addLocalMonitorForEventsMatchingMask:mask handler:^NSEvent *(NSEvent *event) {
         NSWindow *window=owner;
         if (!window) return event;
+        if (event.type==NSEventTypeScrollWheel) {
+            // Some synthetic and accessibility scroll events have only a
+            // screen location. Never consume a wheel over another window.
+            BOOL ours=event.window==window;
+            if (!event.window && window.isVisible) {
+                ours=[NSWindow windowNumberAtPoint:event.locationInWindow
+                    belowWindowWithWindowNumber:0]==window.windowNumber;
+            }
+            if (ours && !window.attachedSheet) eg_mac_wheel(event);
+            return event;
+        }
         if (event.type==NSEventTypeLeftMouseDown) {
             horizontal=vertical=0;
             // Keep native double-click zoom, titlebar buttons and content

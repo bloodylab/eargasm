@@ -26,7 +26,7 @@ int eg_raster(const char *s, int length, int px, int bold, int maxWidth, int hei
         int used = MIN(maxWidth, (int)ceil(width) + (rgba ? 2 : 0));
         if (rgba) {
             CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-            CGContextRef ctx = CGBitmapContextCreate(rgba, maxWidth, height, 8, maxWidth * 4, space,
+            CGContextRef ctx = CGBitmapContextCreate(rgba, used, height, 8, used * 4, space,
                 kCGBitmapByteOrder32Big | kCGImageAlphaPremultipliedLast);
             CGColorSpaceRelease(space);
             if (!ctx) { CFRelease(line); return 0; }
@@ -35,7 +35,7 @@ int eg_raster(const char *s, int length, int px, int bold, int maxWidth, int hei
             CGContextRelease(ctx);
             for (int row = 0; row < height; row++) {
                 for (int x = 0; x < used; x++) {
-                    unsigned char *p = rgba + 4 * (row * maxWidth + x);
+                    unsigned char *p = rgba + 4 * (row * used + x);
                     p[0] = p[1] = p[2] = 255;
                 }
             }

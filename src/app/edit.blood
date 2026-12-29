@@ -33,7 +33,7 @@ priv fn delete_playlist(mut p: Player) -> Action {
     for v in mut p.visits { if v.list > idx { v.list -= 1 } }
     enter_page(mut p,.Library)
     p.section = ""
-    p.rail_scroll = 0
+    rebuild_rail(mut p)
     .Go(.Library)
 }
 
@@ -86,7 +86,7 @@ priv fn commit_edit(mut p: Player) -> Action needs { Desk } {
         }
     }
     p.section = folder_name(p.lib.lists[idx].name)
-    p.rail_scroll = 0
+    rebuild_rail(mut p)
     .List(idx)
 }
 

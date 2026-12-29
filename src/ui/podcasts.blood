@@ -16,7 +16,7 @@ priv fn podcast_table(p: Player, mut a: Action, x: i32, w: i32, bottom: i32) nee
     if result_status(p,mut a,x,w,bottom) { return }
     Desk.clip(x,208,w,bottom - 208)
     defer Desk.unclamp()
-    for i in 0..p.remote.len() {
+    for i in first_remote(p.scroll,p.remote.len())..p.remote.len() {
         let y = 208 + 62 * i.to_i32() - p.scroll
         if y >= bottom { break }
         if y + 60 <= 208 { continue }

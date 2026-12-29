@@ -1,0 +1,75 @@
+namespace eargasm
+
+priv fn scroll_list(mut p: Player, area: ScrollArea, limit: i32, input: WheelInput) -> bool {
+    let current = match area {
+        .Main => p.scroll,
+        .Rail => p.rail_scroll,
+        .Queue => p.side_scroll,
+        .Lyrics => p.lyric_scroll,
+        .Menu => p.menu_scroll,
+        .Markets => p.market_offset,
+        .None => 0,
+    }
+    let wheel = WheelInput { points:input.points, elapsed:input.elapsed, direct:input.direct || !p.lib.motion || p.lib.battery }
+    let next = scroll_position(mut p.glide,area,current,limit,wheel)
+    match area {
+        .Main => p.scroll = next,
+        .Rail => p.rail_scroll = next,
+        .Queue => p.side_scroll = next,
+        .Lyrics => p.lyric_scroll = next,
+        .Menu => p.menu_scroll = next,
+        .Markets => p.market_offset = next,
+        .None => {},
+    }
+    next != current
+}
+
+priv fn scroll_markets(mut p: Player, count: i32, visible: i32, input: WheelInput) -> bool {
+    let moved = scroll_list(mut p,.Markets,std.num.max(0,count - visible) * 38,input)
+    let first = (p.market_offset + 37) / 38
+    let last = std.num.min(count - 1,p.market_offset / 38 + visible - 1)
+    p.market_scroll = std.num.clamp(p.market_scroll,first,std.num.max(first,last))
+    moved
+}
+
+priv fn scroll(mut p: Player, now: f64) -> bool needs { Desk } {
+    let precise = Desk.wheel_direct() != 0
+    let points = Desk.wheel()
+    let input = WheelInput { points, direct: precise, elapsed: now - p.frame_time }
+    if p.mini || p.drag.is_some() || p.source.is_some() || Desk.click(0) || Desk.click(1) ||
+       p.accounts.open || p.server_lists.open || p.stage_picker || p.prompt != .Closed || p.quick {
+        p.glide = ScrollMotion {}
+        return false
+    }
+    let end = clamp_page_scroll(mut p,transport_top(p))
+    let max_queue = std.num.max(0,p.lib.queue.len().to_i32() * 64 - side_bottom(p) + queue_origin(p) + 20)
+    p.side_scroll = std.num.clamp(p.side_scroll,0,max_queue)
+    if p.market_picker {
+        let visible = market_visible(Desk.height())
+        let count = market_results(p.market_filter).len().to_i32()
+        return scroll_markets(mut p,count,visible,input)
+    }
+    if p.menu.is_some() {
+        let n = p.lib.lists.len() - menu_count(p)
+        return scroll_list(mut p,.Menu,n.to_i32() * 36,input)
+    }
+    if p.page != .Playing && Desk.x() < rail_width() && Desk.y() >= RAIL_LIST_TOP {
+        let limit = rail_limit(p.rail_rows.len(),Desk.height()) * 36
+        return scroll_list(mut p,.Rail,limit,input)
+    }
+    let on_side = side_width(p) > 0 && Desk.x() >= side_left(p) && Desk.x() < side_left(p) + side_width(p)
+    let stage_lyrics = p.page == .Playing && p.lib.stage == 2
+    if p.plain_lyrics && !p.lyrics.is_empty() {
+        let available = side_bottom(p) - (if stage_lyrics { 108 } else { 100 })
+        let limit = std.num.max(0,44 * p.lyrics.len().to_i32() + 38 - available)
+        p.lyric_scroll = std.num.clamp(p.lyric_scroll,0,limit)
+        if (stage_lyrics && Desk.x() >= Desk.width() - stage_width(Desk.width()) - stage_inset(Desk.width())) ||
+           (p.page != .Playing && p.panel == 2 && on_side) {
+            return scroll_list(mut p,.Lyrics,limit,input)
+        }
+    }
+    if on_side && (p.page == .Playing || p.panel == 1) { return scroll_list(mut p,.Queue,max_queue,input) }
+    if !on_side && p.page != .Playing { return scroll_list(mut p,.Main,end,input) }
+    p.glide = ScrollMotion {}
+    false
+}

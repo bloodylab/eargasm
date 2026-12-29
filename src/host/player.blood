@@ -48,7 +48,7 @@ pub struct Player {
     order: u64 = 0
     list: u64 = 0
     scroll: i32 = 0
-    scroll_pending: i32 = 0
+    glide: ScrollMotion = ScrollMotion {}
     side_scroll: i32 = 0
     panel: u64 = 1
     editing: bool = false
@@ -62,6 +62,7 @@ pub struct Player {
     key_page: u64 = 0
     quick: bool = false
     seed: Option<u64> = .None
+    rail_rows: Vec<u64> = []
     rail_scroll: i32 = 0
     menu_scroll: i32 = 0
     section: str = ""
@@ -130,6 +131,7 @@ pub struct Player {
     stage_picker: bool = false
     market_picker: bool = false
     market_filter: str = ""
+    market_offset: i32 = 0
     market_scroll: i32 = 0
     provider: Server = .Catalog
     offset: u64 = 0
@@ -217,13 +219,13 @@ priv fn refresh_order(mut p: Player) {
         refresh(mut p)
         return
     }
-    p.scroll_pending = 0
+    p.glide = ScrollMotion {}
     p.visible = ordered_rows(p.lib,p.page,p.filter,p.query,p.list,p.order,p.today)
     if p.reverse { p.visible.reverse() }
 }
 
 priv fn refresh(mut p: Player) {
-    p.scroll_pending = 0
+    p.glide = ScrollMotion {}
     if p.page == .Library && p.category != 0 {
         p.tiles = collection_tiles(p.lib,p.category)
         if p.expanded is .Some(i) && i >= p.tiles.len() { p.expanded = .None }

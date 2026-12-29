@@ -80,7 +80,7 @@ priv fn queue_item(p: Player, i: u64, x: i32, y: i32, w: i32, hot: bool, lifted:
     } else {
         surface(x + 7,y,w - 14,62,11,if active { 0x30161eff } else { 0 },HOVER,SELECTED,hot)
     }
-    cover(p.lib,id,x + 16,y + 10,42)
+    shelf_cover(p.lib,id,x + 16,y + 10,42)
     if active && p.playing {
         Desk.box(x + 16,y + 10,42,42,7,0x00000080)
         bars(x + 28,y + 16,30,time_phase(p),p.peak,WHITE)

@@ -34,6 +34,7 @@ priv fn lookup(mut p: Player, provider: Server, term: str, offset: u64) {
     if provider != p.provider || term != p.server_query || news_page(p) {
         p.remote.clear()
         p.local_hits = Map.new()
+        p.glide = ScrollMotion {}
         p.scroll = 0
         p.offset = 0
     }
@@ -59,6 +60,7 @@ priv fn receive_lookup(mut p: Player, ticket: u64, move batch: Option<Vec<Remote
         return
     }
     p.offset = p.lookup.offset
+    p.glide = ScrollMotion {}
     p.scroll = 0
     p.remote = move rows
     p.local_hits = if browsing_episodes(p) { episode_matches(p) } else { local_matches(p.lib,p.remote) }

@@ -48,11 +48,11 @@ priv fn keys(mut p: Player) -> Action needs { Desk } {
         let typed = if ctrl && Desk.pressed(86) { input(-2) } else { input(-1) }
         if !typed.is_empty() && typed.len() + p.market_filter.len() <= 80 {
             p.market_filter.push(typed)
-            p.market_scroll = 0
+            reset_market_scroll(mut p)
         }
         if Desk.pressed(259) && !p.market_filter.is_empty() {
             p.market_filter = p.market_filter[0..p.market_filter.floor_char_boundary(p.market_filter.len() - 1)].clone()
-            p.market_scroll = 0
+            reset_market_scroll(mut p)
         }
         return .Idle
     }
@@ -169,59 +169,4 @@ priv fn clamp_page_scroll(mut p: Player, bottom: i32) -> i32 needs { Desk } {
     let end = page_scroll_limit(p,bottom)
     p.scroll = std.num.clamp(p.scroll,0,end)
     end
-}
-
-/// Ease wheel impulses while retaining their exact destination. Small
-/// trackpad movements and reduced-motion input are applied directly.
-priv fn scroll_showcase(mut p: Player, delta: i32, end: i32, elapsed: f64) {
-    let target = std.num.clamp(p.scroll + p.scroll_pending - delta,0,end)
-    let distance = target - p.scroll
-    let fraction = std.num.clamp(elapsed * 20.0,0.12,0.65)
-    let step = (distance.to_f64() * fraction).to_i32()
-    if !p.lib.motion || p.lib.battery || (distance >= -6 && distance <= 6) { p.scroll = target }
-    else { p.scroll += if step == 0 { if distance > 0 { 1 } else { -1 } } else { step } }
-    p.scroll_pending = target - p.scroll
-}
-
-priv fn scroll(mut p: Player) needs { Desk } {
-    if p.mini { p.scroll_pending = 0
-        return }
-    // A restored list can shrink or reflow even when another layer owns the wheel.
-    let bottom = transport_top(p)
-    let end = clamp_page_scroll(mut p,bottom)
-    let showcase = p.page == .Discover || p.page == .Artist
-    let pending = p.scroll_pending
-    p.scroll_pending = 0
-    if p.accounts.open || p.server_lists.open || p.stage_picker { return }
-    if p.prompt != .Closed || p.quick { return }
-    let delta = (Desk.wheel() * 38.0).to_i32()
-    if p.market_picker {
-        if delta != 0 { market_move(mut p,if delta < 0 { 1 } else { -1 }) }
-        return
-    }
-    if p.menu.is_some() {
-        let n = std.num.max(0,p.lib.lists.len().to_i32() - menu_count(p).to_i32())
-        p.menu_scroll = std.num.clamp(p.menu_scroll - (if delta > 0 { 1 } else if delta < 0 { -1 } else { 0 }),0,n)
-        return
-    }
-    if p.page != .Playing && Desk.x() < rail_width() && Desk.y() >= RAIL_LIST_TOP {
-        p.rail_scroll = std.num.clamp(p.rail_scroll - (if delta > 0 { 1 } else if delta < 0 { -1 } else { 0 }),0,rail_limit(rail_entries(p).len(),Desk.height()))
-        return
-    }
-    let on_side = side_width(p) > 0 && Desk.x() >= side_left(p) && Desk.x() < side_left(p) + side_width(p)
-    let stage_lyrics = p.page == .Playing && p.lib.stage == 2
-    if p.plain_lyrics && !p.lyrics.is_empty() && ((stage_lyrics && Desk.x() >= Desk.width() - stage_width(Desk.width()) - stage_inset(Desk.width())) ||
-       (p.page != .Playing && p.panel == 2 && on_side)) {
-        let available = side_bottom(p) - (if stage_lyrics { 108 } else { 100 })
-        let limit = std.num.max(0,44 * p.lyrics.len().to_i32() + 38 - available)
-        p.lyric_scroll = std.num.clamp(p.lyric_scroll - delta,0,limit)
-        return
-    }
-    if !on_side && showcase && (delta != 0 || pending != 0) {
-        p.scroll_pending = pending
-        let elapsed = Desk.now() - p.frame_time
-        scroll_showcase(mut p,delta,end,elapsed)
-    } else if !on_side && p.page != .Playing && delta != 0 { p.scroll = std.num.clamp(p.scroll - delta,0,end) }
-    let max_queue = std.num.max(0,p.lib.queue.len().to_i32() * 64 - side_bottom(p) + queue_origin(p) + 20)
-    p.side_scroll = std.num.clamp(p.side_scroll - if on_side { delta } else { 0 },0,max_queue)
 }

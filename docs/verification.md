@@ -1,6 +1,6 @@
 # Verification
 
-The verification suite contains **181 symbolic obligations in 32 models**. Each obligation has a separate satisfiability check for its assumptions. Another 12 positive examples show concrete classes of behavior the models admit. These 193 satisfiable cases are reported separately from the 181 proofs.
+The verification suite contains **187 symbolic obligations in 33 models**. Each obligation has a separate satisfiability check for its assumptions. Another 12 positive examples show concrete classes of behavior the models admit. These 199 satisfiable cases are reported separately from the 187 proofs.
 
 ## Reproduce the results
 
@@ -26,6 +26,7 @@ On macOS, package the app and run `scripts/check-window-macos --live-resize` wit
 |---|---:|---|
 | [Bundled tracks](../src/verify/demos.smt2) | 4 | Imported ID round trip for a three-track prefix, filtered queue cursor bounds, occurrence rank and fallback when a playing demo is removed |
 | [Scenes](../src/verify/scenes.smt2) | 3 | Picker spacing, 16-bit mesh indices and packing 24 frequency bins |
+| [List scrolling](../src/verify/scroll.smt2) | 6 | Position and backlog bounds, strict progress in both directions, immediate settling and visibility of partially scrolled catalog rows |
 | [Forward motion](../src/verify/travel.smt2) | 3 | Travel bounds, outward projection and stronger foreground parallax for fixed landmarks. Excludes audio deformation and floating-point rounding. |
 | [Album lighting](../src/verify/adaptive.smt2) | 3 | Color interpolation, minimum luma and highlight lift before rounding |
 | [Equalizer](../src/verify/equalizer.smt2) | 3 | Monotonic gain ramp, final step and stereo peak limit under ideal arithmetic |
@@ -82,3 +83,5 @@ The [playhead tests](../src/verify/playhead_tests.blood) advance a 30 Hz audio c
 The [playback layout tests](../src/verify/dock_tests.blood) exercise the production clock at 30, 60, 120 and 144 frames per second. The pulse model uses ideal real arithmetic and excludes GPU sampling. The overlap model uses integer milliseconds and the gain model uses real arithmetic. The seek proof assumes finite nonnegative binary32 durations through 864,000 seconds and elapsed time within the recording. The deadline proof assumes the caller and window share the same boot and can compare monotonic nanoseconds across processes via `std.perf.now_ns()` (`CLOCK_UPTIME_RAW` on macOS, `CLOCK_MONOTONIC` on Linux and `QueryPerformanceCounter` on Windows). Request ownership excludes ticket counter wraparound. Archive proofs model observed file revisions and the order of effects. They assume the filesystem honors atomic replacement.
 
 These results do not prove the entire program, third-party codecs, shader execution, native drivers, network services or all possible thread schedules. Run `scripts/check --device` for native audio, animation and screenshot checks. Use `scripts/loopback` for the network fixtures. Recheck assumptions whenever production behavior changes.
+
+The [scroll tests](../src/verify/scroll_tests.blood) exercise fractional input, direction changes, panel ownership, navigation resets and a 5,000-row catalog. The model covers integer movement after quantization for any step between zero and the remaining signed distance. OS event delivery, floating-point accumulation, rendering and actual frame timing are outside the proof.

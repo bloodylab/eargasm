@@ -63,9 +63,10 @@ priv fn showcase_title(name: str, x: i32, y: i32, w: i32) needs { Desk } {
 }
 
 priv fn shelf_cover(l: Library, id: u64, x: i32, y: i32, side: i32) needs { Desk } {
+    if id >= l.songs.len() { return }
     let ready = Desk.shelf_ready(l.songs[id].art)
-    if ready == 0 { Desk.shimmer(x,y,side,side,14) }
-    else if ready < 0 { Desk.art(x,y,side,side,(id % 6).to_i32(),0.24,0.0,14.0) }
+    if ready == 0 { Desk.shimmer(x,y,side,side,if side > 90 { 14 } else { 7 }) }
+    else if ready < 0 { Desk.art(x,y,side,side,(id % 6).to_i32(),0.24,0.0,if side > 90 { 14.0 } else { 7.0 }) }
     else { cover(l,id,x,y,side) }
 }
 

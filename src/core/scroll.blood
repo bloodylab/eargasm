@@ -1,0 +1,47 @@
+namespace eargasm
+
+@derive(Copy, Eq)
+priv enum ScrollArea { None, Main, Rail, Queue, Lyrics, Menu, Markets }
+
+@derive(Copy)
+priv struct ScrollMotion {
+    area: ScrollArea = .None
+    last: i32 = 0
+    pending: i32 = 0
+    fraction: f64 = 0.0
+}
+
+@derive(Copy)
+priv struct WheelInput {
+    points: f64 = 0.0
+    direct: bool = false
+    elapsed: f64 = 0.016
+}
+
+/// Trackpads already include OS momentum. Only interpolate discrete ticks,
+/// preserving their destination while bounding lag during a wheel burst.
+priv fn scroll_position(mut glide: ScrollMotion, area: ScrollArea, current: i32, limit: i32, input: WheelInput) -> i32 {
+    let pos = std.num.clamp(current,0,limit)
+    if area != glide.area || pos != glide.last || current != pos {
+        glide = ScrollMotion { area }
+    }
+    let delta = -input.points
+    if (delta < 0.0 && glide.pending > 0) || (delta > 0.0 && glide.pending < 0) || (input.direct && delta != 0.0) {
+        glide.pending = 0
+    }
+    let raw = std.num.clamp(pos.to_f64() + glide.pending.to_f64() + glide.fraction + delta,0.0,limit.to_f64())
+    let target = raw.to_i32()
+    glide.fraction = raw - target.to_f64()
+    let distance = target - pos
+    let dt = if glide.pending == 0 { 1.0 / 60.0 } else { input.elapsed }
+    let decay = std.num.clamp(dt * 24.0,0.10,0.60)
+    let step = (distance.to_f64() * decay).to_i32()
+    let advance = if distance > 0 { std.num.max(1,step) } else { std.num.min(-1,step) }
+    glide.pending = if input.direct || distance == 0 { 0 } else { std.num.clamp(distance - advance,-96,96) }
+    glide.last = target - glide.pending
+    glide.last
+}
+
+priv fn first_remote(offset: i32, count: u64) -> u64 {
+    std.num.min(count,(std.num.max(0,offset) / 62).to_u64())
+}

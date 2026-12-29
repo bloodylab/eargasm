@@ -45,7 +45,7 @@ test "paused motion rests after four seconds and scrolling uses the real library
     assert moving(true,true,3600.0,4.0)
     assert !moving(false,true,1.0,1.0)
     let p = Player { lib: initial() }
-    scroll_fixture(mut p)
+    scroll_fixture(mut p,false)
     assert p.page == .Library && p.visible.len() == 10000 && valid(p.lib)
 }
 

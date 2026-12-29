@@ -1,0 +1,58 @@
+; Integer scroll state after accumulating input and quantizing the target.
+; Model every possible signed step produced by the bounded time coefficient.
+(set-logic QF_LIA)
+(declare-const pos Int)
+(declare-const limit Int)
+(declare-const target Int)
+(declare-const step Int)
+(declare-const direct Bool)
+(assert (and (<= 0 pos limit) (<= 0 target limit)))
+(define-fun distance () Int (- target pos))
+(assert (ite (> distance 0) (<= 0 step distance) (<= distance step 0)))
+(define-fun advance () Int (ite (> distance 0) (ite (< step 1) 1 step) (ite (> step (- 1)) (- 1) step)))
+(define-fun left () Int (- distance advance))
+(define-fun pending () Int (ite (or direct (= distance 0)) 0 (ite (> left 96) 96 (ite (< left (- 96)) (- 96) left))))
+(define-fun next () Int (- target pending))
+(push)
+(check-sat) ; assumptions
+(assert (not (and (<= 0 next limit) (<= (- 96) pending 96))))
+(check-sat)
+(pop)
+(push)
+(assert (< pos target))
+(check-sat) ; assumptions
+(assert (not (and (< pos next) (<= next target))))
+(check-sat)
+(pop)
+(push)
+(assert (> pos target))
+(check-sat) ; assumptions
+(assert (not (and (> pos next) (>= next target))))
+(check-sat)
+(pop)
+(push)
+(assert (or direct (= pos target)))
+(check-sat) ; assumptions
+(assert (not (and (= next target) (= pending 0))))
+(check-sat)
+(pop)
+; A skipped catalog row must end before the viewport. Never skip the row
+; intersecting the leading edge, including a partial row on either side.
+(declare-const count Int)
+(declare-const offset Int)
+(declare-const i Int)
+(assert (and (>= count 0) (>= offset 0) (<= 0 i) (< i count)))
+(define-fun row () Int (div offset 62))
+(define-fun first () Int (ite (< row count) row count))
+(push)
+(assert (< i first))
+(check-sat) ; assumptions
+(assert (> (+ (* 62 i) 60) offset))
+(check-sat)
+(pop)
+(push)
+(assert (and (<= (* 62 i) offset) (< offset (+ (* 62 i) 60))))
+(check-sat) ; assumptions
+(assert (not (= i first)))
+(check-sat)
+(pop)

@@ -26,6 +26,25 @@ static void release_label(Label *it) {
     *it=(Label){0};
 }
 
+// Raster output is already RGBA. Avoid allocating and converting an entire
+// second image just to find the optical bounds of a newly visible label.
+static Rectangle label_ink(const unsigned char *pixels,int width,int height) {
+    int left=width, right=-1, top=height, bottom=-1;
+    for (int y=0;y<height;y++) {
+        const unsigned char *row=pixels+y*width*4;
+        int x=0;
+        while (x<width && row[x*4+3]<=89) x++;
+        if (x==width) continue;
+        if (x<left) left=x;
+        int last=width-1;
+        while (last>x && row[last*4+3]<=89) last--;
+        if (last>right) right=last;
+        if (y<top) top=y;
+        bottom=y;
+    }
+    return right<0 ? (Rectangle){0} : (Rectangle){left,top,right-left+1,bottom-top+1};
+}
+
 static Label *system_label(const char *s,size_t n,int px,int bold,int width) {
     if (!*s || n>=sizeof scratch || px<1 || px>100 || width<1) return NULL;
     int scale=text_density();
@@ -45,10 +64,13 @@ static Label *system_label(const char *s,size_t n,int px,int bold,int width) {
     if (!pixels) return NULL;
     int used=eg_raster(s,(int)n,px*scale,bold,w,h,pixels);
     if (used<=0 || used>w) { free(pixels); return NULL; }
+#ifndef __APPLE__
+    // CoreText draws directly into the compact stride.
     if (used<w) for (int row=1;row<h;row++)
         memmove(pixels+row*used*4,pixels+row*w*4,(size_t)used*4);
+#endif
     Image image={pixels,used,h,1,PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
-    Rectangle ink=GetImageAlphaBorder(image,.35f);
+    Rectangle ink=label_ink(pixels,used,h);
     release_label(slot);
     size_t bytes=(size_t)used*h*4;
     while (label_bytes+bytes>LABEL_BYTES) {

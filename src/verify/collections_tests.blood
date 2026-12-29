@@ -40,7 +40,7 @@ test "folder drilldown, new playlist seed and queue insertion" {
         let action = commit_edit(mut p)
         dispatch(mut p,action)
         assert p.visible == [2]
-        assert p.section == "Friday" && rail_entries(p) == [1,0]
+        assert p.section == "Friday" && p.rail_rows == [1,0]
         dispatch(mut p,.Insert(2,0))
         assert p.lib.cursor == 1 && current(p.lib) == .Some(0)
         dispatch(mut p,.Edit(.Rule))

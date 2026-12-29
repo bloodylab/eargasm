@@ -56,18 +56,18 @@ test "worldwide charts use explicit playlist lookup without changing the saved c
 
 test "showcase scrolling preserves wheel distance and honors motion preferences" {
     let p = Player { lib:initial(),page:.Discover }
-    scroll_showcase(mut p,-38,130,0.016)
-    assert p.scroll > 0 && p.scroll < 38 && p.scroll + p.scroll_pending == 38
-    scroll_showcase(mut p,-38,130,0.016)
-    for _ in 0..50 { scroll_showcase(mut p,0,130,0.016) }
-    assert p.scroll == 76 && p.scroll_pending == 0
+    let _ = scroll_list(mut p,.Main,130,WheelInput { points:-38.0 })
+    assert p.scroll > 0 && p.scroll < 38 && p.scroll + p.glide.pending == 38
+    let _ = scroll_list(mut p,.Main,130,WheelInput { points:-38.0 })
+    for _ in 0..50 { let _ = scroll_list(mut p,.Main,130,WheelInput { points:0.0 }) }
+    assert p.scroll == 76 && p.glide.pending == 0
     p.lib.motion = false
-    scroll_showcase(mut p,-100,130,0.016)
-    assert p.scroll == 130 && p.scroll_pending == 0
+    let _ = scroll_list(mut p,.Main,130,WheelInput { points:-100.0 })
+    assert p.scroll == 130 && p.glide.pending == 0
     p.lib.motion = true
     p.lib.battery = true
-    scroll_showcase(mut p,200,130,0.016)
-    assert p.scroll == 0 && p.scroll_pending == 0
+    let _ = scroll_list(mut p,.Main,130,WheelInput { points:200.0 })
+    assert p.scroll == 0 && p.glide.pending == 0
 }
 
 test "revisit ranking stays bounded and sorting never jumps above the shelves" {

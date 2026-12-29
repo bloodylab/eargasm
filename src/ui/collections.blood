@@ -4,6 +4,12 @@ priv fn menu_count(p: Player) -> u64 needs { Desk } {
     std.num.min(p.lib.lists.len(),(std.num.max(0,Desk.height() - 496) / 36).to_u64())
 }
 
+priv fn rebuild_rail(mut p: Player) {
+    p.rail_rows = rail_entries(p)
+    if p.glide.area == .Rail { p.glide = ScrollMotion {} }
+    p.rail_scroll = 0
+}
+
 priv fn rail_entries(p: Player) -> Vec<u64> {
     let ids: Vec<u64> = []
     let seen: Set<str> = Set.new()

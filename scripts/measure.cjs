@@ -12,7 +12,7 @@ function quantile(samples, fraction) {
   return values[Math.ceil(values.length*fraction)-1] / 1000
 }
 
-for (const scene of ['home','scroll','halo']) {
+for (const scene of ['home','scroll','catalog','halo']) {
   const args = scene === 'home' ? ['--frames'] : ['--frames','--'+scene]
   const runs = []
   for (let i=0; i<5; ++i) {

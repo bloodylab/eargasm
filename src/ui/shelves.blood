@@ -67,9 +67,9 @@ priv fn shelves(p: Player, mut a: Action, x: i32, w: i32, bottom: i32) needs { D
         let hot = mouse && hover(left,y,side,side + 34)
         surface(left - 4,y,side + 8,side + 8,14,if active { RED } else { 0 },if active { RED } else { DIM },0,hot)
         if p.category == 4 {
-            if p.lib.lists[index].songs.get_cloned(0) is .Some(id) { cover(p.lib,id,left,y + 4,side) }
+            if p.lib.lists[index].songs.get_cloned(0) is .Some(id) { shelf_cover(p.lib,id,left,y + 4,side) }
             else { Desk.art(left,y + 4,side,side,(i % 6).to_i32(),0.3,0.0,12.0) }
-        } else { cover(p.lib,index,left,y + 4,side) }
+        } else { shelf_cover(p.lib,index,left,y + 4,side) }
         title(group_title(p.lib,p.category,index),left,y + side + 15,15,if active { RED } else { WHITE },side)
         if hot && Desk.click(0) { a = .Expand(i) }
         if row == expanded && i.to_i32() % d.columns == 0 { shelf_tracks(p,mut a,x,y + d.step,w,bottom,mouse) }

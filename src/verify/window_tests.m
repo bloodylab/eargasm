@@ -6,6 +6,34 @@ void eg_mac_compact(void *, int, int);
 
 NSRect eg_resize_frame(NSRect, NSSize, NSPoint, int, int, NSEventModifierFlags);
 
+void eg_resize_monitor(void *);
+int eg_wheel_ready(void);
+int eg_wheel_direct(void);
+double eg_wheel(void);
+
+void eg_mac_wheel(NSEvent *);
+
+static void send_wheel(CGScrollEventUnit unit,int y,int x) {
+    CGEventRef wheel=CGEventCreateScrollWheelEvent(NULL,unit,2,y,x);
+    assert(wheel);
+    eg_mac_wheel([NSEvent eventWithCGEvent:wheel]);
+    CFRelease(wheel);
+}
+
+static void wheel_cases(NSWindow *window) {
+    eg_resize_monitor((__bridge void *)window);
+    send_wheel(kCGScrollEventUnitPixel,-7,0);
+    send_wheel(kCGScrollEventUnitPixel,-7,0);
+    send_wheel(kCGScrollEventUnitPixel,0,50);
+    assert(eg_wheel_ready() && eg_wheel_direct());
+    assert(eg_wheel()==-14 && !eg_wheel_ready() && !eg_wheel_direct());
+    send_wheel(kCGScrollEventUnitLine,2,0);
+    assert(!eg_wheel_direct() && eg_wheel()==76);
+    send_wheel(kCGScrollEventUnitPixel,13,0);
+    eg_resize_monitor(NULL);
+    assert(!eg_wheel_ready() && eg_wheel()==0);
+}
+
 static void resize_cases(void) {
     NSRect original=NSMakeRect(-1200,120,980,740);
     NSSize minimum=NSMakeSize(840,590);
@@ -35,6 +63,7 @@ int main(void) {
             styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable | NSWindowStyleMaskClosable |
                       NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskFullSizeContentView
             backing:NSBackingStoreBuffered defer:NO];
+        wheel_cases(window);
         window.titleVisibility = NSWindowTitleHidden;
         window.titlebarAppearsTransparent = YES;
         void *handle = (__bridge void *)window;

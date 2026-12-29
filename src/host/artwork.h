@@ -22,7 +22,8 @@ __declspec(dllimport) int __stdcall MultiByteToWideChar(unsigned int, unsigned l
 #include <string.h>
 
 enum {
-    ART_CACHE_SLOTS         = 24,
+    ART_CACHE_BASE          = 24,
+    ART_CACHE_SLOTS         = 64,
     ART_PATH_CAP            = 2048,
     ART_STATIC_MAX_SIDE     = 512,
     ART_MAX_FILE_BYTES      = 16 * 1024 * 1024, // 16 MiB static file cap
@@ -281,17 +282,23 @@ static size_t art_total_anim_bytes;
 static int art_motion = 1;
 static int art_has_visible;
 static double art_next_due;
-static int shelf_loads, shelf_pending, shelf_requests;
+static int shelf_loads, shelf_pending;
+static int art_capacity = ART_CACHE_BASE;
+static uint64_t art_frame_start;
 
 // Keep cached covers immediate. Reserve capacity for the transport and
 // sidebar, and bound cold decodes during fast scrolling on large grids.
 int eg_shelf_ready(const char *path, size_t n) {
     if (!n || n >= ART_PATH_CAP) return 1;
-    shelf_requests++;
-    for (int i = 0; i < ART_CACHE_SLOTS; i++) {
+    int visible = 0;
+    for (int i = 0; i < art_capacity; i++) {
         if (strlen(art_cache[i].path) == n && !memcmp(art_cache[i].path,path,n)) return 1;
+        if (art_cache[i].use > art_frame_start) visible++;
     }
-    if (shelf_requests > ART_CACHE_SLOTS - 4) return -1;
+    // Count distinct slots drawn this pass, including the queue. Grow
+    // only when the visible set needs more room than the normal cache.
+    if (visible >= ART_CACHE_SLOTS - 4) return -1;
+    if (visible >= art_capacity - 4) art_capacity = visible + 5;
     if (shelf_loads < 2) { shelf_loads++; return 1; }
     shelf_pending = 1;
     return 0;
@@ -453,14 +460,17 @@ static void art_load_slot(Cover *slot, const char *path) {
 
 static void art_begin_frame(void) {
     art_pass++;
-    shelf_loads = shelf_pending = shelf_requests = 0;
+    art_frame_start = art_tick;
+    shelf_loads = shelf_pending = 0;
     art_has_visible = 0;
     art_next_due = 0.0;
 }
 
 static void art_close(void) {
     for (int i = 0; i < ART_CACHE_SLOTS; i++) art_clear_slot(&art_cache[i]);
-    shelf_loads = shelf_pending = shelf_requests = 0;
+    art_frame_start = 0;
+    art_capacity = ART_CACHE_BASE;
+    shelf_loads = shelf_pending = 0;
     art_tick = 0;
     art_pass = 0;
     art_total_anim_bytes = 0;
@@ -504,7 +514,7 @@ static void art_step_slot(Cover *slot, double now) {
 static Texture2D art_texture(const char *path) {
     if (!path || !*path) return (Texture2D){0};
     Cover *slot = art_cache;
-    for (int i = 0; i < ART_CACHE_SLOTS; i++) {
+    for (int i = 0; i < art_capacity; i++) {
         if (!strcmp(art_cache[i].path, path)) { slot = &art_cache[i]; break; }
         if (art_cache[i].use < slot->use) slot = &art_cache[i];
     }
