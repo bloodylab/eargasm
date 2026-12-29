@@ -67,10 +67,10 @@ test "inline collection rows support quick taps, drag cancellation and context c
 }
 
 test "mini mode cannot capture shortcuts or commit a hidden name" {
-    let p = Player { lib:initial(),editing:true,naming:true,query:"unfinished",edit_mode:3,
+    let p = Player { lib:initial(),editing:true,prompt:.Delete,draft:"unfinished",
         quick:true,binding:.Some(1),seed:.Some(2),drag:.Some(0),source:.Some(0),scrub:.Some(1.0) }
     clear_editors(mut p)
-    assert !p.editing && !p.naming && !p.quick && p.query.is_empty() && p.edit_mode == 0
+    assert !p.editing && p.prompt == .Closed && !p.quick && p.query.is_empty() && p.draft.is_empty()
     assert p.binding.is_none() && p.seed.is_none() && p.scrub.is_none() && p.drag.is_none() && p.source.is_none()
     p.query = "keep search results"
     p.editing = true
@@ -88,7 +88,7 @@ test "mini ignores hidden editor shortcuts after the window has collapsed" {
         dispatch(mut p,.Bind(1))
         dispatch(mut p,.StopAt)
         dispatch(mut p,.Markets)
-        assert !p.quick && !p.editing && !p.naming && !p.market_picker
+        assert !p.quick && !p.editing && p.prompt == .Closed && !p.market_picker
         assert p.query == "preserved" && p.binding.is_none() && p.page == .Home
     }
 }

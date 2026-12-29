@@ -9,52 +9,74 @@ priv fn schedule_stop(mut p: Player, value: str) -> bool needs { Desk } {
     true
 }
 
-priv fn commit_edit(mut p: Player) -> Action needs { Desk } {
-    let value = p.query.trim()
+priv fn open_prompt(mut p: Player, mode: Prompt) {
+    let focus = p.editing
+    clear_editors(mut p)
+    p.editing = focus
+    p.prompt = mode
+}
+
+priv fn open_quick(mut p: Player) {
+    if p.mini { return }
+    let focus = p.editing
+    clear_editors(mut p)
+    p.editing = focus
+    p.quick = true
+}
+
+/// Deletion has a distinct pointer action. Enter never authorizes removal.
+priv fn delete_playlist(mut p: Player) -> Action {
     let idx = p.list
-    if p.edit_mode == 6 {
+    if p.mini || p.prompt != .Delete || p.page != .Playlist || idx >= p.lib.lists.len() { return .Idle }
+    let _ = p.lib.lists.remove(idx) ?? return .Idle
+    p.visits.retain { v => v.page != .Playlist || v.list != idx }
+    for v in mut p.visits { if v.list > idx { v.list -= 1 } }
+    enter_page(mut p,.Library)
+    p.section = ""
+    p.rail_scroll = 0
+    .Go(.Library)
+}
+
+priv fn commit_edit(mut p: Player) -> Action needs { Desk } {
+    if p.mini || p.prompt == .Closed || p.prompt == .Delete || !p.prompt_error.is_empty() { return .Idle }
+    let value = p.draft.trim()
+    let idx = p.list
+    if p.prompt == .Preset {
         if !save_eq(mut p.lib,value) {
-            notify(mut p,"Use a unique preset name (1–64 bytes, up to 32 presets)")
+            p.prompt_error = "Use a unique name (1–64 bytes, up to 32 presets)."
             return .Idle
         }
         announce(mut p,IC_CHECK,"Saved $value")
         return .Dismiss
     }
-    if p.edit_mode == 5 {
-        if !valid_proxy(value) {
-            notify(mut p,"Use HTTP, HTTPS, SOCKS5 or SOCKS5H with a host and port.")
+    if p.prompt == .Proxy {
+        if !value.contains("://") || !valid_proxy(value) {
+            p.prompt_error = "Include a supported scheme, host and port."
             return .Idle
         }
         p.pending_proxy = value.clone()
         return .Dismiss
     }
-    if p.edit_mode == 4 {
+    if p.prompt == .Schedule {
         if !schedule_stop(mut p,value) {
-            notify(mut p,"Use a 24-hour time such as 23:30")
+            p.prompt_error = "Use a 24-hour time such as 23:30."
             return .Idle
         }
         return .Dismiss
     }
-    if p.edit_mode == 2 && idx < p.lib.lists.len() {
+    if p.prompt != .Create && (p.page != .Playlist || idx >= p.lib.lists.len()) { return .Idle }
+    if p.prompt == .Rule {
         if !valid_rule(value) {
-            notify(mut p,"Unknown rule. Try stars:4 genre:jazz")
+            p.prompt_error = "Check the rule syntax before saving."
             return .Idle
         }
         p.lib.lists[idx].rule = value.clone()
-    } else if p.edit_mode == 3 && idx < p.lib.lists.len() {
-        if value != "DELETE" { return .Idle }
-        let _ = p.lib.lists.remove(idx) ?? return .Idle
-        p.visits.retain { v => v.page != .Playlist || v.list != idx }
-        for v in mut p.visits { if v.list > idx { v.list -= 1 } }
-        // The deleted playlist cannot be a return destination.
-        enter_page(mut p,.Library)
-        p.section = ""
-        p.rail_scroll = 0
-        p.query = ""
-        return .Go(.Library)
     } else {
-        if leaf(value).is_empty() { return .Idle }
-        if p.edit_mode == 1 && idx < p.lib.lists.len() {
+        if leaf(value).is_empty() {
+            p.prompt_error = "Enter a playlist name."
+            return .Idle
+        }
+        if p.prompt == .Rename {
             p.lib.lists[idx].name = value.clone()
         } else {
             let list = Playlist { name: value.clone() }
@@ -63,8 +85,38 @@ priv fn commit_edit(mut p: Player) -> Action needs { Desk } {
             p.lib.lists.push(move list)
         }
     }
-    p.query = ""
     p.section = folder_name(p.lib.lists[idx].name)
     p.rail_scroll = 0
     .List(idx)
+}
+
+priv fn edit_text(mut p: Player, typed: str, erase: bool, select_all: bool) {
+    if !p.quick && (p.prompt == .Closed || p.prompt == .Delete) { return }
+    if select_all {
+        p.select_draft = true
+        return
+    }
+    if typed.is_empty() && !erase { return }
+    if p.prompt == .Proxy && typed.contains("@") {
+        p.prompt_error = "Use a proxy without credentials."
+        return
+    }
+    for c in typed.chars() {
+        if c < 32 || c == 127 {
+            p.prompt_error = "Enter a single line."
+            return
+        }
+    }
+    let raw = if p.select_draft { "" } else if p.quick { p.quick_query.clone() } else { p.draft.clone() }
+    let limit: u64 = if p.prompt == .Proxy { 280 } else if p.prompt == .Preset { 64 } else { 255 }
+    if !typed.is_empty() && raw.len() + typed.len() > limit {
+        p.prompt_error = "Maximum length is $limit bytes."
+        return
+    }
+    p.select_draft = false
+    p.prompt_error = ""
+    raw.push(typed)
+    if erase && !raw.is_empty() { raw = raw[0..raw.floor_char_boundary(raw.len() - 1)].clone() }
+    if p.quick { p.quick_query = move raw }
+    else { p.draft = move raw }
 }

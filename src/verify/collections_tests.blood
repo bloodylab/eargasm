@@ -36,15 +36,15 @@ test "folder drilldown, new playlist seed and queue insertion" {
         let p = Player { lib: initial() }
         dispatch(mut p,.Menu(2))
         dispatch(mut p,.NewList)
-        p.query = "Friday/Mix"
+        p.draft = "Friday/Mix"
         let action = commit_edit(mut p)
         dispatch(mut p,action)
         assert p.visible == [2]
         assert p.section == "Friday" && rail_entries(p) == [1,0]
         dispatch(mut p,.Insert(2,0))
         assert p.lib.cursor == 1 && current(p.lib) == .Some(0)
-        dispatch(mut p,.Edit(2))
-        p.query = "genre:synth"
+        dispatch(mut p,.Edit(.Rule))
+        p.draft = "genre:synth"
         let edit = commit_edit(mut p)
         dispatch(mut p,edit)
         assert p.visible == [0]

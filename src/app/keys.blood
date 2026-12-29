@@ -15,7 +15,7 @@ priv fn visible_mark(p: Player) -> bool {
 priv fn escape_action(mut p: Player) -> Action {
     if p.mini { return .Mini }
     if p.stage_picker { return .StagePicker }
-    if p.quick || p.menu.is_some() || p.naming { return .Dismiss }
+    if p.quick || p.menu.is_some() || p.prompt != .Closed { return .Dismiss }
     if p.page == .Settings && (p.settings_tab >= 4 || !p.outputs.is_empty()) { return .Back }
     if visible_mark(p) {
         p.marked = .None
@@ -71,7 +71,17 @@ priv fn keys(mut p: Player) -> Action needs { Desk } {
         return .Idle
     }
     if Desk.pressed(256) { return escape_action(mut p) }
-    if !p.lib.bindings.is_empty() && !p.quick && !p.editing && !p.naming {
+    if p.prompt != .Closed || p.quick {
+        if p.prompt == .Delete { return .Idle }
+        let typed = if ctrl && Desk.pressed(86) { input(-2) } else { input(-1) }
+        edit_text(mut p,typed,Desk.pressed(259),ctrl && Desk.pressed(65))
+        if Desk.pressed(257) {
+            if p.quick { return quick_action(p,0) }
+            return if editing_rule(p) { .ApplyRule } else { .SubmitPrompt }
+        }
+        return .Idle
+    }
+    if !p.lib.bindings.is_empty() && !p.editing {
         if ctrl && Desk.pressed(67) && visible_mark(p) { return .Copy(p.mark_end) }
         for i in 0..p.lib.bindings.len() {
             let code = p.lib.bindings[i] % 512
@@ -81,20 +91,11 @@ priv fn keys(mut p: Player) -> Action needs { Desk } {
         }
         return .Idle
     }
-    if !p.mini && ctrl && shift && Desk.pressed(80) {
-        p.quick = true
-        p.menu = .None
-        p.naming = false
-        p.editing = false
-        p.query = ""
-        return .Idle
-    }
+    if !p.mini && ctrl && shift && Desk.pressed(80) { return .Quick }
     if ctrl && Desk.pressed(75) { return .Search }
-    if p.quick || p.editing || p.naming {
+    if p.editing {
         let typed = if ctrl && Desk.pressed(86) { input(-2) } else { input(-1) }
-        if p.naming && p.edit_mode == 5 && typed.contains("@") {
-            notify(mut p,"Use a proxy without credentials")
-        } else if typed.len() + p.query.len() < (if p.naming && p.edit_mode == 5 { 281 } else { 256 }) { p.query.push(typed) }
+        if typed.len() + p.query.len() < 256 { p.query.push(typed) }
         if Desk.pressed(259) && !p.query.is_empty() {
             p.query = p.query[0..p.query.floor_char_boundary(p.query.len() - 1)].clone()
         }
@@ -105,9 +106,6 @@ priv fn keys(mut p: Player) -> Action needs { Desk } {
             refresh(mut p)
         }
         if Desk.pressed(257) {
-            if p.quick { return quick_action(p,0) }
-            if editing_rule(p) { return .ApplyRule }
-            if p.naming { return commit_edit(mut p) }
             if ctrl && p.connected { return .Browse }
             if remote_view(p) && p.remote.is_empty() { return .Idle }
             if !p.remote.is_empty() && has_tracks(p.provider) { return .Tracks(0) }
@@ -192,7 +190,7 @@ priv fn scroll(mut p: Player) needs { Desk } {
     let pending = p.scroll_pending
     p.scroll_pending = 0
     if p.accounts.open || p.server_lists.open || p.stage_picker { return }
-    if editing_rule(p) { return }
+    if p.prompt != .Closed || p.quick { return }
     let delta = (Desk.wheel() * 38.0).to_i32()
     if p.market_picker {
         if delta != 0 { market_move(mut p,if delta < 0 { 1 } else { -1 }) }

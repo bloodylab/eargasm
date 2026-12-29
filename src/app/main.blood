@@ -212,7 +212,7 @@ priv fn window(args: Vec<str>, dir: str, requests: std.sync.Channel<Job>, lookup
         if frame == 0 { first = std.perf.now_ns() }
         if controls && frame % 4 == 3 {
             let index = frame / 4
-            let names = ["home","settings","keys","discover","library","search","compact","playlist","stats","podcasts","episodes","outputs","releases","stage","menu","calendar","calibration","sound","wide","liked","discover-small","appearance","daylight","notice-light","notice","shimmer","shimmer-late","shimmer-still","shimmer-podcast","shimmer-episodes","shimmer-server","lookup-failed","lookup-empty","shimmer-light","markets","shimmer-albums","tracks","smart","connections","accounts","server-lists","colors","record","record-queue","record-lyrics","visual-settings","halo","silk","artwork","themes","sources","sources-off","empty","tide","aurora","stream","eclipse","resonance","poster","scene-picker","eq","adaptive","artist","mini"]
+            let names = ["home","settings","keys","discover","library","search","compact","playlist","stats","podcasts","episodes","outputs","releases","stage","menu","calendar","calibration","sound","wide","liked","discover-small","appearance","daylight","notice-light","notice","shimmer","shimmer-late","shimmer-still","shimmer-podcast","shimmer-episodes","shimmer-server","lookup-failed","lookup-empty","shimmer-light","markets","shimmer-albums","tracks","smart","connections","accounts","server-lists","colors","record","record-queue","record-lyrics","visual-settings","halo","silk","artwork","themes","sources","sources-off","empty","tide","aurora","stream","eclipse","resonance","poster","scene-picker","eq","adaptive","artist","new-playlist","rename-playlist","delete-playlist","schedule","proxy","save-preset","mini"]
             Desk.shot("target/${names[index]}.png")
             if index + 1 == names.len() { return 0 }
             if index == 7 {
@@ -220,7 +220,7 @@ priv fn window(args: Vec<str>, dir: str, requests: std.sync.Channel<Job>, lookup
             }
             if index == 5 { Desk.geometry(40,70,840,590) }
             if index == 6 { p.lib.lists.push(Playlist { name: "Favorites" }) }
-            let views: Vec<Page> = [.Settings,.Keys,.Discover,.Library,.Search,.Settings,.Playlist,.Stats,.Search,.Search,.Settings,.Search,.Playing,.Home,.Stats,.Settings,.Settings,.Home,.Liked,.Discover,.Settings,.Home,.Home,.Home,.Search,.Search,.Search,.Search,.Search,.Search,.Search,.Search,.Search,.Search,.Library,.Search,.Playlist,.Settings,.Settings,.Settings,.Settings,.Playing,.Playing,.Playing,.Settings,.Playing,.Playing,.Playing,.Settings,.Settings,.Settings,.Home,.Playing,.Playing,.Playing,.Playing,.Playing,.Playing,.Playing,.Settings,.Settings,.Discover,.Home]
+            let views: Vec<Page> = [.Settings,.Keys,.Discover,.Library,.Search,.Settings,.Playlist,.Stats,.Search,.Search,.Settings,.Search,.Playing,.Home,.Stats,.Settings,.Settings,.Home,.Liked,.Discover,.Settings,.Home,.Home,.Home,.Search,.Search,.Search,.Search,.Search,.Search,.Search,.Search,.Search,.Search,.Library,.Search,.Playlist,.Settings,.Settings,.Settings,.Settings,.Playing,.Playing,.Playing,.Settings,.Playing,.Playing,.Playing,.Settings,.Settings,.Settings,.Home,.Playing,.Playing,.Playing,.Playing,.Playing,.Playing,.Playing,.Settings,.Settings,.Discover,.Search,.Playlist,.Playlist,.Settings,.Settings,.Settings,.Home]
             p.settings_tab = 2
             if index == 2 || index == 19 || index == 61 { capture_releases(mut p) }
             if index == 3 || index == 20 || index == 62 {
@@ -254,8 +254,8 @@ priv fn window(args: Vec<str>, dir: str, requests: std.sync.Channel<Job>, lookup
             if index == 36 {
                 p.scanning = false
                 p.list = 0
-                dispatch(mut p,.Edit(2))
-                p.query = "liked stars:4 unheard:30 order:random limit:25"
+                dispatch(mut p,.Edit(.Rule))
+                p.draft = "liked stars:4 unheard:30 order:random limit:25"
             }
             if index >= 37 && index <= 39 { capture_services(mut p,index) }
             if index == 40 {
@@ -322,6 +322,31 @@ priv fn window(args: Vec<str>, dir: str, requests: std.sync.Channel<Job>, lookup
             if index == 60 { p.settings_tab = 16 }
             if index == 61 { open_detail(mut p,.Artist,0) }
             if index == 62 {
+                Desk.geometry(40,70,840,590)
+                p.query = "Bloom"
+                refresh(mut p)
+                dispatch(mut p,.NewList)
+                p.draft = "Late night"
+            }
+            if index == 63 { dispatch(mut p,.Edit(.Rename)) }
+            if index == 64 { dispatch(mut p,.Edit(.Delete)) }
+            if index == 65 {
+                p.lib.palette = 1
+                dispatch(mut p,.StopAt)
+                p.draft = "23:30"
+            }
+            if index == 66 {
+                p.settings_tab = 3
+                dispatch(mut p,.Proxy(2))
+                p.draft = "localhost"
+                dispatch(mut p,.SubmitPrompt)
+            }
+            if index == 67 {
+                p.settings_tab = 15
+                p.lib.palette = 0
+                dispatch(mut p,.Eq(.Save))
+            }
+            if index == 68 {
                 p.lib.visualizer = 0
                 p.mini = true
                 p.lib.shape = 3

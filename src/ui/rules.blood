@@ -1,7 +1,7 @@
 namespace eargasm
 
 priv fn editing_rule(p: Player) -> bool {
-    p.naming && p.edit_mode == 2 && p.page == .Playlist && p.list < p.lib.lists.len()
+    p.prompt == .Rule && p.page == .Playlist && p.list < p.lib.lists.len()
 }
 
 /// Only replace the selected condition. Custom terms, including spelling and
@@ -66,25 +66,10 @@ priv fn rule_editor(p: Player, mut a: Action) needs { Desk } {
     Desk.system_text("Smart playlist",left,y + 32,22,1,WHITE,190)
     Desk.caption(p.lib.lists[p.list].name,-1,left + 198,y + 14,342,36,15,0,-1,DIM)
     if close_button(x + 620,y,32) { a = .Dismiss }
-    let raw = p.query
-    let valid = valid_rule(raw)
-    Desk.material(left,y + 62,572,40,12,HOVER,BUTTON)
-    Desk.icon(IC_TUNE,left + 12,y + 73,18,PINK)
-    let label = if raw.is_empty() { "Type a rule or choose filters below" } else { "$raw|" }
-    if !raw.is_empty() && Desk.measure(label,15) > 516 {
-        let lo: u64 = 0
-        let hi = raw.len()
-        while lo < hi {
-            let at = (lo + hi) / 2
-            let pos = raw.floor_char_boundary(at)
-            if Desk.measure(raw[pos..raw.len()],15) > 490 { lo = at + 1 }
-            else { hi = at }
-        }
-        let start = raw.floor_char_boundary(hi)
-        label = "…${raw[start..raw.len()]}|"
-    }
-    Desk.system_text(label,left + 42,y + 82,15,0,if raw.is_empty() { DIM } else { WHITE },518)
-    let hint = if !valid { "Check the rule syntax before saving." }
+    let raw = p.draft
+    let valid = p.prompt_error.is_empty() && valid_rule(raw.trim())
+    draft_field(p,"Type a rule or choose filters below",IC_TUNE,left,y + 62,572)
+    let hint = if !p.prompt_error.is_empty() { p.prompt_error.clone() } else if !valid { "Check the rule syntax before saving." }
         else if raw.trim().is_empty() { "An empty rule restores the manual playlist." }
         else { "Add custom terms such as liked, genre:jazz or since:2020." }
     Desk.system_text(hint,left,y + 123,13,0,if valid { DIM } else { PINK },572)

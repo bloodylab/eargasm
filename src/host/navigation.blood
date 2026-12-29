@@ -38,7 +38,7 @@ priv fn remember_page(mut p: Player) {
     if p.page == .Search {
         // Keep at most one result set. A fresh search supersedes older ones.
         p.visits.retain { old => old.page != .Search }
-        if !p.naming && !p.quick { v.query = p.query.clone() }
+        v.query = p.query.clone()
         if remote_view(p) {
             let r = SearchVisit { provider:p.provider, term:p.server_query.clone(), state:p.lookup.state,
                 offset:p.offset, show_index:p.show_index, show_scroll:p.show_scroll,

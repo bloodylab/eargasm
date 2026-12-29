@@ -7,7 +7,7 @@
     <a href="https://github.com/bloodylab/eargasm/actions/workflows/check.yml"><img alt="Native build and CI status" src="https://github.com/bloodylab/eargasm/actions/workflows/check.yml/badge.svg?branch=main"></a>
     <a href="https://github.com/bloodylab/eargasm/releases"><img alt="Release 0.1.0" src="https://img.shields.io/badge/release-0.1.0-ff305e?labelColor=251921"></a>
     <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.25"><img alt="Blood 0.0.25" src="https://img.shields.io/badge/Blood-0.0.25-c82046?labelColor=251921"></a>
-    <a href="docs/verification.md"><img alt="156 Z3 proofs" src="https://img.shields.io/badge/Z3-156%20proofs-943453?labelColor=251921"></a>
+    <a href="docs/verification.md"><img alt="158 Z3 proofs" src="https://img.shields.io/badge/Z3-158%20proofs-943453?labelColor=251921"></a>
   </p>
   <p>
     <a href="#install"><strong>Get Eargasm</strong></a> &nbsp;·&nbsp;
@@ -156,6 +156,6 @@ blood build -o eargasm.exe
 
 [GitHub Actions](.github/workflows/check.yml) builds four packages on GitHub-hosted runners. Pushing a tag that matches the package version starts a release. The workflow checks the version, archives and SHA-256 digests before publishing the downloads.
 
-The [verification suite](docs/verification.md) checks 156 properties across 28 Z3 models, including queue reordering, seek bounds and layout spacing. Device tests exercise rendering and playback separately.
+The [verification suite](docs/verification.md) checks 158 properties across 28 Z3 models, including queue reordering, seek bounds and layout spacing. Device tests exercise rendering and playback separately.
 
 [Architecture](ARCHITECTURE.md) · [Measurements](perf/README.md) · [Contributor guide](AGENTS.md) · [Credits and asset licenses](docs/guide.md#credits)

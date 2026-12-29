@@ -1,0 +1,66 @@
+namespace eargasm
+
+/// Preserve the insertion end of long URLs, rules and Unicode playlist names.
+priv fn draft_label(raw: str, hint: str, width: i32) -> str needs { Desk } {
+    if raw.is_empty() { return hint.clone() }
+    if Desk.measure("$raw|",15) <= width { return "$raw|" }
+    let lo: u64 = 0
+    let hi = raw.len()
+    while lo < hi {
+        let at = (lo + hi) / 2
+        let pos = raw.floor_char_boundary(at)
+        if Desk.measure(raw[pos..raw.len()],15) > width - 26 { lo = at + 1 }
+        else { hi = at }
+    }
+    let start = raw.floor_char_boundary(hi)
+    "…${raw[start..raw.len()]}|"
+}
+
+priv fn draft_field(p: Player, hint: str, icon: i32, x: i32, y: i32, w: i32) needs { Desk } {
+    let label = draft_label(p.draft,hint,w - 58)
+    Desk.box(x,y,w,40,12,PINK)
+    Desk.material(x + 1,y + 1,w - 2,38,11,HOVER,BUTTON)
+    Desk.icon(icon,x + 12,y + 11,18,PINK)
+    if p.select_draft && !p.draft.is_empty() {
+        Desk.box(x + 39,y + 8,std.num.min(w - 52,Desk.measure(label,15) + 6),24,4,0xff405766)
+    }
+    Desk.system_text(label,x + 42,y + 20,15,0,if p.draft.is_empty() { DIM } else { WHITE },w - 54)
+}
+
+priv fn prompt_sheet(p: Player) -> Action needs { Desk } {
+    let (heading,placeholder,help,submit,icon) = match p.prompt {
+        .Create => ("New playlist","Playlist name","Use Folder/Name to organize playlists.","Create",IC_PLUS),
+        .Rename => ("Rename playlist","Playlist name","Use Folder/Name to move this playlist.","Save",IC_QUEUE),
+        .Schedule => ("Schedule a pause","HH:MM","Enter a local time in 24-hour format.","Schedule",IC_TIMER),
+        .Proxy => ("Custom proxy","socks5h://host:port","HTTP, HTTPS, SOCKS5 or SOCKS5H without credentials.","Save",IC_DISC),
+        .Preset => ("Save equalizer preset","Preset name","Choose a unique name for these equalizer settings.","Save",IC_TUNE),
+        .Delete => ("Delete playlist?","","Your songs will stay in the library.","Delete",IC_TRASH),
+        _ => return .Dismiss,
+    }
+    let w: i32 = 456
+    let h: i32 = 218
+    let x = (Desk.width() - w) / 2
+    let y = (Desk.height() - h) / 2
+    let left = x + 24
+    let right = x + w - 24
+    let remove = p.prompt == .Delete
+    Desk.box(0,0,Desk.width(),Desk.height(),0,0x000000aa)
+    Desk.material(x,y,w,h,CHROME_RADIUS,PANEL,SHEET)
+    Desk.system_text(heading,left,y + 35,21,1,WHITE,w - 90)
+    if remove {
+        if p.page != .Playlist || p.list >= p.lib.lists.len() { return .Dismiss }
+        Desk.material(left,y + 64,w - 48,40,12,HOVER,BUTTON)
+        Desk.icon(IC_QUEUE,left + 12,y + 75,18,PINK)
+        Desk.system_text(p.lib.lists[p.list].name,left + 42,y + 84,15,1,WHITE,w - 102)
+    } else { draft_field(p,placeholder,icon,left,y + 64,w - 48) }
+    if p.prompt_error.is_empty() { Desk.system_text(help,left,y + 124,14,0,DIM,w - 48) }
+    else { Desk.system_text(p.prompt_error,left,y + 124,14,1,PINK,w - 48) }
+    if close_button(x + w,y,35) || (Desk.click(0) && !hover(x,y,w,h)) { return .Dismiss }
+    if button("Cancel",-1,right - 238,y + 154,100,false) { return .Dismiss }
+    if !p.prompt_error.is_empty() {
+        Desk.caption(submit,IC_CHECK,right - 128,y + 154,128,40,15,1,1,MUTED)
+    } else if button(submit,if remove { IC_TRASH } else { IC_CHECK },right - 128,y + 154,128,true) {
+        return if remove { .ConfirmDelete } else { .SubmitPrompt }
+    }
+    .Idle
+}

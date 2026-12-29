@@ -18,22 +18,96 @@ test "playlist editing is reversible and invalid drafts never replace saved rule
     provide { Desk, std.sys.MemFs } {
         let p = Player { page: .Playlist, lib: initial() }
         p.lib.lists.push(Playlist { name: "Mix", songs: [1], rule: "liked" })
-        dispatch(mut p,.Edit(2))
+        dispatch(mut p,.Edit(.Rule))
         dispatch(mut p,.RuleChoice(3,1))
-        assert editing_rule(p) && p.query == "liked source:local"
+        assert editing_rule(p) && p.draft == "liked source:local"
+        edit_text(mut p,"\ninvalid",false,false)
+        dispatch(mut p,.ApplyRule)
+        assert editing_rule(p) && !p.prompt_error.is_empty() && p.lib.lists[0].rule == "liked"
         dispatch(mut p,.Dismiss)
         assert !editing_rule(p) && p.lib.lists[0].rule == "liked"
-        dispatch(mut p,.Edit(2))
-        p.query = "stars:9"
+        dispatch(mut p,.Edit(.Rule))
+        p.draft = "stars:9"
         dispatch(mut p,.ApplyRule)
         assert editing_rule(p) && p.lib.lists[0].rule == "liked"
         dispatch(mut p,.ClearRule)
         dispatch(mut p,.RuleChoice(5,1))
         dispatch(mut p,.ApplyRule)
         assert !editing_rule(p) && p.lib.lists[0].rule == "limit:10"
-        dispatch(mut p,.Edit(2))
+        dispatch(mut p,.Edit(.Rule))
         dispatch(mut p,.ClearRule)
         dispatch(mut p,.ApplyRule)
         assert p.visible == [1]
+    }
+}
+
+test "drafts, cancel and quick actions preserve the active search and its results" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { lib:initial(),query:"Bloom" }
+        go(mut p,.Search)
+        assert p.visible == [1]
+        dispatch(mut p,.NewList)
+        edit_text(mut p,"夜🌙",false,false)
+        edit_text(mut p,"",true,false)
+        assert p.draft == "夜" && p.query == "Bloom"
+        dispatch(mut p,.Dismiss)
+        assert p.draft.is_empty() && p.page == .Search && p.editing && p.visible == [1]
+        dispatch(mut p,.Quick)
+        edit_text(mut p,"bad\npaste",false,false)
+        assert !p.prompt_error.is_empty() && quick_action(p,0) is .Idle
+        edit_text(mut p,"create playlist",false,false)
+        assert p.query == "Bloom" && quick_action(p,0) is .NewList
+        let a = quick_action(p,0)
+        dispatch(mut p,a)
+        dispatch(mut p,.SubmitPrompt)
+        assert p.prompt == .Create && !p.prompt_error.is_empty()
+        edit_text(mut p,"Evening",false,false)
+        dispatch(mut p,.SubmitPrompt)
+        assert p.page == .Playlist && p.lib.lists[p.list].name == "Evening"
+        dispatch(mut p,.Back)
+        assert p.page == .Search && p.query == "Bloom" && p.visible == [1]
+    }
+}
+
+test "only explicit playlist confirmation can delete, and dismissal keeps the list" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { lib:initial(),page:.Playlist }
+        p.lib.lists.push(Playlist { name:"Old",songs:[0] })
+        dispatch(mut p,.Edit(.Rename))
+        edit_text(mut p,"New",false,false)
+        dispatch(mut p,.SubmitPrompt)
+        assert p.lib.lists[0].name == "New" && p.prompt == .Closed
+        dispatch(mut p,.Edit(.Delete))
+        edit_text(mut p,"DELETE",false,false)
+        dispatch(mut p,.SubmitPrompt)
+        assert p.prompt == .Delete && p.draft.is_empty() && p.lib.lists.len() == 1
+        dispatch(mut p,.Dismiss)
+        dispatch(mut p,.ConfirmDelete)
+        assert p.lib.lists.len() == 1
+        dispatch(mut p,.Edit(.Delete))
+        dispatch(mut p,.ConfirmDelete)
+        assert p.page == .Library && p.lib.lists.is_empty() && p.lib.songs.len() == 3
+    }
+}
+
+test "proxy and timer validation stay in their own dialog" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { lib:initial(),page:.Settings }
+        dispatch(mut p,.StopAt)
+        edit_text(mut p,"24:99",false,false)
+        dispatch(mut p,.SubmitPrompt)
+        assert p.prompt == .Schedule && !p.prompt_error.is_empty() && p.sleep_end == 0.0
+        dispatch(mut p,.Dismiss)
+        dispatch(mut p,.Proxy(2))
+        edit_text(mut p,"https://user@host:80",false,false)
+        assert p.draft.is_empty() && !p.prompt_error.is_empty()
+        edit_text(mut p,"bad",false,false)
+        dispatch(mut p,.SubmitPrompt)
+        assert p.prompt == .Proxy && p.pending_proxy.is_empty()
+        edit_text(mut p,"",false,true)
+        edit_text(mut p,"http://localhost:9000",false,false)
+        dispatch(mut p,.SubmitPrompt)
+        assert p.prompt == .Closed && p.pending_proxy == "http://localhost:9000"
+        assert p.draft.is_empty() && p.prompt_error.is_empty() && p.query.is_empty()
     }
 }

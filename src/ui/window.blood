@@ -77,9 +77,10 @@ priv fn draw_content(p: Player, hide: bool, bottom: i32) -> Action needs { Desk 
         if close_button(x + w,y,37) || (Desk.click(0) && !hover(x,y,w,h)) { return .ServerLists(.Close) }
         return a
     }
-    if editing_rule(p) && !p.mini {
+    if p.prompt != .Closed && !p.mini {
         Desk.snapshot()
-        rule_editor(p,mut a)
+        if editing_rule(p) { rule_editor(p,mut a) }
+        else { a = prompt_sheet(p) }
         return a
     }
     if p.market_picker && !p.mini {

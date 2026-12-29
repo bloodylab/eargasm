@@ -38,9 +38,9 @@ priv const BACK_SLOT: i32 = 40 + CHROME_GAP
 priv fn back_control(p: Player, mut a: Action, anchor: i32) needs { Desk } {
     let x = anchor - BACK_SLOT
     let y = header_top()
-    let active = p.page != .Home || !p.visits.is_empty() || p.naming
+    let active = p.page != .Home || !p.visits.is_empty()
     let hot = active && hover(x,y,40,40)
     surface(x,y,40,40,20,PANEL,HOVER,BUTTON,hot)
     Desk.icon(IC_BACK,x + 10,y + 10,20,if !active { MUTED } else if hot { WHITE } else { DIM })
-    if hot && Desk.click(0) { a = if p.naming { .Dismiss } else { .Back } }
+    if hot && Desk.click(0) { a = .Back }
 }

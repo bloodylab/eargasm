@@ -16,14 +16,14 @@ pub enum Action {
     StagePicker, Compose(u64), Atmosphere(u64), Sensitivity(u64), Drift(u64),
     Visualizer(u64), ProgressStyle(u64), VisualSettings, PreviewStage,
     Account(u64), ServerLists(ServerListAction), Episode(u64,bool),
-    RuleChoice(u64,u64), ApplyRule, ClearRule,
+    RuleChoice(u64,u64), ApplyRule, ClearRule, SubmitPrompt, ConfirmDelete,
     Tracks(u64), OpenParent, PlayMatches,
     Matched(u64), ServerTrack(u64,bool), News, MoreTracks, RetryLookup, Markets, Market(u64), Releases(u64), Subscriptions, Subscribe(u64), Episodes(u64), Shows, OpenShow,
     Span(u64), Calendar(u64), Columns(u64), ColumnDrag(u64), MoveColumn(u64,u64), FindLyrics,
     Eq(EqAction), Pitch(i64), Correction(u64,i64), Compare(bool), ResetCalibration,
     Outputs, OutputPage(u64), ChooseOutput(u64),
     Proxy(u64), Alerts, StopAt, Explore(u64),
-    Idle, DismissNotice, Watch, Bind(u64), KeysPage(u64), Defaults, Quick, Favorite, Shelf(u64), Expand(u64), Background, CliInstall(bool), Awake, Native(i32), Find(Server), Cider(bool), More(bool), OpenMusic, Tab(u64), Palette, Backdrop, Strength(u64), Season, Wallpaper, Hide, Shape, Level, Room, Bass, Treble, Battery, Duration, Edit(u64), Folder(u64), Explicit(u64), Follow(u64), Source(u64), Insert(u64,u64), Column, Order(u64), Browse, Download(u64), Go(Page), Back, Search, NewList, List(u64), Import, Play(u64), Select(u64), Toggle, Next, Prev, Shuffle, Repeat,
+    Idle, DismissNotice, Watch, Bind(u64), KeysPage(u64), Defaults, Quick, Favorite, Shelf(u64), Expand(u64), Background, CliInstall(bool), Awake, Native(i32), Find(Server), Cider(bool), More(bool), OpenMusic, Tab(u64), Palette, Backdrop, Strength(u64), Season, Wallpaper, Hide, Shape, Level, Room, Bass, Treble, Battery, Duration, Edit(Prompt), Folder(u64), Explicit(u64), Follow(u64), Source(u64), Insert(u64,u64), Column, Order(u64), Browse, Download(u64), Go(Page), Back, Search, NewList, List(u64), Import, Play(u64), Select(u64), Toggle, Next, Prev, Shuffle, Repeat,
     Like(u64), Pin(u64), Block(u64), Rate(u64, u64), Album(u64), Artist(u64), Genre(u64), Menu(u64), Add(u64, bool),
     Include(u64, u64), Remove(u64), Drag(u64,bool), Drop(u64), Clear, Panel(u64), Sort, Volume(u64), Mute, Scrub(f32), Seek(f32),
     Glass, GlassLevels(u64,u64), Motion, Speed, Fade, Effect, Timer, Stage, Mini, Full, Copy(u64), MusicSources, ToggleDemos, Mix, Dismiss
@@ -172,19 +172,19 @@ priv fn rail(p: Player, mut a: Action, bottom: i32) needs { Desk } {
 priv fn toolbar(p: Player, mut a: Action, x: i32, w: i32) needs { Desk } {
     let width = std.num.min(w - 148, 460)
     let cy = header_center()
-    let focus = p.editing || (p.naming && !editing_rule(p))
+    let focus = p.editing && p.prompt == .Closed && !p.quick
     if focus {
         Desk.box(x,header_top(),width,40,20,RED)
         Desk.material(x + 1,header_top() + 1,width - 2,38,19,0x1e1b1fff,BUTTON)
     } else { surface(x,header_top(),width,40,20,0x1e1b1fff,HOVER,BUTTON,hover(x,header_top(),width,40)) }
-    Desk.icon(if p.naming && focus { IC_QUEUE } else { IC_SEARCH },x + 15,cy - 10,20,DIM)
+    Desk.icon(IC_SEARCH,x + 15,cy - 10,20,DIM)
     if focus {
-        let hint = if p.naming { ["Name or Folder/Name","Rename or move","stars:4 genre:jazz","Type DELETE to confirm","Stop at HH:MM","socks5h://host:port","Preset name · Enter to save"][p.edit_mode].clone() } else { "Type to search" }
+        let hint = "Type to search"
         if p.query.is_empty() { Desk.system_text(hint,x + 44,cy,15,0,MUTED,width - 85) }
         else { Desk.system_text("${p.query}|",x + 44,cy,15,0,WHITE,width - 85) }
         if close_button(x + width,header_top(),20) { a = .Dismiss }
     } else {
-        Desk.system_text("Search your library",x + 44,cy,15,0,DIM,width - 103)
+        Desk.system_text(if p.page == .Search && !p.query.is_empty() { p.query.clone() } else { "Search your library" },x + 44,cy,15,0,DIM,width - 103)
         if width > 260 {
             Desk.material(x + width - 64,cy - 12,52,24,6,0x332e34ff,BUTTON)
             Desk.caption("Ctrl K",-1,x + width - 64,cy - 12,52,24,11,1,1,DIM)

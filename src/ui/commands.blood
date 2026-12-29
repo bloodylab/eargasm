@@ -14,10 +14,11 @@ priv fn command_at(p: Player, i: u64) -> Action {
 }
 
 priv fn quick_action(p: Player, rank: u64) -> Action {
+    if !p.prompt_error.is_empty() { return .Idle }
     let names = quick_names()
     let found: u64 = 0
     for i in 0..names.len() {
-        if std.text.lower(names[i]).contains(std.text.lower(p.query)) {
+        if std.text.lower(names[i]).contains(std.text.lower(p.quick_query)) {
             if found == rank { return command_at(p,i) }
             found += 1
         }
@@ -32,10 +33,17 @@ priv fn commands(p: Player, mut a: Action) needs { Desk } {
     Desk.material(x,y,420,396,18,PANEL,SHEET)
     a = if close_button(x + 420,y,34) || (Desk.click(0) && !hover(x,y,420,396)) { .Dismiss } else { .Idle }
     Desk.icon(IC_SEARCH,x + 22,y + 23,23,RED)
-    title(if p.query.is_empty() { "Find an action" } else { "${p.query}|" },x + 60,y + 23,18,WHITE,302)
+    if p.select_draft && !p.quick_query.is_empty() {
+        Desk.box(x + 57,y + 20,std.num.min(308,Desk.measure(p.quick_query,18) + 8),28,5,0xff405766)
+    }
+    title(if p.quick_query.is_empty() { "Find an action" } else { "${p.quick_query}|" },x + 60,y + 23,18,WHITE,302)
+    if !p.prompt_error.is_empty() {
+        text(p.prompt_error,x + 23,y + 76,16,PINK,360)
+        return
+    }
     let count: u64 = 0
     for name in quick_names() {
-        if !std.text.lower(name).contains(std.text.lower(p.query)) { continue }
+        if !std.text.lower(name).contains(std.text.lower(p.quick_query)) { continue }
         let top = y + 66 + count.to_i32() * 39
         let hot = hover(x + 10,top,400,38)
         highlight(x + 10,top,400,38,10,hot || count == 0)

@@ -2,7 +2,7 @@ namespace eargasm
 
 priv fn eq_action(mut p: Player, op: EqAction) {
     if p.page != .Settings || p.settings_tab != 15 { return }
-    if p.naming && p.edit_mode == 6 && !(op is .Save) { clear_editors(mut p) }
+    if p.prompt == .Preset && !(op is .Save) { clear_editors(mut p) }
     p.eq_compare = false
     p.eq_drag = false
     match op {
@@ -19,12 +19,7 @@ priv fn eq_action(mut p: Player, op: EqAction) {
         .Toggle => p.lib.eq.active = !p.lib.eq.active,
         .Hold => p.eq_compare = true,
         .Flat => p.lib.eq = Equalizer { active: true },
-        .Save => {
-            clear_editors(mut p)
-            p.naming = true
-            p.edit_mode = 6
-            p.query = ""
-        },
+        .Save => open_prompt(mut p,.Preset),
         .Load(i) => if i < p.lib.eq_presets.len() {
             p.lib.eq.gains = p.lib.eq_presets[i].gains.clone()
             p.lib.eq.active = true

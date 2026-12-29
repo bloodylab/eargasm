@@ -188,3 +188,36 @@
             (distinct (escape-tab next-tab false) (ite (<= tab 10) 0 (ite (= tab 13) 2 1)))))
 (check-sat)
 (pop)
+
+; prompt_sheet uses two half-open 40-point targets with a 10-point gap.
+; Model dispatch priority when Escape coincides with a destructive click.
+(push)
+(declare-const screenWidth Int)
+(declare-const pointerX Int)
+(declare-const cancelKey Bool)
+(declare-const deletePrompt Bool)
+(assert (<= 840 screenWidth 16384))
+(define-fun sheetX () Int (div (- screenWidth 456) 2))
+(define-fun sheetY () Int (div (- height 218) 2))
+(define-fun rightEdge () Int (+ sheetX 432))
+(define-fun cancelX () Int (- rightEdge 238))
+(define-fun submitX () Int (- rightEdge 128))
+(define-fun inFooter () Bool (and (<= (+ sheetY 154) py) (< py (+ sheetY 194))))
+(define-fun cancelHit () Bool (and inFooter (<= cancelX pointerX) (< pointerX (+ cancelX 100))))
+(define-fun submitHit () Bool (and inFooter (<= submitX pointerX) (< pointerX rightEdge)))
+(push)
+(check-sat) ; assumptions
+(assert (or (< sheetX 0) (< sheetY 0) (> (+ sheetX 456) screenWidth) (> (+ sheetY 218) height)
+            (< cancelX (+ sheetX 24)) (> (+ cancelX 110) submitX) (> (+ submitX 128) rightEdge)
+            (and submitHit cancelHit)))
+(check-sat)
+(pop)
+(define-fun decision () Int (ite cancelKey 0 (ite (and pressed cancelHit) 0
+    (ite (and pressed submitHit) (ite deletePrompt 2 1) 3))))
+(push)
+(assert (or cancelKey cancelHit (not pressed) (not deletePrompt)))
+(check-sat) ; assumptions
+(assert (= decision 2))
+(check-sat)
+(pop)
+(pop)

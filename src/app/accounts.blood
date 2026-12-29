@@ -51,7 +51,7 @@ priv fn account_action(mut p: Player, op: u64) {
     if op == 0 {
         if p.accounts.status.len() == 4 && !p.mini {
             p.editing = false
-            p.naming = false
+            close_prompt(mut p)
             select_account(mut p,0)
         }
         return

@@ -29,9 +29,9 @@ priv fn column_text(t: Track, field: u64) -> str {
 priv fn collection_header(p: Player, mut a: Action, x: i32, w: i32) needs { Desk } {
     if p.page == .Playlist && p.list < p.lib.lists.len() {
         let rule = p.lib.lists[p.list].rule
-        if button("Rename",IC_TUNE,x,84,108,false) { a = .Edit(1) }
-        if button(if rule.is_empty() { "Smart rule" } else { "Edit rule" },IC_SORT,x + 116,84,127,false) { a = .Edit(2) }
-        if icon_btn(IC_TRASH,x + 260,94,20,DIM) { a = .Edit(3) }
+        if button("Rename",IC_TUNE,x,84,108,false) { a = .Edit(.Rename) }
+        if button(if rule.is_empty() { "Smart rule" } else { "Edit rule" },IC_SORT,x + 116,84,127,false) { a = .Edit(.Rule) }
+        if icon_btn(IC_TRASH,x + 260,94,20,DIM) { a = .Edit(.Delete) }
         text(rule,x + 300,96,14,PINK,w - 308)
     }
     if p.page == .Followed && !p.lib.followed.is_empty() {

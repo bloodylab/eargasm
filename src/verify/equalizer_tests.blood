@@ -57,10 +57,10 @@ test "equalizer compare preserves calibration and saved presets" {
         dispatch(mut p,.Eq(.Adjust(2,7,true)))
         assert p.eq_drag && p.eq_band == 2 && p.lib.eq.active
         dispatch(mut p,.Eq(.Save))
-        p.query = "Studio"
+        p.draft = "Studio"
         let done = commit_edit(mut p)
         dispatch(mut p,done)
-        assert !p.naming && p.lib.eq_presets.len() == 1
+        assert p.prompt == .Closed && p.lib.eq_presets.len() == 1
         dispatch(mut p,.Eq(.Flat))
         assert p.lib.eq.gains[2] == 0
         dispatch(mut p,.Eq(.Load(0)))

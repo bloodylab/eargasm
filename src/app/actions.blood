@@ -8,11 +8,9 @@ priv fn clear_editors(mut p: Player) {
     p.market_picker = false
     p.stage_picker = false
     p.menu = .None
-    if p.naming { p.query = "" }
+    close_prompt(mut p)
+    p.quick_query = ""
     p.editing = false
-    p.naming = false
-    p.edit_mode = 0
-    p.seed = .None
     p.binding = .None
     p.quick = false
     p.source = .None
@@ -30,7 +28,12 @@ priv fn toggle_like(mut p: Player, id: u64, now: f64) {
 }
 
 /// Route both key bindings and pointer actions through the same transport.
-priv fn dispatch(mut p: Player, a: Action) needs { Desk, std.sys.Fs } {
+priv fn dispatch(mut p: Player, request: Action) needs { Desk, std.sys.Fs } {
+    let a = match request {
+        .SubmitPrompt => commit_edit(mut p),
+        .ConfirmDelete => delete_playlist(mut p),
+        _ => request,
+    }
     if a is .Idle { return }
     if !(a is .Eq(_)) { p.eq_drag = false; p.eq_compare = false }
     // Mini has no visible text inputs. Native and CLI navigation restore
@@ -67,7 +70,8 @@ priv fn dispatch(mut p: Player, a: Action) needs { Desk, std.sys.Fs } {
     }
     if p.quick {
         p.quick = false
-        p.query = ""
+        p.select_draft = false
+        p.quick_query = ""
         if a is .Dismiss { return }
     }
     match a {
@@ -89,9 +93,17 @@ priv fn dispatch(mut p: Player, a: Action) needs { Desk, std.sys.Fs } {
     p.menu = .None
     if !(a is .Tint(_,_)) && !(a is .Eq(_)) { p.dirty = true }
     match a {
-        .RuleChoice(row,col) => if editing_rule(p) { p.query = change_rule(p.query,row,col) },
-        .ClearRule => if editing_rule(p) { p.query = "" },
-        .ApplyRule => if editing_rule(p) && valid_rule(p.query) {
+        .RuleChoice(row,col) => if editing_rule(p) {
+            p.select_draft = false
+            p.prompt_error = ""
+            p.draft = change_rule(p.draft,row,col)
+        },
+        .ClearRule => if editing_rule(p) {
+            p.select_draft = false
+            p.prompt_error = ""
+            p.draft = ""
+        },
+        .ApplyRule => if editing_rule(p) && valid_rule(p.draft) {
             if commit_edit(mut p) is .List(index) {
                 p.list = index
                 go(mut p,.Playlist)
@@ -103,7 +115,7 @@ priv fn dispatch(mut p: Player, a: Action) needs { Desk, std.sys.Fs } {
         .ColumnDrag(_) => {},
         .MoveColumn(from,to) => move_song_column(mut p.lib,from,to),
         .FindLyrics => request_lyrics(mut p),
-        .Idle | .DismissNotice => {},
+        .Idle | .DismissNotice | .SubmitPrompt | .ConfirmDelete => {},
         .Bind(slot) => p.binding = .Some(slot),
         .KeysPage(i) => {
             p.key_page = i
@@ -113,14 +125,7 @@ priv fn dispatch(mut p: Player, a: Action) needs { Desk, std.sys.Fs } {
             p.lib.bindings.clear()
             p.binding = .None
         },
-        .Quick => {
-            if !p.mini {
-                p.quick = true
-                p.query = ""
-                p.naming = false
-                p.editing = false
-            }
-        },
+        .Quick => open_quick(mut p),
         .Favorite => if current(p.lib) is .Some(id) { toggle_like(mut p,id,Desk.now()) },
         .CliInstall(remove) => {
             let result = Desk.cli_install(if remove { 2 } else { 1 })
@@ -141,21 +146,14 @@ priv fn dispatch(mut p: Player, a: Action) needs { Desk, std.sys.Fs } {
         .Alerts => p.lib.alerts = !p.lib.alerts,
         .Proxy(mode) => {
             if mode == 2 {
-                p.naming = true
-                p.edit_mode = 5
-                p.query = if p.proxy.contains("://") { p.proxy.clone() } else { "" }
+                open_prompt(mut p,.Proxy)
+                if p.proxy.contains("://") { p.draft = p.proxy.clone(); p.select_draft = true }
             } else {
                 p.pending_proxy = if mode == 0 { "system" } else { "direct" }
-                p.naming = false
-                p.edit_mode = 0
-                p.query = ""
+                close_prompt(mut p)
             }
         },
-        .StopAt => {
-            p.naming = true
-            p.edit_mode = 4
-            p.query = ""
-        },
+        .StopAt => open_prompt(mut p,.Schedule),
         .Markets => {
             p.market_picker = true
             p.market_scroll = 0
@@ -187,8 +185,7 @@ priv fn dispatch(mut p: Player, a: Action) needs { Desk, std.sys.Fs } {
             else if code == 3 || code == 35 { p.quitting = true }
             else if code == 25 || code == 26 { Desk.window(code) }
             else if code == 27 { Desk.show() }
-            else if code == 28 && !p.mini && Desk.popup() == 0 { p.quick = true
-                p.query = "" }
+            else if code == 28 && !p.mini && Desk.popup() == 0 { open_quick(mut p) }
         },
         .Shelf(n) => {
             p.category = n
@@ -229,10 +226,11 @@ priv fn dispatch(mut p: Player, a: Action) needs { Desk, std.sys.Fs } {
         },
         .Dismiss => {
             if from_menu.is_some() { return }
-            p.seed = .None
-            p.edit_mode = 0
+            if p.prompt != .Closed {
+                close_prompt(mut p)
+                return
+            }
             p.query = ""
-            p.naming = false
             p.editing = false
             if p.page == .Search { return_page(mut p) }
         },
@@ -241,11 +239,10 @@ priv fn dispatch(mut p: Player, a: Action) needs { Desk, std.sys.Fs } {
             go(mut p,.Search)
         },
         .Edit(mode) => {
-            if p.list < p.lib.lists.len() {
-                p.query = if mode == 1 { p.lib.lists[p.list].name.clone() } else if mode == 2 { p.lib.lists[p.list].rule.clone() } else { "" }
-                p.edit_mode = mode
-                p.naming = true
-                p.editing = false
+            if p.page == .Playlist && p.list < p.lib.lists.len() && (mode == .Rename || mode == .Rule || mode == .Delete) {
+                open_prompt(mut p,mode)
+                if mode == .Rename { p.draft = p.lib.lists[p.list].name.clone(); p.select_draft = true }
+                if mode == .Rule { p.draft = p.lib.lists[p.list].rule.clone() }
             }
         },
         .Folder(i) => {
@@ -253,12 +250,8 @@ priv fn dispatch(mut p: Player, a: Action) needs { Desk, std.sys.Fs } {
             p.rail_scroll = 0
         },
         .NewList => {
-            if p.page == .Playing { go(mut p,.Home) }
+            open_prompt(mut p,.Create)
             p.seed = from_menu
-            p.edit_mode = 0
-            p.query = ""
-            p.editing = false
-            p.naming = true
         },
         .List(i) => {
             if i >= p.lib.lists.len() { return }
@@ -508,9 +501,7 @@ priv fn dispatch(mut p: Player, a: Action) needs { Desk, std.sys.Fs } {
         },
         .Tab(i) => {
             p.outputs.clear()
-            if p.edit_mode == 5 || p.edit_mode == 6 { p.naming = false
-                p.edit_mode = 0
-                p.query = "" }
+            close_prompt(mut p)
             p.accent_draft = .None
             p.accent_drag = .None
             p.settings_tab = i

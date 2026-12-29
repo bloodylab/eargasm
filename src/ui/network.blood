@@ -2,16 +2,14 @@ namespace eargasm
 
 priv fn proxy_controls(p: Player, mut a: Action, x: i32, y: i32, w: i32) needs { Desk } {
     let v = p.proxy
-    let edit = p.naming && p.edit_mode == 5
     let manual = v != "system" && v != "direct"
     Desk.caption("Network proxy",-1,x + 12,y,w - 354,38,16,1,0,WHITE)
     let left = x + w - 322
     Desk.material(left - 3,y - 3,316,42,21,PANEL,PANE)
-    if segment("System",-1,left,y,98,36,14,!edit && v == "system") { a = .Proxy(0) }
-    if segment("Direct",-1,left + 104,y,98,36,14,!edit && v == "direct") { a = .Proxy(1) }
-    if segment("Custom",-1,left + 208,y,102,36,14,manual || edit) { a = .Proxy(2) }
-    let note = if edit { "Enter a proxy in the field above. Press Enter to save or Esc to cancel." }
-        else if manual { v.clone() } else if v == "direct" { "Connect directly to online services." }
+    if segment("System",-1,left,y,98,36,14,v == "system") { a = .Proxy(0) }
+    if segment("Direct",-1,left + 104,y,98,36,14,v == "direct") { a = .Proxy(1) }
+    if segment("Custom",-1,left + 208,y,102,36,14,manual) { a = .Proxy(2) }
+    let note = if manual { v.clone() } else if v == "direct" { "Connect directly to online services." }
         else { "Use the network environment inherited at launch." }
     text(note,x + 12,y + 48,14,DIM,w - 30)
     text("Local connections always bypass the proxy.",x + 12,y + 73,14,DIM,w - 30)

@@ -405,6 +405,11 @@ struct Screenshot {
                 measure("Play",left+480,y+92+i*42,70,34,muted: true)
                 measure("Queue",left+556,y+92+i*42,80,34,muted: true)
             }
+        case "new-playlist", "rename-playlist", "delete-playlist", "schedule", "proxy", "save-preset":
+            let left = (window-456)/2, y = (height/scale-218)/2
+            let light = screen == "schedule" || screen == "proxy"
+            measure("Cancel",left+194,y+154,100,40,dark:light)
+            measure("Confirm",left+304,y+154,128,40,true)
         case "smart":
             let left = (window-620)/2+24, top = (height/scale-482)/2
             measure("Smart close",left+552,top+20,24,24,muted:true)

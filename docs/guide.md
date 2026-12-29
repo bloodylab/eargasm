@@ -12,6 +12,10 @@ The Back arrow stays to the left of Search, including on **Keyboard shortcuts**.
 
 When you disable the bundled source, Eargasm saves the demo ratings and likes. It restores demo entries to a queue, history or playlist if the remaining entries are unchanged. Edits take precedence. An older version that already removed those details cannot supply them.
 
+**Editing and search.** Playlist names, smart rules, EQ presets, scheduled pauses and custom proxies each have a dedicated dialog. Use Enter to save a text edit or Escape to cancel. Choose **Delete** in the confirmation dialog to remove a playlist. Quick Actions has a separate filter and keeps your current music search intact.
+
+**Fullscreen on Mac.** Use the green button, **View → Enter Full Screen**, Control–Command–F or F. Exit full screen before switching to the mini player. The player remembers your regular window size.
+
 The player sits between the full-height navigation and Queue or Lyrics panels. When space is tight, Shuffle and Repeat move to either end of the timeline. Now Playing keeps its compact bar.
 
 ### Now Playing

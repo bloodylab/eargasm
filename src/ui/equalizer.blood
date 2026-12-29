@@ -35,8 +35,6 @@ priv fn eq_presets(p: Player, mut a: Action, x: i32, y: i32, w: i32) needs { Des
     }
     if current_preset is .Some(i) {
         if tab("Delete preset",right - 128,y,128,36,14,false) { a = .Eq(.Delete(i)) }
-    } else if p.naming && p.edit_mode == 6 {
-        Desk.caption("Enter to save",-1,right - 128,y,128,36,14,1,1,PINK)
     } else if tab("Save preset",right - 128,y,128,36,14,false) { a = .Eq(.Save) }
 }
 

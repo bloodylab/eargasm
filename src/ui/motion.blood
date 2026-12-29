@@ -29,7 +29,7 @@ priv fn motion_kind(p: Player, action: Action) -> i32 {
     let scene: i32 = if settings { 3 } else { 1 }
     match action {
         .Album(id) if id < p.lib.songs.len() && (p.page != .Album || p.filter != p.lib.songs[id].album) => 2,
-        .Tab(i) if settings && (i != p.settings_tab || !p.outputs.is_empty() || p.accent_draft.is_some() || p.edit_mode == 5 || p.edit_mode == 6) => 3,
+        .Tab(i) if settings && (i != p.settings_tab || !p.outputs.is_empty() || p.accent_draft.is_some()) => 3,
         .Visualizer(i) if i < SCENE_COUNT && (i != p.lib.visualizer || p.lib.stage > 2 || p.lib.composition == 5) => scene,
         .Compose(i) if i <= 5 && (i != p.lib.composition || (if i == 5 { p.lib.stage != 5 } else { p.lib.stage > 2 })) => scene,
         .Atmosphere(i) if i <= 3 && i != p.lib.atmosphere => scene,

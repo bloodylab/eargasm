@@ -8,6 +8,9 @@ pub enum Page {
 @derive(Copy)
 pub enum AccentDrag { Hue, Field }
 
+@derive(Copy, Eq)
+pub enum Prompt { Closed, Create, Rename, Rule, Delete, Schedule, Proxy, Preset }
+
 pub struct Player {
     accounts: Accounts = Accounts {}
     server_lists: ServerLists = ServerLists {}
@@ -46,12 +49,15 @@ pub struct Player {
     side_scroll: i32 = 0
     panel: u64 = 1
     editing: bool = false
-    naming: bool = false
+    prompt: Prompt = .Closed
+    draft: str = ""
+    select_draft: bool = false
+    prompt_error: str = ""
+    quick_query: str = ""
     quitting: bool = false
     binding: Option<u64> = .None
     key_page: u64 = 0
     quick: bool = false
-    edit_mode: u64 = 0
     seed: Option<u64> = .None
     rail_scroll: i32 = 0
     menu_scroll: i32 = 0
@@ -248,12 +254,20 @@ priv fn enter_page(mut p: Player, page: Page) {
     p.expanded = .None
     p.order = 0
     p.reverse = false
-    p.edit_mode = 0
-    p.seed = .None
+    close_prompt(mut p)
+    p.quick = false
+    p.quick_query = ""
     p.editing = !p.mini && page == .Search
-    p.naming = false
     p.menu = .None
     refresh(mut p)
+}
+
+priv fn close_prompt(mut p: Player) {
+    p.prompt = .Closed
+    p.draft = ""
+    p.select_draft = false
+    p.prompt_error = ""
+    p.seed = .None
 }
 
 priv struct Notice {

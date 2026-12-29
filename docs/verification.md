@@ -1,6 +1,6 @@
 # Verification
 
-The verification suite contains **156 symbolic obligations in 28 models**. Each obligation has a separate satisfiability check for its assumptions. Another 11 positive examples show concrete classes of behavior the models admit. These 167 satisfiable cases are reported separately from the 156 proofs.
+The verification suite contains **158 symbolic obligations in 28 models**. Each obligation has a separate satisfiability check for its assumptions. Another 11 positive examples show concrete classes of behavior the models admit. These 169 satisfiable cases are reported separately from the 158 proofs.
 
 ## Reproduce the results
 
@@ -44,7 +44,7 @@ On macOS, package the app and run `scripts/check-window-macos --live-resize` wit
 | [Statistics](../src/verify/statistics.smt2) | 3 | Bounds and ordering of timeline points |
 | [Calendar](../src/verify/calendar.smt2) | 2 | Calendar indexing and bounds |
 | [Layout](../src/verify/layout.smt2) | 14 | Calibration segments and readout clearance, playlist scrolling, restored table offsets, market capacity, focus movement, Back clearance beside Search and centered stage tabs, shortcut spacing, close target margins and separation from Clear |
-| [Interactions](../src/verify/interactions.smt2) | 13 | Escape precedence in settings, library and queue visibility, hit testing, separate grip and remove targets, click precedence, drop bounds and agreement between preview and committed order |
+| [Interactions](../src/verify/interactions.smt2) | 15 | Dialog bounds, disjoint actions, cancellation priority, Escape precedence in settings, library and queue visibility, hit testing, separate grip and remove targets, click precedence, drop bounds and agreement between preview and committed order |
 | [Window](../src/verify/chrome.smt2) | 13 | Full-height sidebar alignment, playback controls, seek targets and scrub preview clearance, artwork and queue clearance, desktop and mini geometry, window buttons, notification insets and discover controls |
 | [Spectrum response](../src/verify/response.smt2) | 6 | Bounded normalization and easing, transient decay in silence, audio-driven phase wrapping and Tide history direction across sample boundaries |
 | [Playhead](../src/verify/playhead.smt2) | 4 | Bounded prediction, immediate reset, nondecreasing position at a constant rate and continuous advances before the lead limit |
@@ -63,6 +63,7 @@ The SMT files are hand-written models. The solver checks the mathematical statem
 - [Storage](../src/verify/storage_model_tests.blood) exercises the in-memory filesystem. [Service tests](../src/verify/services_model_tests.blood) use synthetic requests. The separate loopback suite checks HTTP behavior.
 - [Feedback tests](../src/verify/feedback_tests.blood) exercise the production clock, redraw requests, rapid Like changes, filtering and reduced motion. The device capture compares animated and resting glyph coverage, glints and button press depth.
 - [Source tests](../src/verify/demos_tests.blood) exercise old profiles, save and reload, duplicate queue entries, capacity and playlist edits. The symbolic model assumes the surviving counts are correct. It excludes serialization, decoder state and legacy duplicate paths.
+- [Dialog tests](../src/verify/editor_tests.blood) exercise Unicode editing, search preservation, explicit playlist deletion and invalid proxy and timer input. The interaction model covers button geometry and dispatch precedence. The [Mac window check](../scripts/check-window-macos) exercises AppKit fullscreen transitions, restored dimensions and button alignment on a real desktop.
 - [Geometry](../src/verify/layout_model_tests.blood) exercises desktop widths from 840 through 16,384 points. [Pointer tests](../src/verify/interactions_model_tests.blood) check dispatch with simultaneous events. Device captures and the [pixel checks](../scripts/check-controls.swift) test rendered output independently.
 
 Run `target/eargasm --pictures --halo` and `target/eargasm --pictures --tide` for two deterministic sequences using 24 synthetic envelopes and timed transients. The device gate checks each set of 120 frames for flashes and abrupt changes with Bloodshot. The [mixer tests](../src/verify/pcm_tests.c) separately exercise every octave center at three sample rates, stereo cancellation, silence and response at four display rates. The response model treats exponential filter weights as values between zero and one. It excludes sampling, numerical rounding and the visual appearance of the shader.
