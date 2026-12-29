@@ -34,6 +34,14 @@ curl -fsSL https://raw.githubusercontent.com/bloodylab/eargasm/main/install.sh |
 
 The [installer](install.sh) detects your platform, downloads the latest stable archive and verifies its SHA-256 checksum. It installs for your account without `sudo`. Open **Eargasm** in `~/Applications` on macOS or from the app menu on Linux.
 
+**Homebrew on macOS and Linux** · The [BloodyLab tap](https://github.com/bloodylab/homebrew-tap) installs the player, links the `eargasm` CLI and includes FFmpeg and yt-dlp as dependencies.
+
+```sh
+brew install bloodylab/tap/eargasm
+```
+
+Open **Eargasm** in Applications on macOS or run `eargasm` in a Linux desktop session. To update a Homebrew installation, run `brew upgrade --cask bloodylab/tap/eargasm`.
+
 **Windows and manual downloads** · [Latest release](https://github.com/bloodylab/eargasm/releases/latest) · [What’s new in 0.1.2](docs/releases/v0.1.2.md)
 
 | Platform | Archive | Start listening |
