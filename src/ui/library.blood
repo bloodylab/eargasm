@@ -171,25 +171,29 @@ priv fn rail(p: Player, mut a: Action, bottom: i32) needs { Desk } {
     nav(p,mut a,bottom - 56,IC_SETTINGS,"Settings",.Settings)
 }
 
+priv fn search_focused(p: Player) -> bool {
+    p.page == .Search && p.editing && !p.mini && p.prompt == .Closed && !p.quick &&
+        !p.market_picker && !p.accounts.open && !p.server_lists.open
+}
+
 priv fn toolbar(p: Player, mut a: Action, x: i32, w: i32) needs { Desk } {
     let width = std.num.min(w - 148, 460)
     let cy = header_center()
-    let focus = p.editing && p.prompt == .Closed && !p.quick
+    let focus = search_focused(p)
     if focus {
         Desk.box(x,header_top(),width,40,20,RED)
         Desk.material(x + 1,header_top() + 1,width - 2,38,19,0x1e1b1fff,BUTTON)
     } else { surface(x,header_top(),width,40,20,0x1e1b1fff,HOVER,BUTTON,hover(x,header_top(),width,40)) }
     Desk.icon(IC_SEARCH,x + 15,cy - 10,20,DIM)
     if focus {
-        let hint = "Type to search"
-        if p.query.is_empty() { Desk.system_text(hint,x + 44,cy,15,0,MUTED,width - 85) }
-        else { Desk.system_text("${p.query}|",x + 44,cy,15,0,WHITE,width - 85) }
+        field_text(p.query,"Type to search",p.select_draft,x + 44,cy,width - 85,15,MUTED)
         if close_button(x + width,header_top(),20) { a = .Dismiss }
     } else {
         Desk.system_text(if p.page == .Search && !p.query.is_empty() { p.query.clone() } else { "Search your library" },x + 44,cy,15,0,DIM,width - 103)
         if width > 260 {
             Desk.material(x + width - 64,cy - 12,52,24,6,0x332e34ff,BUTTON)
-            Desk.caption("Ctrl K",-1,x + width - 64,cy - 12,52,24,11,1,1,DIM)
+            let shortcut = if std.os.target() == .MacOs { "Cmd K" } else { "Ctrl K" }
+            Desk.caption(shortcut,-1,x + width - 64,cy - 12,52,24,11,1,1,DIM)
         }
         if hit(x,header_top(),width,40) { a = .Search }
     }

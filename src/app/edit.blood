@@ -91,32 +91,47 @@ priv fn commit_edit(mut p: Player) -> Action needs { Desk } {
 }
 
 priv fn edit_text(mut p: Player, typed: str, erase: bool, select_all: bool) {
-    if !p.quick && (p.prompt == .Closed || p.prompt == .Delete) { return }
+    if typed.is_empty() && !erase && !select_all { return }
+    let search = search_focused(p)
+    let filter = p.market_picker
+    if !search && !filter && !p.quick && (p.prompt == .Closed || p.prompt == .Delete) { return }
+    let raw = if filter { p.market_filter.clone() } else if search { p.query.clone() }
+        else if p.quick { p.quick_query.clone() } else { p.draft.clone() }
     if select_all {
-        p.select_draft = true
+        p.select_draft = !raw.is_empty()
         return
     }
-    if typed.is_empty() && !erase { return }
     if p.prompt == .Proxy && typed.contains("@") {
         p.prompt_error = "Use a proxy without credentials."
         return
     }
     for c in typed.chars() {
         if c < 32 || c == 127 {
-            p.prompt_error = "Enter a single line."
+            if !search && !filter { p.prompt_error = "Enter a single line." }
             return
         }
     }
-    let raw = if p.select_draft { "" } else if p.quick { p.quick_query.clone() } else { p.draft.clone() }
-    let limit: u64 = if p.prompt == .Proxy { 280 } else if p.prompt == .Preset { 64 } else { 255 }
+    if p.select_draft { raw = "" }
+    let limit: u64 = if filter { 80 } else if p.prompt == .Proxy { 280 } else if p.prompt == .Preset { 64 } else { 255 }
     if !typed.is_empty() && raw.len() + typed.len() > limit {
-        p.prompt_error = "Maximum length is $limit bytes."
+        if !search && !filter { p.prompt_error = "Maximum length is $limit bytes." }
         return
     }
     p.select_draft = false
     p.prompt_error = ""
     raw.push(typed)
     if erase && !raw.is_empty() { raw = raw[0..raw.floor_char_boundary(raw.len() - 1)].clone() }
-    if p.quick { p.quick_query = move raw }
+    if filter {
+        if raw == p.market_filter { return }
+        p.market_filter = move raw
+        reset_market_scroll(mut p)
+    } else if search {
+        if raw == p.query { return }
+        p.query = move raw
+        reset_lookup(mut p)
+        p.remote.clear()
+        p.server_query = ""
+        refresh(mut p)
+    } else if p.quick { p.quick_query = move raw }
     else { p.draft = move raw }
 }

@@ -1,30 +1,36 @@
 namespace eargasm
 
 /// Preserve the insertion end of long URLs, rules and Unicode playlist names.
-priv fn draft_label(raw: str, hint: str, width: i32) -> str needs { Desk } {
+priv fn draft_label(raw: str, hint: str, width: i32, size: i32) -> str needs { Desk } {
     if raw.is_empty() { return hint.clone() }
-    if Desk.measure("$raw|",15) <= width { return "$raw|" }
+    if Desk.measure("$raw|",size) <= width { return "$raw|" }
     let lo: u64 = 0
     let hi = raw.len()
     while lo < hi {
         let at = (lo + hi) / 2
         let pos = raw.floor_char_boundary(at)
-        if Desk.measure(raw[pos..raw.len()],15) > width - 26 { lo = at + 1 }
+        if Desk.measure(raw[pos..raw.len()],size) > width - 26 { lo = at + 1 }
         else { hi = at }
     }
     let start = raw.floor_char_boundary(hi)
     "…${raw[start..raw.len()]}|"
 }
 
+priv fn field_text(raw: str, hint: str, selected: bool, x: i32, cy: i32, width: i32, size: i32, dim: u32) needs { Desk } {
+    if selected && !raw.is_empty() {
+        Desk.box(x - 3,cy - 12,std.num.min(width + 2,Desk.measure(raw,size) + 6),24,4,0xff405766)
+        Desk.system_text(raw,x,cy,size,0,WHITE,width)
+    } else {
+        let label = draft_label(raw,hint,width - 4,size)
+        Desk.system_text(label,x,cy,size,0,if raw.is_empty() { dim } else { WHITE },width)
+    }
+}
+
 priv fn draft_field(p: Player, hint: str, icon: i32, x: i32, y: i32, w: i32) needs { Desk } {
-    let label = draft_label(p.draft,hint,w - 58)
     Desk.box(x,y,w,40,12,PINK)
     Desk.material(x + 1,y + 1,w - 2,38,11,HOVER,BUTTON)
     Desk.icon(icon,x + 12,y + 11,18,PINK)
-    if p.select_draft && !p.draft.is_empty() {
-        Desk.box(x + 39,y + 8,std.num.min(w - 52,Desk.measure(label,15) + 6),24,4,0xff405766)
-    }
-    Desk.system_text(label,x + 42,y + 20,15,0,if p.draft.is_empty() { DIM } else { WHITE },w - 54)
+    field_text(p.draft,hint,p.select_draft,x + 42,y + 20,w - 54,15,DIM)
 }
 
 priv fn prompt_sheet(p: Player) -> Action needs { Desk } {

@@ -24,6 +24,27 @@ priv fn escape_action(mut p: Player) -> Action {
     .Back
 }
 
+/// Drain the character queue even for shortcuts so their key never becomes text.
+priv fn edit_keys(mut p: Player, ctrl: bool) needs { Desk } {
+    let typed = input(-1)
+    if p.select_draft && (Desk.click(0) || Desk.pressed(262) || Desk.pressed(263) || Desk.pressed(269)) {
+        p.select_draft = false
+    }
+    // A quick Select All and Paste or Delete can arrive in the same frame.
+    let select = ctrl && Desk.pressed(65)
+    if select { edit_text(mut p,"",false,true) }
+    if ctrl && (Desk.pressed(67) || Desk.pressed(88)) && (p.market_picker || search_focused(p)) {
+        if p.select_draft {
+            if p.market_picker { Desk.copy(p.market_filter) } else { Desk.copy(p.query) }
+            if Desk.pressed(88) { edit_text(mut p,"",true,false) }
+        }
+        return
+    }
+    let value = if ctrl && Desk.pressed(86) { input(-2) } else if select { "" } else { move typed }
+    let erase = Desk.pressed(259) || (p.select_draft && Desk.pressed(261))
+    edit_text(mut p,value,erase,false)
+}
+
 priv fn keys(mut p: Player) -> Action needs { Desk } {
     if p.drag.is_some() {
         if Desk.pressed(256) { p.drag = .None }
@@ -45,15 +66,7 @@ priv fn keys(mut p: Player) -> Action needs { Desk } {
         if Desk.pressed(257) { return .Market(p.market_scroll.to_u64()) }
         if Desk.pressed(264) { market_move(mut p,1) }
         if Desk.pressed(265) { market_move(mut p,-1) }
-        let typed = if ctrl && Desk.pressed(86) { input(-2) } else { input(-1) }
-        if !typed.is_empty() && typed.len() + p.market_filter.len() <= 80 {
-            p.market_filter.push(typed)
-            reset_market_scroll(mut p)
-        }
-        if Desk.pressed(259) && !p.market_filter.is_empty() {
-            p.market_filter = p.market_filter[0..p.market_filter.floor_char_boundary(p.market_filter.len() - 1)].clone()
-            reset_market_scroll(mut p)
-        }
+        edit_keys(mut p,ctrl)
         return .Idle
     }
     if p.binding is .Some(slot) {
@@ -73,8 +86,7 @@ priv fn keys(mut p: Player) -> Action needs { Desk } {
     if Desk.pressed(256) { return escape_action(mut p) }
     if p.prompt != .Closed || p.quick {
         if p.prompt == .Delete { return .Idle }
-        let typed = if ctrl && Desk.pressed(86) { input(-2) } else { input(-1) }
-        edit_text(mut p,typed,Desk.pressed(259),ctrl && Desk.pressed(65))
+        edit_keys(mut p,ctrl)
         if Desk.pressed(257) {
             if p.quick { return quick_action(p,0) }
             return if editing_rule(p) { .ApplyRule } else { .SubmitPrompt }
@@ -93,18 +105,8 @@ priv fn keys(mut p: Player) -> Action needs { Desk } {
     }
     if !p.mini && ctrl && shift && Desk.pressed(80) { return .Quick }
     if ctrl && Desk.pressed(75) { return .Search }
-    if p.editing {
-        let typed = if ctrl && Desk.pressed(86) { input(-2) } else { input(-1) }
-        if typed.len() + p.query.len() < 256 { p.query.push(typed) }
-        if Desk.pressed(259) && !p.query.is_empty() {
-            p.query = p.query[0..p.query.floor_char_boundary(p.query.len() - 1)].clone()
-        }
-        if p.editing && (!typed.is_empty() || Desk.pressed(259)) {
-            reset_lookup(mut p)
-            p.remote.clear()
-            p.server_query = ""
-            refresh(mut p)
-        }
+    if search_focused(p) {
+        edit_keys(mut p,ctrl)
         if Desk.pressed(257) {
             if ctrl && p.connected { return .Browse }
             if remote_view(p) && p.remote.is_empty() { return .Idle }
@@ -117,8 +119,9 @@ priv fn keys(mut p: Player) -> Action needs { Desk } {
             if !p.remote.is_empty() && p.provider == .Episode && !p.remote[0].enclosure.is_empty() { return .Episode(0,true) }
             if !p.remote.is_empty() { return if p.provider == .Podcast { .Episodes(0) } else { .Download(0) } }
             if browsing_episodes(p) { return .Idle }
-            if p.editing { p.editing = false
-                if !p.visible.is_empty() { return .Play(0) } }
+            p.editing = false
+            p.select_draft = false
+            if !p.visible.is_empty() { return .Play(0) }
         }
         return .Idle
     }

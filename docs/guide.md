@@ -58,6 +58,7 @@ See the [command reference](commands.md) for all 62 commands, JSON examples, pag
 | Ctrl + Left / Right | Previous or next track |
 | Ctrl + Up / Down | Volume |
 | Ctrl + K / O | Search or add folder |
+| Ctrl + A | Select the full search query or country filter. Type or paste to replace it, or press Backspace to clear it. |
 | Ctrl + 1 through 4 | Home, search, library, discover |
 | Ctrl + L / Y / M | Queue, lyrics, mini player |
 | Ctrl + Shift + P | Quick actions |

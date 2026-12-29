@@ -1,5 +1,84 @@
 namespace eargasm
 
+test "selecting a search preserves its results until the query changes" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { lib:initial(),query:"Focus music" }
+        go(mut p,.Search)
+        lookup(mut p,.Playlist,"Focus music",0)
+        let ticket = p.lookup.ticket
+        receive_lookup(mut p,ticket,.Some([Remote { server:.Playlist,id:"a",title:"Focus",artist:"",album:"" }]))
+        p.scroll = 72
+        edit_text(mut p,"a",false,true)
+        assert search_focused(p) && p.select_draft && p.query == "Focus music"
+        assert p.remote.len() == 1 && p.lookup.ticket == ticket && p.scroll == 72
+        edit_text(mut p,"bad\npaste",false,false)
+        assert p.select_draft && p.query == "Focus music" && p.prompt_error.is_empty()
+        edit_text(mut p,"Focus music",false,false)
+        assert !p.select_draft && p.remote.len() == 1 && p.lookup.ticket == ticket
+        dispatch(mut p,.Search)
+        assert p.select_draft && p.query == "Focus music" && p.scroll == 72
+        edit_text(mut p,"Bloom",false,false)
+        assert p.query == "Bloom" && !p.select_draft && p.visible == [1]
+        assert p.lookup.ticket == ticket + 1 && p.remote.is_empty() && p.server_query.is_empty() && p.scroll == 0
+    }
+}
+
+test "search replacement counts only the new bytes and deletion respects Unicode" {
+    let p = Player { lib:initial(),query:"夜🌙" }
+    go(mut p,.Search)
+    edit_text(mut p,"",true,false)
+    assert p.query == "夜"
+    edit_text(mut p,"",false,true)
+    let full = ""
+    for _ in 0..85 { full.push("夜") }
+    edit_text(mut p,"$full!",false,false)
+    assert p.select_draft && p.query == "夜"
+    edit_text(mut p,full,false,false)
+    assert p.query == full && !p.select_draft
+    edit_text(mut p,"",false,true)
+    edit_text(mut p,"",true,false)
+    assert p.query.is_empty() && !p.select_draft
+    let ticket = p.lookup.ticket
+    edit_text(mut p,"",false,true)
+    edit_text(mut p,"",true,false)
+    assert !p.select_draft && p.lookup.ticket == ticket
+}
+
+test "search selection belongs only to the focused text field" {
+    provide { Desk, std.sys.MemFs } {
+        let p = Player { lib:initial(),query:"Focus" }
+        go(mut p,.Search)
+        edit_text(mut p,"",false,true)
+        dispatch(mut p,.Markets)
+        assert !search_focused(p) && !p.select_draft
+        edit_text(mut p,"Japan",false,false)
+        p.market_scroll = 2
+        edit_text(mut p,"",false,true)
+        assert p.select_draft && p.market_scroll == 2
+        edit_text(mut p,"France",false,false)
+        assert p.market_filter == "France" && p.market_scroll == 0 && p.query == "Focus"
+        edit_text(mut p,"",false,true)
+        dispatch(mut p,.Dismiss)
+        assert search_focused(p) && !p.select_draft
+        edit_text(mut p," music",false,false)
+        edit_text(mut p,"",false,true)
+        dispatch(mut p,.Quick)
+        assert !search_focused(p) && !p.select_draft
+        edit_text(mut p,"Next",false,false)
+        edit_text(mut p,"",false,true)
+        edit_text(mut p,"Home",false,false)
+        assert p.quick_query == "Home" && p.query == "Focus music"
+        dispatch(mut p,.Dismiss)
+        edit_text(mut p,"",false,true)
+        dispatch(mut p,.Go(.Library))
+        edit_text(mut p,"",false,true)
+        edit_text(mut p,"a",false,false)
+        assert !search_focused(p) && !p.select_draft && p.query.is_empty()
+        dispatch(mut p,.Back)
+        assert search_focused(p) && !p.select_draft && p.query == "Focus music"
+    }
+}
+
 test "preset filters retain custom terms and replace only their own field" {
     let raw = "genre:Café stars:2 title:blues order:title"
     assert change_rule(raw,1,4) == "genre:Café title:blues order:title stars:4"
