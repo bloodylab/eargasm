@@ -30,13 +30,16 @@ priv fn keys(mut p: Player) -> Action needs { Desk } {
         return .Idle
     }
     if p.stage_picker { return if Desk.pressed(256) { .StagePicker } else { .Idle } }
-    let ctrl = Desk.held(341) || Desk.held(343) || Desk.held(345) || Desk.held(347)
+    let control = Desk.held(341) || Desk.held(345) || Desk.pressed(341) || Desk.pressed(345)
+    let command = Desk.held(343) || Desk.held(347) || Desk.pressed(343) || Desk.pressed(347)
+    if std.os.target() == .MacOs && control && command && Desk.pressed(70) { return .Idle }
+    let ctrl = control || command
     if p.accounts.open { return account_keys(mut p,ctrl) }
     if p.server_lists.open {
         if Desk.pressed(256) { return .ServerLists(.Close) }
         return .Idle
     }
-    let shift = Desk.held(340) || Desk.held(344)
+    let shift = Desk.held(340) || Desk.held(344) || Desk.pressed(340) || Desk.pressed(344)
     if p.market_picker {
         if Desk.pressed(256) { return .Dismiss }
         if Desk.pressed(257) { return .Market(p.market_scroll.to_u64()) }
@@ -157,7 +160,7 @@ priv fn keys(mut p: Player) -> Action needs { Desk } {
     if Desk.pressed(83) { return if p.page == .Playing { .Stage } else { .Shuffle } }
     if Desk.pressed(82) { return .Repeat }
     if Desk.pressed(66) && p.page == .Playing { return .Backdrop }
-    if Desk.pressed(70) { return .Full }
+    if !ctrl && Desk.pressed(70) { return .Full }
     .Idle
 }
 

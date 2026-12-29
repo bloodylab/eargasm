@@ -94,6 +94,11 @@ void eg_menus(void *window) {
                 add(menu,"Hide Eargasm",SELNAME("hide:"),"h");
             }
         } else {
+            if (e.command==22) {
+                id full=add(menu,"Enter Full Screen",SELNAME("toggleFullScreen:"),"f");
+                set_number(full,"setKeyEquivalentModifierMask:",(1L<<18)|(1L<<20));
+                continue;
+            }
             id item=add(menu,e.label,SELNAME("eargasm:"),e.key);
             set_number(item,"setTag:",e.command);
             put(item,"setTarget:",target);

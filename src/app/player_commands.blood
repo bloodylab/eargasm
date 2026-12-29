@@ -130,7 +130,10 @@ priv fn player_switch(mut p: Player, op: str, value: str) -> bool needs { Desk, 
         action = if op == "--like" { .Like(id) } else { .Pin(id) }
         enabled = if op == "--like" { p.lib.songs[id].liked } else { p.lib.songs[id].pinned }
     }
-    if value.is_empty() || enabled != (value == "on") { dispatch(mut p,action) }
+    if value.is_empty() || enabled != (value == "on") {
+        dispatch(mut p,action)
+        if op == "--mini" && p.mini == enabled { return false }
+    }
     true
 }
 

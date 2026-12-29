@@ -45,6 +45,7 @@ if [ "$(uname -s)" = Linux ]; then
     ar rcs vendor/lib/libearaudio.a target/session.o
 fi
 if [ "$(uname -s)" = Darwin ]; then
+    tar -xzf "target/$archive" -C vendor --strip-components=1 "$base/include/rlgl.h"
     clang -fobjc-arc -fblocks -O2 -Wall -Wextra -Werror -c src/host/macos/notifications.m -o target/notifications.o
     clang -fobjc-arc -O2 -Wall -Wextra -Werror -c src/host/macos/text.m -o target/text.o
     clang -fobjc-arc -O2 -Wall -Wextra -Werror -c src/host/macos/window.m -o target/window.o

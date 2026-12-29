@@ -613,11 +613,15 @@ priv fn dispatch(mut p: Player, a: Action) needs { Desk, std.sys.Fs } {
             else if p.lib.composition == 5 { p.lib.composition = 0 }
         },
         .Mini => {
+            if !p.mini && Desk.fullscreen() != 0 {
+                notify(mut p,"Exit full screen to use the mini player")
+                return
+            }
             p.mini = !p.mini
             if p.mini { clear_editors(mut p) }
             Desk.compact(if p.mini { 1 + p.lib.shape.to_i32() } else { 0 })
         },
-        .Full => Desk.full(),
+        .Full => if !p.mini { Desk.full() },
         .Copy(i) => {
             if i < p.lyrics.len() {
                 if p.marked.is_none() { p.marked = .Some(i) }

@@ -48,3 +48,22 @@ test "paused motion rests after four seconds and scrolling uses the real library
     scroll_fixture(mut p)
     assert p.page == .Library && p.visible.len() == 10000 && valid(p.lib)
 }
+
+test "progress-only playback avoids continuous drawing while visible scenes animate" {
+    let p = Player { lib: initial(), playing:true }
+    for page in [Page.Library,.Settings,.Keys,.Search,.Playlist,.History,.Stats] {
+        p.page = page
+        assert !continuous_motion(p,20.0)
+    }
+    for page in [Page.Playing,.Discover,.Home] {
+        p.page = page
+        assert continuous_motion(p,20.0)
+    }
+    p.page = .Library
+    p.lib.wallpaper = true
+    assert continuous_motion(p,20.0)
+    p.lib.motion = false
+    assert !continuous_motion(p,20.0)
+    p.video_file = "movie"
+    assert continuous_motion(p,20.0)
+}

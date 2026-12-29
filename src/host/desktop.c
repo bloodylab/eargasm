@@ -165,6 +165,7 @@ int eg_coordinate(int axis) {
     Vector2 origin=GetWindowPosition();
     return (int)(axis ? origin.y : origin.x);
 }
+#include "window.h"
 void eg_window(int op) {
     if (op==32) SetWindowState(FLAG_WINDOW_HIDDEN);
     if (op==25) MinimizeWindow();
@@ -175,8 +176,7 @@ void eg_window(int op) {
 int eg_drag_frame(int allowed) {
     static int moving, resizing, dx, dy;
     int x=GetMouseX(),y=GetMouseY(),w=GetScreenWidth(),h=GetScreenHeight();
-    if (!IsMouseButtonDown(0) || !IsWindowFocused() || IsWindowFullscreen() ||
-        IsWindowState(FLAG_BORDERLESS_WINDOWED_MODE)) {
+    if (!IsMouseButtonDown(0) || !IsWindowFocused() || eg_fullscreen()) {
         moving=resizing=0;
         return 0;
     }
@@ -233,6 +233,9 @@ static void log_diagnostic(int level, const char *format, va_list args) {
 #endif
 }
 #ifdef __APPLE__
+#include "rlgl.h"
+// Rotate streaming buffers so a shader change does not wait on the previous draw.
+static rlRenderBatch streaming;
 extern void eg_resize_monitor(void *);
 extern void eg_resize_apply(void *);
 #endif
@@ -249,6 +252,8 @@ int eg_open(void) {
     eg_menus(GetWindowHandle());
     SetWindowMinSize(840, 590);
 #ifdef __APPLE__
+    streaming=rlLoadRenderBatch(16,1024);
+    rlSetRenderBatchActive(&streaming);
     eg_resize_monitor(GetWindowHandle());
 #endif
     SetExitKey(KEY_NULL);
@@ -313,6 +318,9 @@ int eg_assets(bool prefer_bundle) {
 }
 static int oldw, oldh;
 void eg_compact(int yes) {
+#ifdef __APPLE__
+    eg_mac_compact(GetWindowHandle(),yes);
+#endif
     if (yes) {
         oldw = GetScreenWidth(); oldh = GetScreenHeight();
         const int widths[]={510,360,360,510}, heights[]={126,474,390,258};
@@ -602,6 +610,8 @@ static void fade_out(void) {
 void eg_close(void) {
 #ifdef __APPLE__
     eg_resize_monitor(NULL);
+    rlSetRenderBatchActive(NULL);
+    rlUnloadRenderBatch(streaming);
 #endif
     video_shutdown();
     eg_close_audio();
@@ -653,17 +663,17 @@ void eg_idle(double seconds) {
     glfwWaitEventsTimeout(seconds);
 }
 int eg_activity(void) {
+    int keys=read_presses();
 #ifdef __APPLE__
     eg_resize_apply(GetWindowHandle());
+    if (eg_mac_layout_changed()) return 1;
 #endif
     static int x, y, w, h, focused;
     int mx=GetMouseX(), my=GetMouseY(), width=GetScreenWidth(), height=GetScreenHeight();
     int focus=IsWindowFocused();
     int changed=mx!=x || my!=y || width!=w || height!=h || focus!=focused;
     x=mx; y=my; w=width; h=height; focused=focus;
-    // Key state and character queues are separate in raylib. The UI uses
-    // IsKeyPressed and GetCharPressed, leaving the key queue for wakeups.
-    return changed || GetKeyPressed() || IsMouseButtonDown(0) ||
+    return changed || keys || IsMouseButtonDown(0) ||
         IsMouseButtonReleased(0) || IsMouseButtonPressed(1) ||
         GetMouseWheelMove()!=0 || IsFileDropped();
 }
@@ -704,7 +714,7 @@ void eg_present(void) {
         long (*rate)(id,SEL)=(long (*)(id,SEL))objc_msgSend;
         id screen=get(window,sel_registerName("screen"));
         long hz=rate(screen,sel_registerName("maximumFramesPerSecond"));
-        if (hz<30 || hz>240) hz=60;
+        if (hz<30 || hz>60) hz=60;
         mach_timebase_info_data_t info;
         mach_timebase_info(&info);
         interval=(1000000000ULL*info.denom)/(info.numer*hz);

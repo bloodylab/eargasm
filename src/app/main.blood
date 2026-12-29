@@ -1,5 +1,14 @@
 namespace eargasm
 
+/// Keep the playback clock independent of presentation. Static pages need
+/// the progress rail at 30 Hz. Gestures and transient effects wake separately.
+priv fn continuous_motion(p: Player, now: f64) -> bool {
+    if !p.video_file.is_empty() && (p.playing || now - p.last_input < 1.0) { return true }
+    if !moving(p.lib.motion,p.playing,now,p.last_input) { return false }
+    if p.mini { return p.lib.shape != 0 }
+    p.lib.wallpaper || p.page == .Home || p.page == .Playing || p.page == .Discover
+}
+
 /// The host clock enters the view here. Capture mode advances a fixed clock
 /// instead, so artwork QA exercises the same shader on every run.
 priv fn window(args: Vec<str>, dir: str, requests: std.sync.Channel<Job>, lookups: std.sync.Channel<Job>, results: std.sync.Channel<Import>) -> u8 needs { Desk, Vault, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock } {
@@ -106,7 +115,7 @@ priv fn window(args: Vec<str>, dir: str, requests: std.sync.Channel<Job>, lookup
         if !checking {
             if update_accent(mut accent,p.lib) { invalid = true }
             publish(mut session,p)
-            if !p.mini && Desk.hidden() == 0 && Desk.width() >= 840 && Desk.height() >= 590 {
+            if !p.mini && Desk.fullscreen() == 0 && Desk.hidden() == 0 && Desk.width() >= 840 && Desk.height() >= 590 {
                 p.lib.left = Desk.coordinate(0)
                 p.lib.top = Desk.coordinate(1)
                 p.lib.width = Desk.width()
@@ -130,7 +139,7 @@ priv fn window(args: Vec<str>, dir: str, requests: std.sync.Channel<Job>, lookup
         if hidden {
             invalid = true
             Desk.poll()
-            Desk.idle(if p.playing { 0.012 } else { 0.25 })
+            Desk.idle(if p.playing { 0.032 } else { 0.25 })
             continue
         }
         let activity = Desk.activity() != 0
@@ -138,7 +147,7 @@ priv fn window(args: Vec<str>, dir: str, requests: std.sync.Channel<Job>, lookup
         if (invalid || checking || frame == 0) && p.page == .Playing && p.lib.stage == 0 {
             p.upcoming = queue_seconds(p.lib)
         }
-        let animated = (p.playing && p.lib.motion) || (!p.video_file.is_empty() && (p.playing || now - p.last_input < 1.0)) || moving(p.lib.motion,p.playing,now,p.last_input) && (if p.mini { p.lib.shape != 0 } else { p.lib.wallpaper || p.page == .Home || p.page == .Playing || p.page == .Discover })
+        let animated = continuous_motion(p,now)
         if !checking && !animated && frame > 2 && !invalid && !activity && now < paint_at {
             // Continue feeding the decoder independently from the progress
             // indicator. An OS input event wakes this wait immediately.

@@ -2,6 +2,7 @@
 #include <assert.h>
 
 void eg_window_buttons(void *, int, int);
+void eg_mac_compact(void *, int);
 
 NSRect eg_resize_frame(NSRect, NSSize, NSPoint, int, int, NSEventModifierFlags);
 
@@ -36,6 +37,15 @@ int main(void) {
             backing:NSBackingStoreBuffered defer:NO];
         window.titleVisibility = NSWindowTitleHidden;
         window.titlebarAppearsTransparent = YES;
+        void *handle = (__bridge void *)window;
+        window.collectionBehavior = NSWindowCollectionBehaviorFullScreenPrimary;
+        eg_mac_compact(handle,0);
+        assert(window.collectionBehavior == NSWindowCollectionBehaviorFullScreenPrimary);
+        eg_mac_compact(handle,1);
+        eg_mac_compact(handle,1);
+        assert(window.collectionBehavior == NSWindowCollectionBehaviorFullScreenNone);
+        eg_mac_compact(handle,0);
+        assert(window.collectionBehavior == NSWindowCollectionBehaviorFullScreenPrimary);
         const NSWindowButton roles[] = {NSWindowCloseButton,NSWindowMiniaturizeButton,NSWindowZoomButton};
         const int widths[] = {1240,840,510,1140};
         for (int j=0; j<4; j++) {

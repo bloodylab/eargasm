@@ -1,11 +1,63 @@
 #import <AppKit/AppKit.h>
 
+// All fullscreen entry points belong to AppKit. GLFW retains its delegate.
+// A failed system transition may omit the matching did-enter/exit event.
+static NSArray *screenObservers;
+static NSTimeInterval transitioningUntil;
+static BOOL resizePending, needsLayout, compactActive;
+static BOOL transitioning(void) {
+    return transitioningUntil > NSProcessInfo.processInfo.systemUptime;
+}
+int eg_mac_full(void *handle) {
+    NSWindow *window=(__bridge NSWindow *)handle;
+    return (window.styleMask & NSWindowStyleMaskFullScreen) || transitioning();
+}
+void eg_mac_toggle(void *handle) {
+    NSWindow *window=(__bridge NSWindow *)handle;
+    if (!transitioning() && !(window.collectionBehavior & NSWindowCollectionBehaviorFullScreenNone))
+        [window toggleFullScreen:nil];
+}
+void eg_mac_compact(void *handle, int mini) {
+    NSWindow *window=(__bridge NSWindow *)handle;
+    static NSWindowCollectionBehavior normal;
+    if (!window || compactActive == (mini != 0)) return;
+    compactActive=mini != 0;
+    if (mini) normal=window.collectionBehavior;
+    window.collectionBehavior=mini ? NSWindowCollectionBehaviorFullScreenNone : normal;
+}
+int eg_mac_layout_changed(void) {
+    BOOL changed=needsLayout;
+    needsLayout=NO;
+    return changed;
+}
+static void observeScreen(NSWindow *window) {
+    NSNotificationCenter *center=NSNotificationCenter.defaultCenter;
+    for (id observer in screenObservers) [center removeObserver:observer];
+    screenObservers=nil;
+    compactActive=NO;
+    transitioningUntil=0;
+    needsLayout=YES;
+    if (!window) return;
+    NSMutableArray *tokens=[NSMutableArray array];
+    for (NSString *name in @[NSWindowWillEnterFullScreenNotification,NSWindowWillExitFullScreenNotification,
+            NSWindowDidEnterFullScreenNotification,NSWindowDidExitFullScreenNotification]) {
+        [tokens addObject:[center addObserverForName:name object:window queue:nil usingBlock:^(NSNotification *note) {
+            BOOL starting=[note.name isEqual:NSWindowWillEnterFullScreenNotification] ||
+                          [note.name isEqual:NSWindowWillExitFullScreenNotification];
+            transitioningUntil=starting ? NSProcessInfo.processInfo.systemUptime+5 : 0;
+            resizePending=NO;
+            needsLayout=YES;
+        }]];
+    }
+    screenObservers=tokens;
+}
+
 // Keep AppKit's buttons and tracking areas. Convert through the window's
 // coordinates so neither the orientation nor the origin of the native
 // titlebar view is assumed. The system owns placement in full screen.
 void eg_window_buttons(void *handle, int compact, int header) {
     NSWindow *window = (__bridge NSWindow *)handle;
-    if (!window || window.styleMask & NSWindowStyleMaskFullScreen) return;
+    if (!window || eg_mac_full(handle)) return;
     NSView *content = window.contentView;
     if (!content || NSHeight(content.bounds) < 80) return;
     // The titlebar hit region must contain the entire row, including the
@@ -42,7 +94,7 @@ void eg_window_buttons(void *handle, int compact, int header) {
 // window. No nested input polling or drawing from an AppKit callback.
 static id resizeMonitor;
 static NSRect requestedFrame;
-static BOOL resizePending;
+
 
 NSRect eg_resize_frame(NSRect start, NSSize minimum, NSPoint delta, int horizontal, int vertical, NSEventModifierFlags flags) {
     BOOL centered=(flags & NSEventModifierFlagOption)!=0;
@@ -67,7 +119,7 @@ NSRect eg_resize_frame(NSRect start, NSSize minimum, NSPoint delta, int horizont
 
 static BOOL canResize(NSWindow *window) {
     return (window.styleMask & NSWindowStyleMaskResizable) &&
-           !(window.styleMask & NSWindowStyleMaskFullScreen) && !window.attachedSheet;
+           !eg_mac_full((__bridge void *)window) && !window.attachedSheet;
 }
 
 void eg_resize_apply(void *handle) {
@@ -80,6 +132,7 @@ void eg_resize_apply(void *handle) {
 }
 
 void eg_resize_monitor(void *handle) {
+    observeScreen((__bridge NSWindow *)handle);
     if (resizeMonitor) {
         [NSEvent removeMonitor:resizeMonitor];
         resizeMonitor=nil;
@@ -110,6 +163,10 @@ void eg_resize_monitor(void *handle) {
             return nil;
         }
         if (!horizontal && !vertical) return event;
+        if (!canResize(window)) {
+            horizontal=vertical=0;
+            return event;
+        }
         NSPoint point=event.window ? [event.window convertPointToScreen:event.locationInWindow] : event.locationInWindow;
         NSPoint delta=NSMakePoint(point.x-down.x,point.y-down.y);
         requestedFrame=eg_resize_frame(original,window.contentMinSize,delta,horizontal,vertical,event.modifierFlags);

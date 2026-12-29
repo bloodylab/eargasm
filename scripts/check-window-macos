@@ -17,7 +17,8 @@ cat >"$EARGASM_HOME/window.swift" <<'SWIFT'
 import CoreGraphics
 import Foundation
 let pid = Int(CommandLine.arguments[1])!
-guard let windows = CGWindowListCopyWindowInfo([.optionAll],kCGNullWindowID) as? [[String:Any]] else { exit(1) }
+// AppKit retains offscreen full-size surfaces after leaving a Space.
+guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly],kCGNullWindowID) as? [[String:Any]] else { exit(1) }
 for window in windows {
     guard (window["kCGWindowOwnerPID"] as? Int) == pid,
           (window["kCGWindowLayer"] as? Int) == 0,
@@ -76,6 +77,34 @@ capture_size full 1240 792
 pixels_full=$(sips -g pixelWidth target/native-full.png | awk '/pixelWidth/ {print $2}')
 capture_size small 920 640
 capture_size back 1140 700
+
+# Exercise the real green button and menu key equivalent in the same Space.
+# Never deliver a shortcut to another process if the test loses focus.
+osascript <<AS
+tell application "System Events" to tell (first process whose unix id is $pid)
+    set frontmost to true
+    set originalSize to get size of window 1
+    set greenButton to value of attribute "AXFullScreenButton" of window 1
+    perform action "AXPress" of greenButton
+    repeat with attemptNumber from 1 to 6
+        set expected to (attemptNumber mod 2 is 1)
+        delay 1
+        repeat 40 times
+            if (exists window 1) and (value of attribute "AXFullScreen" of window 1 is expected) then exit repeat
+            delay 0.1
+        end repeat
+        if (value of attribute "AXFullScreen" of window 1) is not expected then error "Wrong fullscreen state at step " & attemptNumber
+        if not expected and (get size of window 1) is not originalSize then error "Lost window geometry"
+        if not frontmost then error "Lost focus"
+        if attemptNumber < 4 then
+            keystroke "f" using {control down,command down}
+        else if attemptNumber < 6 then
+            keystroke "f"
+        end if
+    end repeat
+end tell
+AS
+capture_size restored 1140 700
 
 # Opt in only at a physical desktop. This test moves the pointer while
 # the disposable app is frontmost and restores it when the drag ends.
